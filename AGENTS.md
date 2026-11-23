@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project architecture
+- Keep the travel-agency prototype as a focused single-route client experience with typed local sample data; this keeps the presentation and interactions cohesive until persistence or distinct shareable page flows are requested.
