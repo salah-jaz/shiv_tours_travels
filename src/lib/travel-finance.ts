@@ -17,9 +17,13 @@ export const defaultJapanExpenses: ExpenseBreakdown = {
   other: 10000,
 };
 
-export function calculateTripTotals(expenses: ExpenseBreakdown, serviceCharge: number) {
+export function calculateTripTotals(
+  expenses: ExpenseBreakdown,
+  serviceCharge: number,
+  sellingPrice?: number,
+) {
   const totalExpenses = Object.values(expenses).reduce((total, amount) => total + amount, 0);
-  const packageAmount = totalExpenses + serviceCharge;
+  const packageAmount = sellingPrice ?? totalExpenses + serviceCharge;
   const grossProfit = packageAmount - totalExpenses;
   const profitMarginPercent = packageAmount > 0 ? (grossProfit / packageAmount) * 100 : 0;
 
