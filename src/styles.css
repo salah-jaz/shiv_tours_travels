@@ -262,6 +262,7 @@
   font-size: clamp(32px, 3.4vw, 52px);
   font-weight: 500;
   line-height: 1.05;
+  color: var(--color-ink);
 }
 
 .page-heading p {
@@ -1444,7 +1445,7 @@
 }
 
 :root {
-  --photo-scrim: linear-gradient(180deg, oklch(0.13 0.04 180 / 0.02) 22%, oklch(0.13 0.04 180 / 0.82) 100%);
+  --photo-scrim: linear-gradient(180deg, oklch(0.13 0.04 180 / 0.14) 0%, oklch(0.13 0.04 180 / 0.46) 48%, oklch(0.13 0.04 180 / 0.9) 100%);
 }
 
 @media (max-width: 1120px) {
@@ -1846,7 +1847,8 @@
 .atlas-feature-meta { display: flex; justify-content: space-between; gap: 12px; margin: 15px 0; padding-top: 13px; border-top: 1px solid var(--color-border); font-size: 10px; }
 .atlas-feature-meta strong { color: var(--color-ink); }
 .destination-list-heading { margin-top: 33px; }
-.destination-image { padding: 0; border: 0; cursor: pointer; }
+.destination-image { height: auto; min-height: 0; padding: 0; border: 0; cursor: pointer; }
+.mini-destination { width: 100%; height: auto; padding: 0; text-align: left; }
 .destination-card-top > svg { flex: 0 0 auto; color: var(--color-positive); }
 .destination-card-copy > p { min-height: 36px; }
 .destination-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
@@ -1864,6 +1866,11 @@
 .vendor-card-top { align-items: center; }
 .vendor-contact { display: grid; gap: 5px; margin-top: 12px; font-size: 10px; }
 .vendor-contact a { width: fit-content; color: var(--color-primary); }
+.vendor-rate-form { display: grid; gap: 11px; padding: 13px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-background); }
+.vendor-rate-card { display: grid; gap: 8px; margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+.vendor-rate-card > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.vendor-rate-card > div > span { display: flex; justify-content: space-between; gap: 8px; color: var(--color-muted-foreground); font-size: 9px; text-transform: capitalize; }
+.vendor-rate-card strong { color: var(--color-ink); white-space: nowrap; }
 .customer-list-heading { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(150px, 1fr) minmax(140px, 0.9fr) auto; gap: 16px; padding: 0 4px 10px; border-bottom: 1px solid var(--color-border); color: var(--color-muted-foreground); font-size: 9px; font-weight: 700; text-transform: uppercase; }
 .customer-next-trip { display: grid; gap: 4px; font-size: 11px; }
 .customer-next-trip strong { color: var(--color-ink); font-weight: 600; }
@@ -1917,7 +1924,13 @@
 .quote-preview-body .quote-total-row { margin-top: 19px; }
 .quote-private-note { margin: 12px 0; color: var(--color-muted-foreground); font-size: 10px; }
 .quote-preview-body .modal-footer { margin-top: 16px; }
-.notice-toast { left: 50%; right: auto; transform: translateX(-50%); }
+.notice-toast { left: auto; right: 22px; transform: none; }
+
+@media (max-width: 1380px) {
+  .app-header .header-inner { flex-wrap: wrap; gap: 10px 18px; padding-block: 10px; }
+  .main-navigation { order: 3; flex-basis: 100%; }
+  .header-actions { margin-left: auto; }
+}
 
 @media (max-width: 1120px) {
   .header-search { width: 180px; }

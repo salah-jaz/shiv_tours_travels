@@ -19,6 +19,6 @@ describe("custom trip pricing", () => {
     expect(totals.packageAmount).toBe(160000);
     expect(totals.totalExpenses).toBe(105000);
     expect(totals.grossProfit).toBe(55000);
-    expect(totals.profitMarginPercent).toBeCloseTo(34.38, 2);
+    expect(totals.profitMarginPercent).toBeCloseTo(34.375, 3);
   });
 });

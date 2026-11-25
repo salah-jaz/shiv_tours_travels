@@ -17,7 +17,6 @@ import {
   HandCoins,
   MapPin,
   Moon,
-  PackageCheck,
   Pencil,
   Plane,
   Plus,
@@ -29,7 +28,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -106,6 +105,10 @@ const emptyVendorForm = {
   phone: "",
   currency: "USD",
   rate: "0",
+  hotels: "0",
+  food: "0",
+  transport: "0",
+  activities: "0",
   terms: "Net 14 days",
 };
 
@@ -137,7 +140,7 @@ function PageHeading({
   eyebrow: string;
   title: string;
   description: string;
-  action?: React.ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <div className="page-heading">
@@ -203,8 +206,15 @@ function App() {
   const [editingPackage, setEditingPackage] = useState<TravelPackage | null>(null);
   const [packageForm, setPackageForm] = useState(emptyPackageForm);
   const [vendorForm, setVendorForm] = useState(emptyVendorForm);
+  const [selectedVendorId, setSelectedVendorId] = useState(
+    initialVendors.find((vendor) => vendor.country === "Japan")?.id ?? initialVendors[0]?.id ?? "",
+  );
 
   const activeDestination = destinations.find((destination) => destination.country === selectedCountry);
+  const destinationPartners = vendors.filter(
+    (vendor) => vendor.country.toLowerCase() === selectedCountry.toLowerCase(),
+  );
+  const availablePartners = destinationPartners.length > 0 ? destinationPartners : vendors;
   const totals = calculateTripTotals(expenseBreakdown, serviceCharge, sellingPrice);
   const grossSales = bookings.reduce((total, booking) => total + booking.amount, 0);
   const pendingCustomerPayments = bookings.reduce(
@@ -260,6 +270,8 @@ function App() {
 
   const chooseDestination = (destination: Destination) => {
     setSelectedCountry(destination.country);
+    const partner = vendors.find((vendor) => vendor.country.toLowerCase() === destination.country.toLowerCase());
+    if (partner) setSelectedVendorId(partner.id);
     if (destination.country === "Japan") {
       setExpenseBreakdown({ ...defaultJapanExpenses });
       setServiceCharge(50000);
@@ -348,11 +360,27 @@ function App() {
       services: ["Stays", "Transport", "Activities"],
       currency: vendorForm.currency,
       rate: Math.max(0, Number(vendorForm.rate) || 0),
+      ...(Object.values({
+        hotels: Number(vendorForm.hotels) || 0,
+        food: Number(vendorForm.food) || 0,
+        transport: Number(vendorForm.transport) || 0,
+        activities: Number(vendorForm.activities) || 0,
+      }).some((amount) => amount > 0)
+        ? {
+            rateCard: {
+              hotels: Math.max(0, Number(vendorForm.hotels) || 0),
+              food: Math.max(0, Number(vendorForm.food) || 0),
+              transport: Math.max(0, Number(vendorForm.transport) || 0),
+              activities: Math.max(0, Number(vendorForm.activities) || 0),
+            },
+          }
+        : {}),
       terms: vendorForm.terms,
       pending: 0,
       rating: "New",
     };
     setVendors((current) => [vendor, ...current]);
+    setSelectedVendorId(vendor.id);
     setModal(null);
     notify("International partner added");
   };
@@ -518,10 +546,10 @@ function App() {
           </div>
           <div className="destinations-mini-grid">
             {destinations.slice(1, 5).map((destination) => (
-              <button className="mini-destination" key={destination.city} onClick={() => { chooseDestination(destination); chooseSection("Destinations"); }}>
+              <Button variant="ghost" size="sm" className="mini-destination" key={destination.city} onClick={() => { chooseDestination(destination); chooseSection("Destinations"); }}>
                 <img src={destination.image} alt={`${destination.city}, ${destination.country}`} />
                 <span className="mini-destination-copy"><strong>{destination.city}</strong><span>{destination.nights} nights · from {formatCurrency(destination.price)}</span></span>
-              </button>
+              </Button>
             ))}
           </div>
         </section>
@@ -585,10 +613,10 @@ function App() {
       <div className="destination-grid">
         {destinations.map((destination) => (
           <article className="destination-card" key={destination.city}>
-            <button className="destination-image" onClick={() => chooseDestination(destination)} aria-label={`Select ${destination.city}`}>
+            <Button variant="ghost" size="sm" className="destination-image" onClick={() => chooseDestination(destination)} aria-label={`Select ${destination.city}`}>
               <img src={destination.image} alt={`${destination.city}, ${destination.country}`} />
               <span className="image-tag">{destination.season}</span>
-            </button>
+            </Button>
             <div className="destination-card-copy">
               <div className="destination-card-top"><div><h3>{destination.city}</h3><p>{destination.country} · {destination.region}</p></div>{destination.country === selectedCountry && <BadgeCheck size={18} aria-label="Selected destination" />}</div>
               <p>{destination.tagline}</p>
@@ -651,6 +679,7 @@ function App() {
               <label className="field-label">Journey name<input className="field-control" value={tripTitle} onChange={(event) => setTripTitle(event.target.value)} /></label>
               <label className="field-label">Traveller name<input className="field-control" value={travellerName} onChange={(event) => setTravellerName(event.target.value)} placeholder="Add a customer name" /></label>
               <label className="field-label">Destination<select className="field-control" value={selectedCountry} onChange={(event) => { const destination = destinations.find((item) => item.country === event.target.value); if (destination) chooseDestination(destination); }}>{destinations.map((destination) => <option key={destination.country} value={destination.country}>{destination.city}, {destination.country}</option>)}</select></label>
+              <label className="field-label">Local partner<select className="field-control" value={selectedVendorId} onChange={(event) => setSelectedVendorId(event.target.value)}>{availablePartners.length > 0 ? availablePartners.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.city}</option>) : <option value="">No partners added yet</option>}</select></label>
               <label className="field-label">Departure date<input className="field-control" type="date" value={travelDate} onChange={(event) => setTravelDate(event.target.value)} /></label>
               <label className="field-label">Travellers<input className="field-control" type="number" min={1} max={20} value={travellers} onChange={(event) => setTravellers(Math.max(1, Number(event.target.value) || 1))} /></label>
               <label className="field-label">Agency service charge<div className="money-input-wrap"><span>₹</span><input className="field-control" type="number" min={0} value={serviceCharge} onChange={(event) => setServiceCharge(Math.max(0, Number(event.target.value) || 0))} /></div></label>
@@ -747,6 +776,7 @@ function App() {
             <span className="vendor-location"><MapPin size={13} /> {vendor.city}, {vendor.country}</span>
             <div className="service-tags">{vendor.services.map((service) => <span className="inclusion-pill" key={service}>{service}</span>)}</div>
             <div className="vendor-meta-grid"><span>Negotiated rate<strong>{formatCurrency(vendor.rate, vendor.currency)}</strong></span><span>Payment terms<strong>{vendor.terms}</strong></span><span>Pending payment<strong>{formatCurrency(vendor.pending, vendor.currency)}</strong></span><span>Partner rating<strong>{vendor.rating}{vendor.rating !== "New" && " / 5"}</strong></span></div>
+            {vendor.rateCard && <div className="vendor-rate-card"><span className="eyebrow">Local service rates · {vendor.currency}</span><div>{Object.entries(vendor.rateCard).map(([service, amount]) => <span key={service}>{service}<strong>{formatCurrency(amount ?? 0, vendor.currency)}</strong></span>)}</div></div>}
             {(vendor.email || vendor.phone) && <div className="vendor-contact">{vendor.email && <a href={`mailto:${vendor.email}`}>{vendor.email}</a>}{vendor.phone && <a href={`tel:${vendor.phone}`}>{vendor.phone}</a>}</div>}
             <div className="vendor-card-actions"><Button variant="outline" size="sm" onClick={() => { if (vendor.email) window.location.href = `mailto:${vendor.email}`; else notify("Add contact details when creating a partner"); }}><Send /> Contact partner</Button><Button variant="ghost" size="sm" disabled={vendor.pending === 0} onClick={() => { setVendors((current) => current.map((item) => item.id === vendor.id ? { ...item, pending: 0 } : item)); notify(`${vendor.company} marked as paid`); }}>Mark paid <Check /></Button></div>
           </article>
@@ -876,6 +906,7 @@ function App() {
           </form>}
           {modal === "vendor" && <form className="modal-form-grid" onSubmit={saveVendor}>
             <div className="form-grid"><label className="field-label">Contact name<input className="field-control" required value={vendorForm.name} onChange={(event) => setVendorForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="field-label">Company<input className="field-control" required value={vendorForm.company} onChange={(event) => setVendorForm((current) => ({ ...current, company: event.target.value }))} /></label><label className="field-label">City<input className="field-control" required value={vendorForm.city} onChange={(event) => setVendorForm((current) => ({ ...current, city: event.target.value }))} /></label><label className="field-label">Country<input className="field-control" required value={vendorForm.country} onChange={(event) => setVendorForm((current) => ({ ...current, country: event.target.value }))} /></label><label className="field-label">Email<input className="field-control" type="email" value={vendorForm.email} onChange={(event) => setVendorForm((current) => ({ ...current, email: event.target.value }))} /></label><label className="field-label">Phone<input className="field-control" type="tel" value={vendorForm.phone} onChange={(event) => setVendorForm((current) => ({ ...current, phone: event.target.value }))} /></label><label className="field-label">Currency<select className="field-control" value={vendorForm.currency} onChange={(event) => setVendorForm((current) => ({ ...current, currency: event.target.value }))}>{["USD", "AED", "EUR", "THB", "INR", "JPY"].map((currency) => <option key={currency}>{currency}</option>)}</select></label><label className="field-label">Negotiated rate<input className="field-control" type="number" min={0} value={vendorForm.rate} onChange={(event) => setVendorForm((current) => ({ ...current, rate: event.target.value }))} /></label></div>
+            <div className="vendor-rate-form"><span className="eyebrow">Local service rates · {vendorForm.currency}</span><div className="form-grid three">{([["hotels", "Hotels"], ["food", "Food"], ["transport", "Transport"], ["activities", "Activities"]] as const).map(([field, label]) => <label className="field-label" key={field}>{label}<input className="field-control" type="number" min={0} value={vendorForm[field]} onChange={(event) => setVendorForm((current) => ({ ...current, [field]: event.target.value }))} /></label>)}</div></div>
             <label className="field-label">Payment terms<select className="field-control" value={vendorForm.terms} onChange={(event) => setVendorForm((current) => ({ ...current, terms: event.target.value }))}>{["Net 7 days", "Net 14 days", "Net 30 days", "50% on booking"].map((term) => <option key={term}>{term}</option>)}</select></label>
             <div className="modal-footer"><Button variant="outline" type="button" onClick={() => setModal(null)}>Cancel</Button><Button type="submit">Add partner <ArrowRight /></Button></div>
           </form>}

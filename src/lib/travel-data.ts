@@ -48,6 +48,14 @@ export type Vendor = {
   id: string;
   name: string;
   company: string;
+  email?: string;
+  phone?: string;
+  rateCard?: {
+    hotels?: number;
+    food?: number;
+    transport?: number;
+    activities?: number;
+  };
   city: string;
   country: string;
   services: string[];
