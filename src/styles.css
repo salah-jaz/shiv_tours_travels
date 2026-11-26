@@ -528,6 +528,12 @@
   line-height: 1.4;
 }
 
+.currency-summary {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
 .dashboard-lower {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.75fr);

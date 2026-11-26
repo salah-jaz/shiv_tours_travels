@@ -50,6 +50,7 @@ import {
   calculateTripTotals,
   defaultJapanExpenses,
   formatCurrency,
+  groupCurrencyAmounts,
   type ExpenseBreakdown,
   type ExpenseCategory,
 } from "@/lib/travel-finance";
@@ -214,14 +215,22 @@ function App() {
   const destinationPartners = vendors.filter(
     (vendor) => vendor.country.toLowerCase() === selectedCountry.toLowerCase(),
   );
-  const availablePartners = destinationPartners.length > 0 ? destinationPartners : vendors;
+  const availablePartners = destinationPartners;
   const totals = calculateTripTotals(expenseBreakdown, serviceCharge, sellingPrice);
   const grossSales = bookings.reduce((total, booking) => total + booking.amount, 0);
   const pendingCustomerPayments = bookings.reduce(
     (total, booking) => total + Math.max(booking.amount - booking.paid, 0),
     0,
   );
-  const pendingVendorPayments = vendors.reduce((total, vendor) => total + vendor.pending, 0);
+  const vendorBalancesByCurrency = groupCurrencyAmounts(
+    vendors
+      .filter((vendor) => vendor.pending > 0)
+      .map((vendor) => ({ currency: vendor.currency, amount: vendor.pending })),
+  );
+  const vendorBalanceEntries = Object.entries(vendorBalancesByCurrency);
+  const pendingVendorSummary = vendorBalanceEntries.length > 0
+    ? vendorBalanceEntries.map(([currency, amount]) => formatCurrency(amount, currency)).join(" · ")
+    : formatCurrency(0, "INR");
 
   const filteredBookings = useMemo(() => {
     const normalized = query.toLowerCase().trim();
@@ -271,7 +280,7 @@ function App() {
   const chooseDestination = (destination: Destination) => {
     setSelectedCountry(destination.country);
     const partner = vendors.find((vendor) => vendor.country.toLowerCase() === destination.country.toLowerCase());
-    if (partner) setSelectedVendorId(partner.id);
+    setSelectedVendorId(partner?.id ?? "");
     if (destination.country === "Japan") {
       setExpenseBreakdown({ ...defaultJapanExpenses });
       setServiceCharge(50000);
@@ -380,7 +389,9 @@ function App() {
       rating: "New",
     };
     setVendors((current) => [vendor, ...current]);
-    setSelectedVendorId(vendor.id);
+    if (vendor.country.toLowerCase() === selectedCountry.toLowerCase()) {
+      setSelectedVendorId(vendor.id);
+    }
     setModal(null);
     notify("International partner added");
   };
@@ -526,8 +537,8 @@ function App() {
         </div>
         <div className="metric-item">
           <span className="metric-label"><Building2 size={13} /> Partner payments due</span>
-          <strong className="metric-value">{formatCurrency(pendingVendorPayments)}</strong>
-          <span className="metric-footnote">Across {vendors.length} international partners</span>
+          <strong className="metric-value currency-summary">{pendingVendorSummary}</strong>
+          <span className="metric-footnote">Amounts stay in their quoted currencies</span>
         </div>
       </div>
 
@@ -679,7 +690,7 @@ function App() {
               <label className="field-label">Journey name<input className="field-control" value={tripTitle} onChange={(event) => setTripTitle(event.target.value)} /></label>
               <label className="field-label">Traveller name<input className="field-control" value={travellerName} onChange={(event) => setTravellerName(event.target.value)} placeholder="Add a customer name" /></label>
               <label className="field-label">Destination<select className="field-control" value={selectedCountry} onChange={(event) => { const destination = destinations.find((item) => item.country === event.target.value); if (destination) chooseDestination(destination); }}>{destinations.map((destination) => <option key={destination.country} value={destination.country}>{destination.city}, {destination.country}</option>)}</select></label>
-              <label className="field-label">Local partner<select className="field-control" value={selectedVendorId} onChange={(event) => setSelectedVendorId(event.target.value)}>{availablePartners.length > 0 ? availablePartners.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.city}</option>) : <option value="">No partners added yet</option>}</select></label>
+              <label className="field-label">Local partner<select className="field-control" disabled={availablePartners.length === 0} value={selectedVendorId} onChange={(event) => setSelectedVendorId(event.target.value)}>{availablePartners.length > 0 ? availablePartners.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.city}</option>) : <option value="">No local partner yet</option>}</select></label>
               <label className="field-label">Departure date<input className="field-control" type="date" value={travelDate} onChange={(event) => setTravelDate(event.target.value)} /></label>
               <label className="field-label">Travellers<input className="field-control" type="number" min={1} max={20} value={travellers} onChange={(event) => setTravellers(Math.max(1, Number(event.target.value) || 1))} /></label>
               <label className="field-label">Agency service charge<div className="money-input-wrap"><span>₹</span><input className="field-control" type="number" min={0} value={serviceCharge} onChange={(event) => setServiceCharge(Math.max(0, Number(event.target.value) || 0))} /></div></label>
@@ -817,12 +828,12 @@ function App() {
         <PageHeading eyebrow="The numbers behind the journeys" title="A healthier way to see the whole picture."
           description="Revenue, balances and partner commitments—clear enough to act on, without losing sight of the people behind them." />
         <div className="finance-lead">
-          <section className="finance-hero"><span className="eyebrow">Booked sales · all journeys</span><h2>{formatCurrency(grossSales)}</h2><p>From {bookings.length} active bookings, with {formatCurrency(pendingCustomerPayments)} still to collect.</p><div className="finance-inline-stats"><span><ArrowUpRight size={15} /> {formatCurrency(confirmedSales)} confirmed</span><span><Clock3 size={15} /> {formatCurrency(pendingVendorPayments)} partner payments due</span></div></section>
+          <section className="finance-hero"><span className="eyebrow">Booked sales · all journeys</span><h2>{formatCurrency(grossSales)}</h2><p>From {bookings.length} active bookings, with {formatCurrency(pendingCustomerPayments)} still to collect. Partner balances remain in their quoted currencies.</p><div className="finance-inline-stats"><span><ArrowUpRight size={15} /> {formatCurrency(confirmedSales)} confirmed</span>{vendorBalanceEntries.map(([currency, amount]) => <span key={currency}><Clock3 size={15} /> {formatCurrency(amount, currency)} due</span>)}</div></section>
           <section className="finance-side"><span className="eyebrow">International partners</span><h3>Every currency, in its own language.</h3><p>Amounts below remain in the currency your partner works in.</p><div className="currency-list">{vendors.filter((vendor) => vendor.pending > 0).map((vendor) => <div className="currency-row" key={vendor.id}><span>{vendor.company} <span className="person-subline">{vendor.currency}</span></span><strong>{formatCurrency(vendor.pending, vendor.currency)}</strong></div>)}{vendors.every((vendor) => vendor.pending === 0) && <div className="currency-row"><span>All partner balances are clear</span><Check size={15} /></div>}</div></section>
         </div>
         <div className="dashboard-lower finance-lower">
           <section className="section-band"><div className="section-heading"><div><span className="eyebrow">The last six months</span><h2>Sales beside gross profit</h2></div><span className="muted-copy">₹ lakh</span></div><RevenueChart /></section>
-          <section className="section-band"><div className="section-heading"><div><span className="eyebrow">Expected this month</span><h2>Coming due</h2></div></div><div className="finance-due-list"><div><span className="due-icon"><HandCoins /></span><span>Customer balances<strong>{formatCurrency(pendingCustomerPayments)}</strong></span><ArrowDownRight /></div><div><span className="due-icon due-icon-coral"><Building2 /></span><span>Partner payments<strong>{formatCurrency(pendingVendorPayments)}</strong></span><ArrowUpRight /></div></div></section>
+          <section className="section-band"><div className="section-heading"><div><span className="eyebrow">Expected this month</span><h2>Coming due</h2></div></div><div className="finance-due-list"><div><span className="due-icon"><HandCoins /></span><span>Customer balances<strong>{formatCurrency(pendingCustomerPayments)}</strong></span><ArrowDownRight /></div>{vendorBalanceEntries.length > 0 ? vendorBalanceEntries.map(([currency, amount]) => <div key={currency}><span className="due-icon due-icon-coral"><Building2 /></span><span>Partner balances · {currency}<strong>{formatCurrency(amount, currency)}</strong></span><ArrowUpRight /></div>) : <div><span className="due-icon due-icon-coral"><Building2 /></span><span>Partner balances<strong>All clear</strong></span><Check /></div>}</div></section>
         </div>
         <section className="finance-footnote"><span><CircleDollarSign size={16} /> Internal trip pricing</span><span>Every custom journey keeps the expense breakdown and expected gross profit private, separate from the customer quotation.</span><Button variant="outline" onClick={() => chooseSection("Custom Trip Builder")}>Open trip builder <ArrowRight /></Button></section>
       </>

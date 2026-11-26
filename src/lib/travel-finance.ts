@@ -30,6 +30,13 @@ export function calculateTripTotals(
   return { totalExpenses, packageAmount, grossProfit, profitMarginPercent };
 }
 
+export function groupCurrencyAmounts(entries: { currency: string; amount: number }[]) {
+  return entries.reduce<Record<string, number>>((totals, entry) => {
+    totals[entry.currency] = (totals[entry.currency] ?? 0) + entry.amount;
+    return totals;
+  }, {});
+}
+
 export function formatCurrency(amount: number, currency = "INR") {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
