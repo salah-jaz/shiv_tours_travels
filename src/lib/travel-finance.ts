@@ -1,10 +1,4 @@
-export type ExpenseCategory =
-  | "flights"
-  | "hotels"
-  | "food"
-  | "transport"
-  | "activities"
-  | "other";
+export type ExpenseCategory = "flights" | "hotels" | "food" | "transport" | "activities" | "other";
 
 export type ExpenseBreakdown = Record<ExpenseCategory, number>;
 

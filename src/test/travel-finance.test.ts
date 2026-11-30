@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { calculateTripTotals, defaultJapanExpenses, groupCurrencyAmounts } from "@/lib/travel-finance";
+import {
+  calculateTripTotals,
+  defaultJapanExpenses,
+  groupCurrencyAmounts,
+} from "@/lib/travel-finance";
 
 describe("custom trip pricing", () => {
   it("calculates the example package total, expenses, gross profit, and margin", () => {

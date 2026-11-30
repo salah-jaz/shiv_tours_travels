@@ -75,25 +75,33 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   head: () => ({
-      // Each content route sets its own page metadata. Never add social image metadata here.
+    // Each content route sets its own page metadata. Never add social image metadata here.
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-        { title: "SHIV · Travel, thoughtfully arranged" },
-        { name: "description", content: "A considered workspace for extraordinary journeys." },
-        { name: "author", content: "SHIV" },
-        { property: "og:title", content: "SHIV · Travel, thoughtfully arranged" },
-        { property: "og:description", content: "A considered workspace for extraordinary journeys." },
+      { title: "SHIV · Luxury Travel Operations & Itinerary Studio" },
+      {
+        name: "description",
+        content:
+          "A high-performance workspace for custom luxury travel, multi-currency supplier reconciliations, and instant client proposals.",
+      },
+      { name: "author", content: "SHIV" },
+      { property: "og:title", content: "SHIV · Luxury Travel Operations & Itinerary Studio" },
+      {
+        property: "og:description",
+        content:
+          "A high-performance workspace for custom luxury travel, multi-currency supplier reconciliations, and instant client proposals.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
-        { rel: "preconnect", href: "https://fonts.googleapis.com" },
-        { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-        {
-          rel: "stylesheet",
-          href: "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&display=swap",
-        },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
+      },
       {
         rel: "stylesheet",
         href: appCss,
