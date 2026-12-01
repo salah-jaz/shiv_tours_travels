@@ -30,4 +30,8 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project architecture
-- Keep the travel-agency prototype as a focused single-route client experience with typed local sample data; this keeps the presentation and interactions cohesive until persistence or distinct shareable page flows are requested.
+- Keep the travel-agency desk as a focused single-route client experience with typed local sample data.
+- Primary staff path is the 3-step **Book a Trip** wizard (customer → package/price → confirm). It auto-creates linked Lead + Quote + Booking (+ optional advance payment).
+- Advanced pipeline tools (Trip Builder, Quotes, Vendors, Finance) stay available but are secondary.
+- UI copy stays minimal (short titles/labels). Visual system: executive slate + royal indigo (`Fraunces` / `Sora`), not yellow/cream.
+- Prefer linking records with `leadId` / `quoteId` / `bookingId` / `customerId` in local state over adding routes until persistence or shareable page flows are requested.

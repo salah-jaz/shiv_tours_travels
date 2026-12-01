@@ -11,6 +11,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
+import { WaterRippleLayer } from "../components/WaterThemeEffects";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -79,18 +80,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "SHIV · Luxury Travel Operations & Itinerary Studio" },
+      { title: "SHIV Desk" },
       {
         name: "description",
-        content:
-          "A high-performance workspace for custom luxury travel, multi-currency supplier reconciliations, and instant client proposals.",
+        content: "SHIV travel desk",
       },
       { name: "author", content: "SHIV" },
-      { property: "og:title", content: "SHIV · Luxury Travel Operations & Itinerary Studio" },
+      { property: "og:title", content: "SHIV Desk" },
       {
         property: "og:description",
-        content:
-          "A high-performance workspace for custom luxury travel, multi-currency supplier reconciliations, and instant client proposals.",
+        content: "SHIV travel desk",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -100,7 +99,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap",
       },
       {
         rel: "stylesheet",
@@ -136,6 +135,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
+      <WaterRippleLayer />
     </QueryClientProvider>
   );
 }
