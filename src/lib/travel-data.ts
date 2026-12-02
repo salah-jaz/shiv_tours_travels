@@ -151,6 +151,7 @@ export type Booking = {
   leadId?: string;
   quoteId?: string;
   customerId?: string;
+  groupTripId?: string;
   memberIds?: string[];
   requiredDocs?: string[];
   closedAt?: string;
@@ -226,6 +227,7 @@ export type LeadFollowUpOutcome =
   | "Quote Shared"
   | "Interested"
   | "Price Negotiating"
+  | "Confirmed / Ready to Book"
   | "Not Interested";
 
 export type LeadFollowUp = {
@@ -336,4 +338,71 @@ export type AccountTransaction = {
   kind: "opening" | "entry";
   createdAt: string;
   paymentId?: string;
+};
+
+export type GroupTripStatus =
+  | "Announced"
+  | "Filling Fast"
+  | "Confirmed"
+  | "Full"
+  | "Departed"
+  | "Completed"
+  | "Cancelled";
+
+export type GroupMemberStatus =
+  | "Joined"
+  | "Advance Paid"
+  | "Confirmed"
+  | "Waitlist"
+  | "Cancelled";
+
+export type RoomPreference =
+  | "Twin Sharing"
+  | "Triple Sharing"
+  | "Single Supplement"
+  | "Any";
+
+export type GroupTripMember = {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  city?: string;
+  gender?: "Male" | "Female" | "Other" | "";
+  age?: number;
+  seats: number;
+  roomPreference?: RoomPreference;
+  totalAmount: number;
+  paidAmount: number;
+  status: GroupMemberStatus;
+  joinedAt: string;
+  notes?: string;
+  customerId?: string;
+  bookingId?: string;
+  leadId?: string;
+};
+
+export type GroupTrip = {
+  id: string;
+  title: string;
+  destination: string;
+  departureCity?: string;
+  departureDate: string;
+  returnDate?: string;
+  nights: number;
+  days: number;
+  totalSeats: number;
+  minSeats?: number;
+  pricePerPerson: number;
+  tokenAmount?: number;
+  captainName?: string;
+  captainPhone?: string;
+  packageId?: string;
+  status: GroupTripStatus;
+  announcementText?: string;
+  highlights?: string[];
+  notes?: string;
+  imageKey?: string;
+  createdAt: string;
+  members: GroupTripMember[];
 };

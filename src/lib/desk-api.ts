@@ -5,11 +5,13 @@ import maldivesImage from "@/assets/maldives-travel.webp";
 import singaporeImage from "@/assets/singapore-travel.webp";
 import swissImage from "@/assets/swiss-travel.webp";
 import thailandImage from "@/assets/thailand-travel.webp";
+import type { DeskModuleSlug } from "@/lib/desk-modules";
 import type {
   Account,
   AccountTransaction,
   Booking,
   Customer,
+  GroupTrip,
   Lead,
   Payment,
   Quote,
@@ -31,6 +33,7 @@ export type DeskSnapshot = {
   payments: Payment[];
   accounts: Account[];
   accountTransactions: AccountTransaction[];
+  groupTrips?: GroupTrip[];
 };
 
 export type DeskApiPayload = Omit<DeskSnapshot, "packages"> & {
@@ -96,6 +99,7 @@ export function toDeskSnapshot(payload: DeskApiPayload): DeskSnapshot {
     payments: payload.payments ?? [],
     accounts: payload.accounts ?? [],
     accountTransactions: payload.accountTransactions ?? [],
+    groupTrips: payload.groupTrips ?? [],
   };
 }
 
@@ -113,11 +117,24 @@ export function toDeskApiPayload(snapshot: DeskSnapshot): DeskApiPayload {
     payments: snapshot.payments,
     accounts: snapshot.accounts,
     accountTransactions: snapshot.accountTransactions,
+    groupTrips: snapshot.groupTrips ?? [],
   };
 }
 
-export async function fetchDeskSnapshot(signal?: AbortSignal): Promise<DeskSnapshot> {
-  const response = await fetch(`${API_BASE_URL}/desk`, {
+export function getModuleApiUrl(moduleSlug?: DeskModuleSlug, includeDesk = true): string {
+  if (!moduleSlug) {
+    return `${API_BASE_URL}/desk`;
+  }
+  return includeDesk
+    ? `${API_BASE_URL}/${moduleSlug}?include=desk`
+    : `${API_BASE_URL}/${moduleSlug}`;
+}
+
+export async function fetchDeskSnapshot(
+  signal?: AbortSignal,
+  moduleSlug?: DeskModuleSlug,
+): Promise<DeskSnapshot> {
+  const response = await fetch(getModuleApiUrl(moduleSlug, true), {
     method: "GET",
     headers: { Accept: "application/json" },
     ...(signal ? { signal } : {}),
@@ -134,8 +151,9 @@ export async function fetchDeskSnapshot(signal?: AbortSignal): Promise<DeskSnaps
 export async function saveDeskSnapshot(
   snapshot: DeskSnapshot,
   signal?: AbortSignal,
+  moduleSlug?: DeskModuleSlug,
 ): Promise<DeskSnapshot> {
-  const response = await fetch(`${API_BASE_URL}/desk`, {
+  const response = await fetch(getModuleApiUrl(moduleSlug, true), {
     method: "PUT",
     headers: {
       Accept: "application/json",

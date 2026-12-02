@@ -45,9 +45,9 @@ const INTERACTIVE_SELECTOR = [
 ].join(", ");
 
 const RING_COLORS: Record<WaterRing["kind"], [number, number, number]> = {
-  gold: [122, 146, 118],
-  highlight: [248, 245, 238],
-  amber: [212, 204, 186],
+  gold: [128, 162, 120],
+  highlight: [252, 250, 245],
+  amber: [224, 212, 186],
 };
 
 function createSplash(x: number, y: number, now: number): WaterSplash {

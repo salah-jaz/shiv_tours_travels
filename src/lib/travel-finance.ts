@@ -428,3 +428,14 @@ export function packageUnitCost(pkg: Pick<TravelPackage, "expenses" | "customExp
   }
   return Math.max(0, Number(pkg.costTotal) || 0);
 }
+
+/** Return the unit multiplier for a package pricing basis and traveller count. */
+export function packagePriceMultiplier(
+  pricingBasis: TravelPackage["pricingBasis"] | undefined,
+  pax: number,
+): number {
+  const safePax = Math.max(1, Math.floor(pax) || 1);
+  if (pricingBasis === "Per Group") return 1;
+  if (pricingBasis === "Per Couple") return Math.max(1, Math.ceil(safePax / 2));
+  return safePax;
+}

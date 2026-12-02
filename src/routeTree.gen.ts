@@ -10,33 +10,206 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BookingsRouteImport } from './routes/bookings'
+import { Route as CustomersRouteImport } from './routes/customers'
+import { Route as DestinationsRouteImport } from './routes/destinations'
+import { Route as FinanceRouteImport } from './routes/finance'
+import { Route as GroupTripsRouteImport } from './routes/group-trips'
+import { Route as LeadsRouteImport } from './routes/leads'
+import { Route as OverviewRouteImport } from './routes/overview'
+import { Route as PackagesRouteImport } from './routes/packages'
+import { Route as QuotesRouteImport } from './routes/quotes'
+import { Route as ReportsRouteImport } from './routes/reports'
+import { Route as StrangersTripsRouteImport } from './routes/strangers-trips'
+import { Route as TripBuilderRouteImport } from './routes/trip-builder'
+import { Route as VendorsRouteImport } from './routes/vendors'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BookingsRoute = BookingsRouteImport.update({
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CustomersRoute = CustomersRouteImport.update({
+  id: '/customers',
+  path: '/customers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DestinationsRoute = DestinationsRouteImport.update({
+  id: '/destinations',
+  path: '/destinations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FinanceRoute = FinanceRouteImport.update({
+  id: '/finance',
+  path: '/finance',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GroupTripsRoute = GroupTripsRouteImport.update({
+  id: '/group-trips',
+  path: '/group-trips',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LeadsRoute = LeadsRouteImport.update({
+  id: '/leads',
+  path: '/leads',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OverviewRoute = OverviewRouteImport.update({
+  id: '/overview',
+  path: '/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PackagesRoute = PackagesRouteImport.update({
+  id: '/packages',
+  path: '/packages',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const QuotesRoute = QuotesRouteImport.update({
+  id: '/quotes',
+  path: '/quotes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReportsRoute = ReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StrangersTripsRoute = StrangersTripsRouteImport.update({
+  id: '/strangers-trips',
+  path: '/strangers-trips',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TripBuilderRoute = TripBuilderRouteImport.update({
+  id: '/trip-builder',
+  path: '/trip-builder',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VendorsRoute = VendorsRouteImport.update({
+  id: '/vendors',
+  path: '/vendors',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/bookings': typeof BookingsRoute
+  '/customers': typeof CustomersRoute
+  '/destinations': typeof DestinationsRoute
+  '/finance': typeof FinanceRoute
+  '/group-trips': typeof GroupTripsRoute
+  '/leads': typeof LeadsRoute
+  '/overview': typeof OverviewRoute
+  '/packages': typeof PackagesRoute
+  '/quotes': typeof QuotesRoute
+  '/reports': typeof ReportsRoute
+  '/strangers-trips': typeof StrangersTripsRoute
+  '/trip-builder': typeof TripBuilderRoute
+  '/vendors': typeof VendorsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/bookings': typeof BookingsRoute
+  '/customers': typeof CustomersRoute
+  '/destinations': typeof DestinationsRoute
+  '/finance': typeof FinanceRoute
+  '/group-trips': typeof GroupTripsRoute
+  '/leads': typeof LeadsRoute
+  '/overview': typeof OverviewRoute
+  '/packages': typeof PackagesRoute
+  '/quotes': typeof QuotesRoute
+  '/reports': typeof ReportsRoute
+  '/strangers-trips': typeof StrangersTripsRoute
+  '/trip-builder': typeof TripBuilderRoute
+  '/vendors': typeof VendorsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/bookings': typeof BookingsRoute
+  '/customers': typeof CustomersRoute
+  '/destinations': typeof DestinationsRoute
+  '/finance': typeof FinanceRoute
+  '/group-trips': typeof GroupTripsRoute
+  '/leads': typeof LeadsRoute
+  '/overview': typeof OverviewRoute
+  '/packages': typeof PackagesRoute
+  '/quotes': typeof QuotesRoute
+  '/reports': typeof ReportsRoute
+  '/strangers-trips': typeof StrangersTripsRoute
+  '/trip-builder': typeof TripBuilderRoute
+  '/vendors': typeof VendorsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/bookings'
+    | '/customers'
+    | '/destinations'
+    | '/finance'
+    | '/group-trips'
+    | '/leads'
+    | '/overview'
+    | '/packages'
+    | '/quotes'
+    | '/reports'
+    | '/strangers-trips'
+    | '/trip-builder'
+    | '/vendors'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/bookings'
+    | '/customers'
+    | '/destinations'
+    | '/finance'
+    | '/group-trips'
+    | '/leads'
+    | '/overview'
+    | '/packages'
+    | '/quotes'
+    | '/reports'
+    | '/strangers-trips'
+    | '/trip-builder'
+    | '/vendors'
+  id:
+    | '__root__'
+    | '/'
+    | '/bookings'
+    | '/customers'
+    | '/destinations'
+    | '/finance'
+    | '/group-trips'
+    | '/leads'
+    | '/overview'
+    | '/packages'
+    | '/quotes'
+    | '/reports'
+    | '/strangers-trips'
+    | '/trip-builder'
+    | '/vendors'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BookingsRoute: typeof BookingsRoute
+  CustomersRoute: typeof CustomersRoute
+  DestinationsRoute: typeof DestinationsRoute
+  FinanceRoute: typeof FinanceRoute
+  GroupTripsRoute: typeof GroupTripsRoute
+  LeadsRoute: typeof LeadsRoute
+  OverviewRoute: typeof OverviewRoute
+  PackagesRoute: typeof PackagesRoute
+  QuotesRoute: typeof QuotesRoute
+  ReportsRoute: typeof ReportsRoute
+  StrangersTripsRoute: typeof StrangersTripsRoute
+  TripBuilderRoute: typeof TripBuilderRoute
+  VendorsRoute: typeof VendorsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +221,115 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/bookings': {
+      id: '/bookings'
+      path: '/bookings'
+      fullPath: '/bookings'
+      preLoaderRoute: typeof BookingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/customers': {
+      id: '/customers'
+      path: '/customers'
+      fullPath: '/customers'
+      preLoaderRoute: typeof CustomersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/destinations': {
+      id: '/destinations'
+      path: '/destinations'
+      fullPath: '/destinations'
+      preLoaderRoute: typeof DestinationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/finance': {
+      id: '/finance'
+      path: '/finance'
+      fullPath: '/finance'
+      preLoaderRoute: typeof FinanceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/group-trips': {
+      id: '/group-trips'
+      path: '/group-trips'
+      fullPath: '/group-trips'
+      preLoaderRoute: typeof GroupTripsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/leads': {
+      id: '/leads'
+      path: '/leads'
+      fullPath: '/leads'
+      preLoaderRoute: typeof LeadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/overview': {
+      id: '/overview'
+      path: '/overview'
+      fullPath: '/overview'
+      preLoaderRoute: typeof OverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/packages': {
+      id: '/packages'
+      path: '/packages'
+      fullPath: '/packages'
+      preLoaderRoute: typeof PackagesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/quotes': {
+      id: '/quotes'
+      path: '/quotes'
+      fullPath: '/quotes'
+      preLoaderRoute: typeof QuotesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reports': {
+      id: '/reports'
+      path: '/reports'
+      fullPath: '/reports'
+      preLoaderRoute: typeof ReportsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/strangers-trips': {
+      id: '/strangers-trips'
+      path: '/strangers-trips'
+      fullPath: '/strangers-trips'
+      preLoaderRoute: typeof StrangersTripsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/trip-builder': {
+      id: '/trip-builder'
+      path: '/trip-builder'
+      fullPath: '/trip-builder'
+      preLoaderRoute: typeof TripBuilderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vendors': {
+      id: '/vendors'
+      path: '/vendors'
+      fullPath: '/vendors'
+      preLoaderRoute: typeof VendorsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BookingsRoute: BookingsRoute,
+  CustomersRoute: CustomersRoute,
+  DestinationsRoute: DestinationsRoute,
+  FinanceRoute: FinanceRoute,
+  GroupTripsRoute: GroupTripsRoute,
+  LeadsRoute: LeadsRoute,
+  OverviewRoute: OverviewRoute,
+  PackagesRoute: PackagesRoute,
+  QuotesRoute: QuotesRoute,
+  ReportsRoute: ReportsRoute,
+  StrangersTripsRoute: StrangersTripsRoute,
+  TripBuilderRoute: TripBuilderRoute,
+  VendorsRoute: VendorsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

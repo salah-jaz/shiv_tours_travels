@@ -5,6 +5,7 @@ import {
   Mail,
   MessageCircle,
   Phone,
+  Plane,
   Send,
   Users,
 } from "lucide-react";
@@ -44,6 +45,7 @@ const OUTCOMES: LeadFollowUpOutcome[] = [
   "Quote Shared",
   "Interested",
   "Price Negotiating",
+  "Confirmed / Ready to Book",
   "Not Interested",
 ];
 
@@ -52,6 +54,7 @@ const QUICK_NOTES = [
   "Called client — discussed dates & hotel options",
   "No answer — will try again tomorrow",
   "Client requested revised quote / lower budget option",
+  "Client confirmed! Ready to book & pay advance",
   "Waiting for passport copies & confirmation",
 ];
 
@@ -71,6 +74,7 @@ export function LeadFollowUpModal({
   toIsoDateInput,
   tripDateLabel,
   onSaveFollowUp,
+  onConfirmAndBook,
   onCancel,
 }: {
   lead: Lead;
@@ -79,6 +83,7 @@ export function LeadFollowUpModal({
   toIsoDateInput: (value: string) => string;
   tripDateLabel: (value: string) => string;
   onSaveFollowUp: (submission: FollowUpSubmission) => void;
+  onConfirmAndBook?: (submission: FollowUpSubmission) => void;
   onCancel: () => void;
 }) {
   const defaultNextDate = addDaysToIsoDate(todayIso, 2);
@@ -102,8 +107,7 @@ export function LeadFollowUpModal({
   const whatsappUrl = buildWhatsAppFollowUpUrl(lead);
   const mailtoUrl = buildMailtoUrl(lead);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const buildSubmission = (overrideStatus?: LeadStatus): FollowUpSubmission => {
     const nowTime = new Intl.DateTimeFormat("en-IN", {
       hour: "2-digit",
       minute: "2-digit",
@@ -116,7 +120,10 @@ export function LeadFollowUpModal({
       4,
     );
 
-    const formattedNext = nextDate ? tripDateLabel(nextDate) : undefined;
+    const effectiveStatus = overrideStatus ?? nextStatus;
+    const effectiveNextDate =
+      effectiveStatus === "Won" || effectiveStatus === "Lost" ? "" : nextDate;
+    const formattedNext = effectiveNextDate ? tripDateLabel(effectiveNextDate) : undefined;
     const entry: LeadFollowUp = {
       id: entryId,
       date: `${tripDateLabel(todayIso)} · ${nowTime}`,
@@ -127,14 +134,19 @@ export function LeadFollowUpModal({
       ...(lead.assignedTo ? { loggedBy: lead.assignedTo } : {}),
     };
 
-    onSaveFollowUp({
+    return {
       leadId: lead.id,
       entry,
-      nextFollowUpDate: nextDate,
-      nextFollowUpTime: nextTime,
+      nextFollowUpDate: effectiveNextDate,
+      nextFollowUpTime: effectiveNextDate ? nextTime : "",
       nextFollowUpType: nextChannel,
-      nextStatus,
-    });
+      nextStatus: effectiveStatus,
+    };
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    onSaveFollowUp(buildSubmission());
   };
 
   return (
@@ -249,6 +261,9 @@ export function LeadFollowUpModal({
                   setNextStatus("Proposal sent");
                 } else if (val === "Interested" && (nextStatus === "New" || nextStatus === "Contacted")) {
                   setNextStatus("Qualified");
+                } else if (val === "Confirmed / Ready to Book") {
+                  setNextStatus("Won");
+                  setNextDate("");
                 } else if (val === "Not Interested") {
                   setNextStatus("Lost");
                   setNextDate("");
@@ -384,6 +399,16 @@ export function LeadFollowUpModal({
           <Button type="button" variant="outline" onClick={onCancel}>
             Close
           </Button>
+          {onConfirmAndBook && lead.status !== "Won" && lead.status !== "Lost" && (
+            <Button
+              type="button"
+              variant="outline"
+              className="followup-confirm-book-btn"
+              onClick={() => onConfirmAndBook(buildSubmission("Won"))}
+            >
+              <Plane size={14} /> Log &amp; Book Trip
+            </Button>
+          )}
           <Button type="submit" className="button-hero">
             <Check size={14} /> Log Follow-up
           </Button>

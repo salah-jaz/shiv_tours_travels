@@ -450,6 +450,98 @@ export function deleteBookingPaymentLedger(params: {
   };
 }
 
+export function deleteBookingsAndReverseLedgers(params: {
+  bookingIds: Set<string>;
+  bookings: Booking[];
+  payments: Payment[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+  customers: Customer[];
+}): {
+  deletedBookings: Booking[];
+  bookings: Booking[];
+  payments: Payment[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+  customers: Customer[];
+} {
+  const { bookingIds, bookings } = params;
+  if (bookingIds.size === 0) {
+    return {
+      deletedBookings: [],
+      bookings,
+      payments: params.payments,
+      accounts: params.accounts,
+      accountTransactions: params.accountTransactions,
+      customers: params.customers,
+    };
+  }
+
+  const deletedBookings = bookings.filter((booking) => bookingIds.has(booking.id));
+  if (deletedBookings.length === 0) {
+    return {
+      deletedBookings: [],
+      bookings,
+      payments: params.payments,
+      accounts: params.accounts,
+      accountTransactions: params.accountTransactions,
+      customers: params.customers,
+    };
+  }
+
+  let nextPayments = params.payments;
+  let nextAccounts = params.accounts;
+  let nextTransactions = params.accountTransactions;
+  let nextCustomers = params.customers;
+
+  for (const targetBooking of deletedBookings) {
+    const bookingPayments = paymentsForBooking(nextPayments, targetBooking.id);
+    let workingBooking = targetBooking;
+    let reversedPaymentsTotal = 0;
+
+    for (const payment of bookingPayments) {
+      const res = deleteBookingPaymentLedger({
+        booking: workingBooking,
+        paymentId: payment.id,
+        payments: nextPayments,
+        accounts: nextAccounts,
+        accountTransactions: nextTransactions,
+        customers: nextCustomers,
+      });
+      nextPayments = res.payments;
+      nextAccounts = res.accounts;
+      nextTransactions = res.accountTransactions;
+      nextCustomers = res.customers;
+      workingBooking = { ...workingBooking, ...res.bookingUpdate };
+      if (res.deletedPayment) {
+        reversedPaymentsTotal += res.deletedPayment.amount;
+      }
+    }
+
+    if (targetBooking.customerId) {
+      const remainingUnpaidSpend = Math.max(0, targetBooking.amount - reversedPaymentsTotal);
+      nextCustomers = nextCustomers.map((customer) =>
+        customer.id === targetBooking.customerId
+          ? {
+              ...customer,
+              trips: Math.max(0, customer.trips - 1),
+              spent: Math.max(0, customer.spent - remainingUnpaidSpend),
+            }
+          : customer,
+      );
+    }
+  }
+
+  return {
+    deletedBookings,
+    bookings: bookings.filter((booking) => !bookingIds.has(booking.id)),
+    payments: nextPayments,
+    accounts: nextAccounts,
+    accountTransactions: nextTransactions,
+    customers: nextCustomers,
+  };
+}
+
 export function syncPaymentFromAccountTransaction(params: {
   transaction: AccountTransaction;
   payments: Payment[];

@@ -36,6 +36,8 @@ class DeskController extends Controller
             'accounts.*.id' => ['required', 'string', 'max:32'],
             'accountTransactions' => ['present', 'array'],
             'accountTransactions.*.id' => ['required', 'string', 'max:32'],
+            'groupTrips' => ['sometimes', 'array'],
+            'groupTrips.*.id' => ['required', 'string', 'max:32'],
         ]);
 
         $this->desk->replace($request->only([
@@ -48,6 +50,7 @@ class DeskController extends Controller
             'payments',
             'accounts',
             'accountTransactions',
+            'groupTrips',
         ]));
 
         return response()->json($this->desk->snapshot());
