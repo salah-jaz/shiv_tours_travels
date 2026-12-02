@@ -5,6 +5,9 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
+  Download,
+  Eye,
   Flame,
   LayoutGrid,
   List,
@@ -18,9 +21,10 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Target,
   Trash2,
   Upload,
-  Eye,
+  UserCheck,
   X,
 } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -30,6 +34,7 @@ import {
   buildMailtoUrl,
   buildTelUrl,
   buildWhatsAppFollowUpUrl,
+  exportLeadsCsv,
   formatRelativeLeadAge,
   getLeadCallbackInfo,
   getLeadInitials,
@@ -44,6 +49,7 @@ import { formatCurrency } from "@/lib/travel-finance";
 
 export type LeadsSubTab = "pipeline" | "callbacks";
 export type LeadsViewMode = "board" | "list";
+type LeadsSortKey = "default" | "budget_desc" | "urgent" | "score_desc";
 
 type LeadsModuleProps = {
   leads: Lead[];
@@ -57,6 +63,8 @@ type LeadsModuleProps = {
   expandedLeadIds: Record<string, boolean>;
   onToggleExpandLead: (leadId: string) => void;
   onOpenNewLead: () => void;
+  onOpenNewLeadForStage?: (status: LeadStatus) => void;
+  onBulkUpdateLeads?: (leadIds: string[], patch: Partial<Lead>) => void;
   onOpenImportLeads: () => void;
   onViewLead: (lead: Lead) => void;
   onEditLead: (lead: Lead) => void;
@@ -69,6 +77,7 @@ type LeadsModuleProps = {
   onBookLead: (lead: Lead) => void;
   onOpenTripBuilder: (lead: Lead) => void;
   onRefreshReminders: () => void;
+  onNotify?: (message: string) => void;
   renderStatusPill: (status: string) => ReactNode;
 };
 
@@ -76,14 +85,50 @@ const PIPELINE_COLUMNS: {
   key: PipelineColumnKey;
   label: string;
   emptyText: string;
+  quickStatus: LeadStatus | null;
 }[] = [
-  { key: "New", label: "New", emptyText: "Drop inquiries here" },
-  { key: "In progress", label: "In progress", emptyText: "Drop inquiries here" },
-  { key: "Won", label: "Won", emptyText: "Drop inquiries here" },
-  { key: "Lost", label: "Lost", emptyText: "Drop inquiries here" },
+  { key: "New", label: "New", emptyText: "Drop inquiries here", quickStatus: "New" },
+  {
+    key: "In progress",
+    label: "In progress",
+    emptyText: "Drop inquiries here",
+    quickStatus: "Contacted",
+  },
+  { key: "Won", label: "Won", emptyText: "Drop inquiries here", quickStatus: null },
+  { key: "Lost", label: "Lost", emptyText: "Drop inquiries here", quickStatus: "Lost" },
 ];
 
 const IN_PROGRESS_STATUSES: LeadStatus[] = ["Contacted", "Qualified", "Proposal sent"];
+
+function formatCompactINR(value: number) {
+  if (value >= 10000000) return `₹${(value / 10000000).toFixed(1)}Cr`;
+  if (value >= 100000) return `₹${(value / 100000).toFixed(1)}L`;
+  if (value >= 1000) return `₹${Math.round(value / 1000)}K`;
+  return `₹${value}`;
+}
+
+export function computeLeadScore(lead: Lead): number {
+  let score = 20;
+  if (lead.phone?.trim()) score += 15;
+  if (lead.email?.trim()) score += 10;
+  if (lead.travelDate?.trim()) score += 15;
+  if ((lead.budget || 0) > 0) score += 15;
+  if ((lead.followUps?.length ?? 0) > 0) score += 10;
+  if (lead.quoteId) score += 10;
+  if (lead.priority === "Hot") score += 5;
+  return Math.min(100, score);
+}
+
+function downloadLeadsCsvFile(leadsToExport: Lead[], filename: string) {
+  const csv = exportLeadsCsv(leadsToExport);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 export function LeadsModule({
   leads,
@@ -97,6 +142,8 @@ export function LeadsModule({
   expandedLeadIds,
   onToggleExpandLead,
   onOpenNewLead,
+  onOpenNewLeadForStage,
+  onBulkUpdateLeads,
   onOpenImportLeads,
   onViewLead,
   onEditLead,
@@ -109,14 +156,19 @@ export function LeadsModule({
   onBookLead,
   onOpenTripBuilder,
   onRefreshReminders,
+  onNotify,
   renderStatusPill,
 }: LeadsModuleProps) {
   const [subTab, setSubTab] = useState<LeadsSubTab>("pipeline");
   const [viewMode, setViewMode] = useState<LeadsViewMode>("board");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [columnQuickFilter, setColumnQuickFilter] = useState<"All" | PipelineColumnKey>("All");
   const [priorityFilter, setPriorityFilter] = useState<"All" | LeadPriority>("All");
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
   const [sourceFilter, setSourceFilter] = useState<string>("All");
+  const [sortBy, setSortBy] = useState<LeadsSortKey>("default");
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [bulkOwnerValue, setBulkOwnerValue] = useState("");
 
   const [callbackRange, setCallbackRange] = useState<CallbackRangeKey>("today");
   const [callbackOwnerFilter, setCallbackOwnerFilter] = useState<string>("All");
@@ -134,12 +186,58 @@ export function LeadsModule({
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [leads]);
 
-  const sourceOptions = useMemo(() => {
-    const sources = new Set<string>();
+  const sourceBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
     for (const lead of leads) {
-      if (lead.source) sources.add(lead.source);
+      if (lead.source) counts.set(lead.source, (counts.get(lead.source) ?? 0) + 1);
     }
-    return Array.from(sources).sort((a, b) => a.localeCompare(b));
+    return Array.from(counts.entries())
+      .map(([source, count]) => ({ source, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [leads]);
+
+  const sourceOptions = useMemo(
+    () => sourceBreakdown.map((item) => item.source).sort((a, b) => a.localeCompare(b)),
+    [sourceBreakdown],
+  );
+
+  const pipelineSummary = useMemo(() => {
+    const colCounts: Record<PipelineColumnKey, number> = {
+      New: 0,
+      "In progress": 0,
+      Won: 0,
+      Lost: 0,
+    };
+    const colBudgets: Record<PipelineColumnKey, number> = {
+      New: 0,
+      "In progress": 0,
+      Won: 0,
+      Lost: 0,
+    };
+    let totalValue = 0;
+    let hotCount = 0;
+
+    for (const lead of leads) {
+      const col = getPipelineColumn(lead.status);
+      colCounts[col] += 1;
+      colBudgets[col] += lead.budget || 0;
+      if (lead.status !== "Lost") {
+        totalValue += lead.budget || 0;
+      }
+      if (lead.priority === "Hot" && lead.status !== "Won" && lead.status !== "Lost") {
+        hotCount += 1;
+      }
+    }
+
+    const winRate = leads.length > 0 ? Math.round((colCounts.Won / leads.length) * 100) : 0;
+
+    return {
+      colCounts,
+      colBudgets,
+      totalValue,
+      hotCount,
+      winRate,
+    };
   }, [leads]);
 
   const callbackStats = useMemo(() => {
@@ -174,13 +272,15 @@ export function LeadsModule({
 
   const filteredPipelineLeads = useMemo(() => {
     const normalized = query.toLowerCase().trim();
-    return leads.filter((lead) => {
+    const matched = leads.filter((lead) => {
       const matchesSearch =
         normalized.length === 0 ||
         `${lead.id} ${lead.name} ${lead.email} ${lead.phone} ${lead.whatsapp ?? ""} ${lead.city ?? ""} ${lead.company ?? ""} ${lead.destination} ${lead.tripType ?? ""} ${lead.assignedTo ?? ""} ${lead.source} ${lead.status} ${lead.notes}`
           .toLowerCase()
           .includes(normalized);
       const matchesStage = leadFilter === "All leads" || lead.status === leadFilter;
+      const matchesColumn =
+        columnQuickFilter === "All" || getPipelineColumn(lead.status) === columnQuickFilter;
       const info = getLeadCallbackInfo(lead);
       const matchesFollowUp =
         leadFollowUpFilter === "All" ||
@@ -202,24 +302,39 @@ export function LeadsModule({
       return (
         matchesSearch &&
         matchesStage &&
+        matchesColumn &&
         matchesFollowUp &&
         matchesPriority &&
         matchesOwner &&
         matchesSource
       );
     });
+
+    if (sortBy === "budget_desc") {
+      return [...matched].sort((a, b) => (b.budget || 0) - (a.budget || 0));
+    }
+    if (sortBy === "urgent") {
+      return sortLeadsForCallbacks(matched);
+    }
+    if (sortBy === "score_desc") {
+      return [...matched].sort((a, b) => computeLeadScore(b) - computeLeadScore(a));
+    }
+    return matched;
   }, [
+    columnQuickFilter,
     leadFilter,
     leadFollowUpFilter,
     leads,
     ownerFilter,
     priorityFilter,
     query,
+    sortBy,
     sourceFilter,
   ]);
 
   const activeFilterCount = [
     leadFilter !== "All leads",
+    columnQuickFilter !== "All",
     leadFollowUpFilter !== "All",
     priorityFilter !== "All",
     ownerFilter !== "All",
@@ -229,6 +344,7 @@ export function LeadsModule({
   const clearPipelineFilters = () => {
     onLeadFilterChange("All leads");
     onLeadFollowUpFilterChange("All");
+    setColumnQuickFilter("All");
     setPriorityFilter("All");
     setOwnerFilter("All");
     setSourceFilter("All");
@@ -276,121 +392,320 @@ export function LeadsModule({
     setDragOverColumn(null);
   };
 
+  const handleStageTabClick = (col: "All" | PipelineColumnKey) => {
+    setColumnQuickFilter(col);
+    if (col === "All" || col === "In progress") {
+      onLeadFilterChange("All leads");
+    } else {
+      onLeadFilterChange(col);
+    }
+  };
+
+  const activeStageTab: "All" | PipelineColumnKey =
+    columnQuickFilter !== "All"
+      ? columnQuickFilter
+      : leadFilter === "New" || leadFilter === "Won" || leadFilter === "Lost"
+        ? leadFilter
+        : IN_PROGRESS_STATUSES.includes(leadFilter as LeadStatus)
+          ? "In progress"
+          : "All";
+
+  const selectedSet = useMemo(() => new Set(selectedLeadIds), [selectedLeadIds]);
+  const allFilteredSelected =
+    filteredPipelineLeads.length > 0 &&
+    filteredPipelineLeads.every((lead) => selectedSet.has(lead.id));
+
+  const toggleSelectLead = (leadId: string) => {
+    setSelectedLeadIds((current) =>
+      current.includes(leadId) ? current.filter((id) => id !== leadId) : [...current, leadId],
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedLeadIds([]);
+    } else {
+      setSelectedLeadIds(filteredPipelineLeads.map((lead) => lead.id));
+    }
+  };
+
+  const handleExportCsv = (subset?: Lead[]) => {
+    const target = subset && subset.length > 0 ? subset : filteredPipelineLeads;
+    downloadLeadsCsvFile(target, `shiv-leads-${new Date().toISOString().slice(0, 10)}.csv`);
+    onNotify?.(`Exported ${target.length} lead${target.length === 1 ? "" : "s"} to CSV`);
+  };
+
   return (
     <div className="leads-workspace">
-      <div className="leads-top-bar">
-        <div className="leads-subtab-switch" role="tablist" aria-label="Leads views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "pipeline"}
-            data-active={subTab === "pipeline"}
-            className="leads-subtab-btn"
-            onClick={() => setSubTab("pipeline")}
-          >
-            <LayoutGrid size={14} />
-            <span>Pipeline</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "callbacks"}
-            data-active={subTab === "callbacks"}
-            className="leads-subtab-btn"
-            onClick={() => setSubTab("callbacks")}
-          >
-            <CalendarClock size={14} />
-            <span>Callbacks</span>
-            {callbackStats.dueNow > 0 && (
-              <span
-                className="leads-reminder-badge"
-                data-overdue={callbackStats.overdue > 0}
-                aria-hidden="true"
-              >
-                {callbackStats.dueNow}
-              </span>
-            )}
-          </button>
+      {/* Compact Sunlit Leads Command Header */}
+      <section className="leads-hero leads-hero-compact" aria-label="Leads command header">
+        <div className="leads-hero-art" aria-hidden="true">
+          <svg viewBox="0 0 600 140" preserveAspectRatio="xMidYMid slice">
+            <circle cx="535" cy="30" r="46" fill="#fdba74" fillOpacity="0.2" />
+            <path
+              d="M390 120 Q460 45 555 34"
+              stroke="#ea580c"
+              strokeOpacity="0.18"
+              strokeWidth="2"
+              strokeDasharray="5 5"
+              fill="none"
+            />
+          </svg>
         </div>
 
-        {subTab === "pipeline" && (
-          <div className="leads-top-actions">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="leads-import-btn"
-              onClick={onOpenImportLeads}
-            >
-              <Upload size={14} />
-              <span>Import</span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="leads-add-btn"
-              aria-label="New Lead"
-              onClick={onOpenNewLead}
-            >
-              <Plus size={14} />
-              <span>Add</span>
-            </Button>
+        <div className="leads-hero-inner">
+          <div className="leads-hero-copy">
+            <div className="leads-hero-title-row">
+              <h1>Leads</h1>
+              <span className="leads-hero-count-pill">
+                {leads.length} · {formatCompactINR(pipelineSummary.totalValue)}
+              </span>
+            </div>
+          </div>
+
+          <div className="leads-hero-right">
+            <div className="leads-subtab-switch" role="tablist" aria-label="Leads views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === "pipeline"}
+                data-active={subTab === "pipeline"}
+                className="leads-subtab-btn"
+                onClick={() => setSubTab("pipeline")}
+              >
+                <LayoutGrid size={14} />
+                <span>Pipeline</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === "callbacks"}
+                data-active={subTab === "callbacks"}
+                className="leads-subtab-btn"
+                onClick={() => setSubTab("callbacks")}
+              >
+                <CalendarClock size={14} />
+                <span>Callbacks</span>
+                {callbackStats.dueNow > 0 && (
+                  <span
+                    className="leads-reminder-badge"
+                    data-overdue={callbackStats.overdue > 0}
+                    aria-hidden="true"
+                  >
+                    {callbackStats.dueNow}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {subTab === "pipeline" && (
+              <div className="leads-top-actions">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="dash-hero-btn-soft"
+                  onClick={onOpenImportLeads}
+                >
+                  <Upload size={14} />
+                  <span>Import</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="button-hero leads-hero-add"
+                  aria-label="New Lead"
+                  onClick={onOpenNewLead}
+                >
+                  <Plus size={14} />
+                  <span>Add Lead</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Fixed Pipeline Insights Strip */}
+      <div className="leads-insights-panel">
+        <section className="dash-kpi-grid" aria-label="Lead pipeline metrics">
+          <button
+            type="button"
+            className="dash-kpi-card"
+            onClick={() => {
+              setSubTab("pipeline");
+              clearPipelineFilters();
+            }}
+          >
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle amber">
+                <Target size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Total Pipeline</span>
+                <strong className="dash-kpi-value">
+                  {formatCurrency(pipelineSummary.totalValue)}
+                </strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill warning">{leads.length} leads</span>
+              <span className="dash-kpi-hint">
+                {pipelineSummary.colCounts.New} new · {pipelineSummary.colCounts["In progress"]}{" "}
+                active
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="dash-kpi-card"
+            onClick={() => {
+              setSubTab("pipeline");
+              setPriorityFilter((prev) => (prev === "Hot" ? "All" : "Hot"));
+            }}
+          >
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle purple">
+                <Flame size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Hot &amp; Active</span>
+                <strong className="dash-kpi-value">{pipelineSummary.hotCount}</strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill purple">
+                {pipelineSummary.colCounts["In progress"]} in progress
+              </span>
+              <span className="dash-kpi-hint">
+                {formatCompactINR(pipelineSummary.colBudgets["In progress"])} active value
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="dash-kpi-card"
+            onClick={() => {
+              setSubTab("pipeline");
+              handleStageTabClick("Won");
+            }}
+          >
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle green">
+                <CheckCircle2 size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Won Conversions</span>
+                <strong className="dash-kpi-value">{pipelineSummary.colCounts.Won}</strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill positive">{pipelineSummary.winRate}% win rate</span>
+              <span className="dash-kpi-hint">
+                {formatCompactINR(pipelineSummary.colBudgets.Won)} closed
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="dash-kpi-card"
+            onClick={() => {
+              setCallbackRange(callbackStats.overdue > 0 ? "overdue" : "today");
+              setSubTab("callbacks");
+            }}
+          >
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle blue">
+                <AlarmClock size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Follow-ups Due</span>
+                <strong className="dash-kpi-value">{callbackStats.dueNow}</strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill blue">{callbackStats.overdue} overdue</span>
+              <span className="dash-kpi-hint">{callbackStats.today} due today</span>
+            </div>
+          </button>
+        </section>
+
+        {sourceBreakdown.length > 0 && (
+          <div className="leads-source-strip" aria-label="Top lead sources">
+            <span className="leads-source-label">Sources:</span>
+            {sourceBreakdown.map((item) => (
+              <button
+                key={item.source}
+                type="button"
+                className="leads-source-chip"
+                data-active={sourceFilter === item.source}
+                onClick={() =>
+                  setSourceFilter((prev) => (prev === item.source ? "All" : item.source))
+                }
+              >
+                {item.source} <span>{item.count}</span>
+              </button>
+            ))}
           </div>
         )}
       </div>
 
       {subTab === "pipeline" ? (
         <>
-          {callbackStats.dueNow > 0 && (
-            <div className="leads-reminder-banner" role="status">
-              <div className="leads-reminder-banner-left">
-                <AlarmClock size={15} />
-                <span>
-                  <strong>
-                    {callbackStats.dueNow} follow-up reminder
-                    {callbackStats.dueNow === 1 ? "" : "s"} due
-                  </strong>
-                  {" — "}
-                  {callbackStats.overdue > 0 ? `${callbackStats.overdue} overdue` : ""}
-                  {callbackStats.overdue > 0 && callbackStats.today > 0 ? ", " : ""}
-                  {callbackStats.today > 0 ? `${callbackStats.today} due today` : ""}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="leads-reminder-banner-cta"
-                onClick={() => {
-                  setCallbackRange(callbackStats.overdue > 0 ? "overdue" : "today");
-                  setSubTab("callbacks");
-                }}
-              >
-                Open Callbacks <ArrowRight size={13} />
-              </button>
-            </div>
-          )}
-
-          <div className="leads-toolbar">
-            <label className="leads-search-input">
-              <Search size={15} />
-              <input
-                aria-label="Search leads"
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                placeholder="Search..."
-              />
-              {query && (
+          {/* Streamlined Stage Tabs + Search + Filters + View Toggle */}
+          <div className="leads-toolbar leads-toolbar-unified">
+            <div className="leads-stage-tabs" role="group" aria-label="Stage quick filters">
+              {(
+                [
+                  { key: "All", label: "All", count: leads.length },
+                  { key: "New", label: "New", count: pipelineSummary.colCounts.New },
+                  {
+                    key: "In progress",
+                    label: "In Progress",
+                    count: pipelineSummary.colCounts["In progress"],
+                  },
+                  { key: "Won", label: "Won", count: pipelineSummary.colCounts.Won },
+                  { key: "Lost", label: "Lost", count: pipelineSummary.colCounts.Lost },
+                ] as const
+              ).map((tab) => (
                 <button
+                  key={tab.key}
                   type="button"
-                  className="search-clear"
-                  aria-label="Clear lead search"
-                  onClick={() => onQueryChange("")}
+                  className="leads-stage-pill"
+                  data-stage={tab.key}
+                  data-active={activeStageTab === tab.key}
+                  onClick={() => handleStageTabClick(tab.key)}
                 >
-                  <X size={13} />
+                  <span>{tab.label}</span>
+                  <b>{tab.count}</b>
                 </button>
-              )}
-            </label>
+              ))}
+            </div>
 
             <div className="leads-toolbar-right">
+              <label className="leads-search-input">
+                <Search size={15} />
+                <input
+                  aria-label="Search leads"
+                  value={query}
+                  onChange={(event) => onQueryChange(event.target.value)}
+                  placeholder="Search leads..."
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label="Clear lead search"
+                    onClick={() => onQueryChange("")}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </label>
+
               <div className="leads-filter-anchor">
                 <button
                   type="button"
@@ -438,7 +753,10 @@ export function LeadsModule({
                 <span>Stage</span>
                 <select
                   value={leadFilter}
-                  onChange={(event) => onLeadFilterChange(event.target.value)}
+                  onChange={(event) => {
+                    setColumnQuickFilter("All");
+                    onLeadFilterChange(event.target.value);
+                  }}
                 >
                   <option value="All leads">All leads</option>
                   {statusOptions.map((status) => (
@@ -511,10 +829,27 @@ export function LeadsModule({
                 </select>
               </label>
 
+              <label className="leads-filter-field">
+                <span>Sort</span>
+                <select
+                  aria-label="Sort leads"
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value as LeadsSortKey)}
+                >
+                  <option value="default">Default</option>
+                  <option value="budget_desc">Highest Budget</option>
+                  <option value="urgent">Urgent Follow-up</option>
+                  <option value="score_desc">Highest Score</option>
+                </select>
+              </label>
+
               <div className="leads-filter-actions">
                 <span className="muted-copy">
                   {filteredPipelineLeads.length} of {leads.length}
                 </span>
+                <Button type="button" variant="outline" size="sm" onClick={() => handleExportCsv()}>
+                  <Download size={13} /> Export CSV
+                </Button>
                 {activeFilterCount > 0 && (
                   <button
                     type="button"
@@ -532,6 +867,7 @@ export function LeadsModule({
             <div className="leads-kanban-grid" aria-label="Leads pipeline board">
               {PIPELINE_COLUMNS.map((column) => {
                 const items = leadsByColumn[column.key];
+                const columnBudget = items.reduce((sum, item) => sum + (item.budget || 0), 0);
                 const isDropActive = dragOverColumn === column.key;
 
                 return (
@@ -554,15 +890,22 @@ export function LeadsModule({
                     }}
                     onDrop={(event) => {
                       event.preventDefault();
-                      handleDropOnColumn(
-                        column.key,
-                        event.dataTransfer?.getData("text/plain"),
-                      );
+                      handleDropOnColumn(column.key, event.dataTransfer?.getData("text/plain"));
                     }}
                   >
                     <header className="leads-kanban-col-head">
-                      <span className="leads-kanban-col-title">{column.label}</span>
-                      <span className="leads-kanban-col-count">{items.length}</span>
+                      <div className="leads-kanban-col-left">
+                        <i
+                          className="leads-kanban-col-dot"
+                          data-column={column.key}
+                          aria-hidden="true"
+                        />
+                        <span className="leads-kanban-col-title">{column.label}</span>
+                        <span className="leads-kanban-col-count">{items.length}</span>
+                      </div>
+                      <span className="leads-kanban-col-budget">
+                        {formatCompactINR(columnBudget)}
+                      </span>
                     </header>
 
                     <div className="leads-kanban-col-body">
@@ -584,12 +927,15 @@ export function LeadsModule({
                             lead.adults !== undefined
                               ? `${lead.adults}A${lead.children ? `+${lead.children}C` : ""}${lead.infants ? `+${lead.infants}I` : ""}`
                               : `${lead.travellers} pax`;
+                          const score = computeLeadScore(lead);
+                          const isCardExpanded = Boolean(expandedLeadIds[lead.id]);
 
                           return (
                             <article
                               key={lead.id}
                               className="leads-kanban-card"
                               data-column={column.key}
+                              data-expanded={isCardExpanded}
                               data-dragging={draggingLeadId === lead.id}
                               draggable
                               onDragStart={(event) => {
@@ -620,6 +966,70 @@ export function LeadsModule({
                                       </span>
                                     )}
                                   </div>
+                                  <div className="leads-card-trip-row">
+                                    <span className="leads-card-subtitle" title={lead.destination}>
+                                      {lead.destination}
+                                      {lead.nights ? ` · ${lead.nights}N` : ""} · {paxLabel}
+                                    </span>
+                                    <strong className="leads-card-budget">
+                                      {formatCurrency(lead.budget)}
+                                    </strong>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="leads-card-icon-btn leads-card-expand-btn"
+                                  aria-expanded={isCardExpanded}
+                                  aria-label={`${isCardExpanded ? "Collapse" : "Expand"} details for ${lead.name}`}
+                                  title={isCardExpanded ? "Hide details" : "Show more details"}
+                                  onClick={() => onToggleExpandLead(lead.id)}
+                                >
+                                  {isCardExpanded ? (
+                                    <ChevronUp size={14} />
+                                  ) : (
+                                    <ChevronDown size={14} />
+                                  )}
+                                </button>
+                              </div>
+
+                              {(callbackInfo.isOpen || lastLog) && (
+                                <div className="leads-card-status-strip">
+                                  {callbackInfo.isOpen && (
+                                    <div
+                                      className="leads-card-reminder"
+                                      data-urgency={
+                                        callbackInfo.isUnscheduled
+                                          ? "unscheduled"
+                                          : callbackInfo.urgency
+                                      }
+                                    >
+                                      <CalendarClock size={12} />
+                                      <span>{callbackInfo.reminderLabel}</span>
+                                    </div>
+                                  )}
+                                  {lastLog && (
+                                    <div className="leads-card-lastlog">
+                                      {followUpCount} log{followUpCount > 1 ? "s" : ""} · Last:{" "}
+                                      {lastLog.channel} ({lastLog.outcome})
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="leads-card-meta-row">
+                                <span className="leads-card-owner">
+                                  <span className="leads-card-owner-dot" aria-hidden="true">
+                                    {getLeadInitials(lead.assignedTo || lead.source)}
+                                  </span>
+                                  <span>
+                                    {lead.assignedTo ? `Owner: ${lead.assignedTo}` : "Unassigned"}
+                                  </span>
+                                </span>
+                                <span className="leads-card-source-tag">{lead.source}</span>
+                              </div>
+
+                              {isCardExpanded && (
+                                <div className="leads-card-expanded">
                                   {lead.phone && (
                                     <a
                                       href={telUrl || "#"}
@@ -632,13 +1042,48 @@ export function LeadsModule({
                                       <span>{lead.phone}</span>
                                     </a>
                                   )}
-                                  <span className="leads-card-subtitle">
-                                    {lead.destination}
-                                    {lead.nights ? ` · ${lead.nights}N` : ""} · {paxLabel}
-                                    {lead.city ? ` · ${lead.city}` : ""}
-                                  </span>
+                                  {snippet && (
+                                    <div className="leads-card-snippet" title={snippet}>
+                                      {snippet}
+                                    </div>
+                                  )}
+                                  <div className="leads-card-expanded-meta">
+                                    <span>
+                                      {lead.city ? `${lead.city} · ` : ""}
+                                      {formatRelativeLeadAge(lead.createdAt)}
+                                    </span>
+                                    <span
+                                      className="leads-score-badge"
+                                      title="Lead readiness score"
+                                    >
+                                      Score {score}%
+                                    </span>
+                                  </div>
+                                  {column.key === "In progress" && (
+                                    <select
+                                      aria-label={`Stage for ${lead.name}`}
+                                      className="leads-card-stage-select"
+                                      value={lead.status}
+                                      onChange={(event) =>
+                                        onChangeLeadStatus(
+                                          lead.id,
+                                          event.target.value as LeadStatus,
+                                        )
+                                      }
+                                    >
+                                      {IN_PROGRESS_STATUSES.map((st) => (
+                                        <option key={st} value={st}>
+                                          {st}
+                                        </option>
+                                      ))}
+                                      <option value="Won">Won</option>
+                                      <option value="Lost">Lost</option>
+                                    </select>
+                                  )}
                                 </div>
+                              )}
 
+                              <div className="leads-card-footer">
                                 <div className="leads-card-crud">
                                   <button
                                     type="button"
@@ -668,88 +1113,9 @@ export function LeadsModule({
                                     <Trash2 size={13} />
                                   </button>
                                 </div>
-                              </div>
-
-                              {snippet && (
-                                <div className="leads-card-snippet" title={snippet}>
-                                  {snippet}
-                                </div>
-                              )}
-
-                              {callbackInfo.isOpen && (
-                                <div
-                                  className="leads-card-reminder"
-                                  data-urgency={
-                                    callbackInfo.isUnscheduled
-                                      ? "unscheduled"
-                                      : callbackInfo.urgency
-                                  }
-                                >
-                                  <CalendarClock size={12} />
-                                  <span>{callbackInfo.reminderLabel}</span>
-                                  {lead.followUpType && !callbackInfo.isUnscheduled && (
-                                    <span className="leads-card-reminder-channel">
-                                      · {lead.followUpType}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-
-                              {lastLog && (
-                                <div className="leads-card-lastlog">
-                                  {followUpCount} log{followUpCount > 1 ? "s" : ""} · Last:{" "}
-                                  {lastLog.channel} ({lastLog.outcome})
-                                </div>
-                              )}
-
-                              <div className="leads-card-divider" />
-
-                              <div className="leads-card-meta-row">
-                                <span className="leads-card-owner">
-                                  <span className="leads-card-owner-dot" aria-hidden="true">
-                                    {getLeadInitials(lead.assignedTo || lead.source)}
-                                  </span>
-                                  <span>
-                                    {lead.assignedTo ? `Owner: ${lead.assignedTo}` : "Unassigned"}
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{lead.source}</span>
-                                </span>
-                                <strong className="leads-card-budget">
-                                  {formatCurrency(lead.budget)}
-                                </strong>
-                              </div>
-
-                              <div className="leads-card-footer">
-                                <div className="leads-card-footer-left">
-                                  <span className="leads-card-age">
-                                    {formatRelativeLeadAge(lead.createdAt)}
-                                  </span>
-                                  {column.key === "In progress" && (
-                                    <select
-                                      aria-label={`Stage for ${lead.name}`}
-                                      className="leads-card-stage-select"
-                                      value={lead.status}
-                                      onChange={(event) =>
-                                        onChangeLeadStatus(
-                                          lead.id,
-                                          event.target.value as LeadStatus,
-                                        )
-                                      }
-                                    >
-                                      {IN_PROGRESS_STATUSES.map((st) => (
-                                        <option key={st} value={st}>
-                                          {st}
-                                        </option>
-                                      ))}
-                                      <option value="Won">Won</option>
-                                      <option value="Lost">Lost</option>
-                                    </select>
-                                  )}
-                                </div>
 
                                 <div className="leads-card-actions">
-                                  {waUrl && callbackInfo.isOpen && (
+                                  {isCardExpanded && waUrl && callbackInfo.isOpen && (
                                     <a
                                       href={waUrl}
                                       target="_blank"
@@ -819,307 +1185,414 @@ export function LeadsModule({
                         })
                       )}
                     </div>
+
+                    {column.quickStatus && (
+                      <button
+                        type="button"
+                        className="leads-col-quick-add"
+                        aria-label={`Add enquiry to ${column.label}`}
+                        onClick={() =>
+                          onOpenNewLeadForStage
+                            ? onOpenNewLeadForStage(column.quickStatus!)
+                            : onOpenNewLead()
+                        }
+                      >
+                        <Plus size={13} /> Add enquiry
+                      </button>
+                    )}
                   </section>
                 );
               })}
             </div>
           ) : (
-            <div className="data-surface table-scroll">
-              <table className="data-table data-table-compact">
-                <thead>
-                  <tr>
-                    <th>Lead</th>
-                    <th>Trip</th>
-                    <th>Budget</th>
-                    <th>Owner</th>
-                    <th>Follow-up</th>
-                    <th>Stage</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredPipelineLeads.map((lead) => {
-                    const info = getLeadCallbackInfo(lead);
-                    const followUpCount = lead.followUps?.length ?? 0;
-                    const lastLog =
-                      followUpCount > 0 ? lead.followUps![followUpCount - 1] : undefined;
-                    const isExpanded = Boolean(expandedLeadIds[lead.id]);
-                    const paxBreakdown =
-                      lead.adults !== undefined
-                        ? `${lead.adults}A${lead.children ? `+${lead.children}C` : ""}${lead.infants ? `+${lead.infants}I` : ""}`
-                        : `${lead.travellers} pax`;
-                    const waUrl = buildWhatsAppFollowUpUrl(lead);
-                    const telUrl = buildTelUrl(lead.phone);
+            <div className="leads-list-wrap">
+              {selectedLeadIds.length > 0 && (
+                <div className="leads-bulk-bar" role="region" aria-label="Bulk lead actions">
+                  <span className="leads-bulk-count">
+                    <UserCheck size={14} /> {selectedLeadIds.length} selected
+                  </span>
+                  <div className="leads-bulk-controls">
+                    {onBulkUpdateLeads && (
+                      <>
+                        <div className="leads-bulk-owner">
+                          <input
+                            type="text"
+                            aria-label="Bulk assign owner"
+                            placeholder="Assign owner..."
+                            value={bulkOwnerValue}
+                            onChange={(event) => setBulkOwnerValue(event.target.value)}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!bulkOwnerValue.trim()}
+                            onClick={() => {
+                              onBulkUpdateLeads(selectedLeadIds, {
+                                assignedTo: bulkOwnerValue.trim(),
+                              });
+                              setBulkOwnerValue("");
+                            }}
+                          >
+                            Assign
+                          </Button>
+                        </div>
+                        {(["Hot", "Warm", "Cold"] as LeadPriority[]).map((prio) => (
+                          <Button
+                            key={prio}
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onBulkUpdateLeads(selectedLeadIds, { priority: prio })}
+                          >
+                            Set {prio}
+                          </Button>
+                        ))}
+                      </>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        handleExportCsv(
+                          filteredPipelineLeads.filter((lead) => selectedSet.has(lead.id)),
+                        )
+                      }
+                    >
+                      <Download size={13} /> Export Selected
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setSelectedLeadIds([])}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                </div>
+              )}
 
-                    return (
-                      <Fragment key={lead.id}>
-                        <tr className={isExpanded ? "is-expanded-parent" : undefined}>
-                          <td>
-                            <div className="table-id-cluster">
-                              <button
-                                type="button"
-                                className="row-expand-btn"
-                                aria-expanded={isExpanded}
-                                aria-label={`${isExpanded ? "Collapse" : "Expand"} lead ${lead.name}`}
-                                onClick={() => onToggleExpandLead(lead.id)}
-                                title={isExpanded ? "Hide details" : "Show details"}
-                              >
-                                {isExpanded ? (
-                                  <ChevronDown size={14} />
-                                ) : (
-                                  <ChevronRight size={14} />
+              <div className="data-surface table-scroll">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th className="leads-check-col">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible leads"
+                          checked={allFilteredSelected}
+                          onChange={toggleSelectAllFiltered}
+                        />
+                      </th>
+                      <th>Lead</th>
+                      <th>Trip</th>
+                      <th>Budget</th>
+                      <th>Score</th>
+                      <th>Owner</th>
+                      <th>Follow-up</th>
+                      <th>Stage</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPipelineLeads.map((lead) => {
+                      const info = getLeadCallbackInfo(lead);
+                      const followUpCount = lead.followUps?.length ?? 0;
+                      const lastLog =
+                        followUpCount > 0 ? lead.followUps![followUpCount - 1] : undefined;
+                      const isExpanded = Boolean(expandedLeadIds[lead.id]);
+                      const paxBreakdown =
+                        lead.adults !== undefined
+                          ? `${lead.adults}A${lead.children ? `+${lead.children}C` : ""}${lead.infants ? `+${lead.infants}I` : ""}`
+                          : `${lead.travellers} pax`;
+                      const waUrl = buildWhatsAppFollowUpUrl(lead);
+                      const telUrl = buildTelUrl(lead.phone);
+                      const score = computeLeadScore(lead);
+
+                      return (
+                        <Fragment key={lead.id}>
+                          <tr className={isExpanded ? "is-expanded-parent" : undefined}>
+                            <td className="leads-check-col">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select lead ${lead.name}`}
+                                checked={selectedSet.has(lead.id)}
+                                onChange={() => toggleSelectLead(lead.id)}
+                              />
+                            </td>
+                            <td>
+                              <div className="table-id-cluster">
+                                <button
+                                  type="button"
+                                  className="row-expand-btn"
+                                  aria-expanded={isExpanded}
+                                  aria-label={`${isExpanded ? "Collapse" : "Expand"} lead ${lead.name}`}
+                                  onClick={() => onToggleExpandLead(lead.id)}
+                                  title={isExpanded ? "Hide details" : "Show details"}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown size={14} />
+                                  ) : (
+                                    <ChevronRight size={14} />
+                                  )}
+                                </button>
+                                <span className="booking-code">{lead.id}</span>
+                                {lead.priority && (
+                                  <span
+                                    className="lead-priority-pill"
+                                    data-priority={lead.priority}
+                                  >
+                                    {lead.priority}
+                                  </span>
                                 )}
-                              </button>
-                              <span className="booking-code">{lead.id}</span>
-                              {lead.priority && (
-                                <span
-                                  className="lead-priority-pill"
-                                  data-priority={lead.priority}
-                                >
-                                  {lead.priority}
+                                <span className="table-primary-text" title={lead.name}>
+                                  {lead.name}
                                 </span>
-                              )}
-                              <span className="table-primary-text" title={lead.name}>
-                                {lead.name}
-                              </span>
-                            </div>
-                          </td>
-                          <td>
-                            <span className="table-nowrap-group">
-                              <strong>{lead.destination}</strong>
-                              {lead.nights ? (
-                                <span className="table-inline-muted"> · {lead.nights}N</span>
-                              ) : null}
-                            </span>
-                          </td>
-                          <td>
-                            <strong className="table-nowrap">
-                              {formatCurrency(lead.budget)}
-                            </strong>
-                          </td>
-                          <td>
-                            <span className="table-nowrap table-muted-cell">
-                              {lead.assignedTo ? `Owner: ${lead.assignedTo}` : lead.source}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="lead-followup-inline">
-                              <span className="table-nowrap">
-                                {lead.followUp}
-                                {lead.followUpTime ? ` · ${lead.followUpTime}` : ""}
-                              </span>
-                              {info.isOverdue && (
-                                <span className="lead-urgency-pill" data-urgency="overdue">
-                                  Overdue
-                                </span>
-                              )}
-                              {info.isToday && (
-                                <span className="lead-urgency-pill" data-urgency="today">
-                                  Due today
-                                </span>
-                              )}
-                              {lastLog && (
-                                <span
-                                  className="table-inline-muted table-truncate-sm"
-                                  title={`${followUpCount} log${followUpCount > 1 ? "s" : ""} · Last: ${lastLog.channel} (${lastLog.outcome})`}
-                                >
-                                  {followUpCount} log{followUpCount > 1 ? "s" : ""} · Last:{" "}
-                                  {lastLog.channel} ({lastLog.outcome})
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td>{renderStatusPill(lead.status)}</td>
-                          <td>
-                            <div className="row-actions row-actions-compact">
-                              <div className="row-crud-icons">
-                                <button
-                                  type="button"
-                                  className="icon-action-btn"
-                                  aria-label={`View lead ${lead.name}`}
-                                  title="View details"
-                                  onClick={() => onViewLead(lead)}
-                                >
-                                  <Eye size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-action-btn"
-                                  aria-label={`Edit lead ${lead.name}`}
-                                  title="Edit"
-                                  onClick={() => onEditLead(lead)}
-                                >
-                                  <Pencil size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-action-btn is-danger"
-                                  aria-label={`Delete lead ${lead.name}`}
-                                  title="Delete"
-                                  onClick={() => onDeleteLead(lead)}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
                               </div>
-                              {lead.status !== "Won" && lead.status !== "Lost" && (
-                                <Button
-                                  className="row-action"
-                                  variant="outline"
-                                  size="sm"
-                                  aria-label={`Follow up lead ${lead.name}`}
-                                  onClick={() => onOpenFollowUp(lead)}
-                                  title="Call, WhatsApp, or log follow-up"
-                                >
-                                  <CalendarClock size={13} /> Follow up
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                        {isExpanded && (
-                          <tr className="table-expand-row">
-                            <td colSpan={7}>
-                              <div className="table-expand-panel">
-                                <div className="table-expand-grid">
-                                  <div>
-                                    <span className="expand-label">Contact</span>
-                                    <strong>
-                                      {[lead.phone, lead.city, lead.email]
-                                        .filter(Boolean)
-                                        .join(" · ") || "No contact details"}
-                                    </strong>
-                                  </div>
-                                  <div>
-                                    <span className="expand-label">Preferences</span>
-                                    <strong>
-                                      {[
-                                        lead.tripType,
-                                        paxBreakdown,
-                                        lead.travelDate ? `Travel ${lead.travelDate}` : "",
-                                        lead.hotelCategory && lead.hotelCategory !== "Any"
-                                          ? lead.hotelCategory
-                                          : "",
-                                        lead.budgetType,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ") || `${lead.travellers} pax`}
-                                    </strong>
-                                  </div>
-                                  <div>
-                                    <span className="expand-label">Source &amp; Follow-up</span>
-                                    <strong>
-                                      {lead.source} · Captured {lead.createdAt}
-                                      {lastLog
-                                        ? ` · ${followUpCount} log${followUpCount > 1 ? "s" : ""} (${lastLog.channel})`
-                                        : lead.followUpType
-                                          ? ` · Via ${lead.followUpType}`
-                                          : ""}
-                                    </strong>
-                                  </div>
-                                  {(lead.notes || (lead.status === "Lost" && lead.lostReason)) && (
-                                    <div>
-                                      <span className="expand-label">
-                                        {lead.status === "Lost" && lead.lostReason
-                                          ? "Lost Reason"
-                                          : "Notes"}
-                                      </span>
-                                      <strong>
-                                        {lead.status === "Lost" && lead.lostReason
-                                          ? lead.lostReason
-                                          : lead.notes}
-                                      </strong>
-                                    </div>
-                                  )}
+                            </td>
+                            <td>
+                              <span className="table-nowrap-group">
+                                <strong>{lead.destination}</strong>
+                                {lead.nights ? (
+                                  <span className="table-inline-muted"> · {lead.nights}N</span>
+                                ) : null}
+                              </span>
+                            </td>
+                            <td>
+                              <strong className="table-nowrap">
+                                {formatCurrency(lead.budget)}
+                              </strong>
+                            </td>
+                            <td>
+                              <span className="leads-score-badge">{score}%</span>
+                            </td>
+                            <td>
+                              <span className="table-nowrap table-muted-cell">
+                                {lead.assignedTo ? `Owner: ${lead.assignedTo}` : lead.source}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="lead-followup-inline">
+                                <span className="table-nowrap">
+                                  {lead.followUp}
+                                  {lead.followUpTime ? ` · ${lead.followUpTime}` : ""}
+                                </span>
+                                {info.isOverdue && (
+                                  <span className="lead-urgency-pill" data-urgency="overdue">
+                                    Overdue
+                                  </span>
+                                )}
+                                {info.isToday && (
+                                  <span className="lead-urgency-pill" data-urgency="today">
+                                    Due today
+                                  </span>
+                                )}
+                                {lastLog && (
+                                  <span
+                                    className="table-inline-muted table-truncate-sm"
+                                    title={`${followUpCount} log${followUpCount > 1 ? "s" : ""} · Last: ${lastLog.channel} (${lastLog.outcome})`}
+                                  >
+                                    {followUpCount} log{followUpCount > 1 ? "s" : ""} · Last:{" "}
+                                    {lastLog.channel} ({lastLog.outcome})
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td>{renderStatusPill(lead.status)}</td>
+                            <td>
+                              <div className="row-actions row-actions-compact">
+                                <div className="row-crud-icons">
+                                  <button
+                                    type="button"
+                                    className="icon-action-btn"
+                                    aria-label={`View lead ${lead.name}`}
+                                    title="View details"
+                                    onClick={() => onViewLead(lead)}
+                                  >
+                                    <Eye size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-action-btn"
+                                    aria-label={`Edit lead ${lead.name}`}
+                                    title="Edit"
+                                    onClick={() => onEditLead(lead)}
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-action-btn is-danger"
+                                    aria-label={`Delete lead ${lead.name}`}
+                                    title="Delete"
+                                    onClick={() => onDeleteLead(lead)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
                                 </div>
-                                <div className="table-expand-actions">
-                                  {telUrl && lead.status !== "Won" && lead.status !== "Lost" && (
-                                    <a
-                                      href={telUrl}
-                                      className="icon-action-btn"
-                                      aria-label={`Call ${lead.name}`}
-                                      title={`Call ${lead.phone}`}
-                                    >
-                                      <Phone size={13} />
-                                    </a>
-                                  )}
-                                  {waUrl && lead.status !== "Won" && lead.status !== "Lost" && (
-                                    <a
-                                      href={waUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="icon-action-btn lead-wa-icon"
-                                      aria-label={`WhatsApp ${lead.name}`}
-                                      title="Message on WhatsApp"
-                                    >
-                                      <MessageCircle size={13} />
-                                    </a>
-                                  )}
-                                  {lead.status !== "Won" && lead.status !== "Lost" && (
-                                    <Button
-                                      className="row-action"
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => onAdvanceLead(lead.id)}
-                                      title="Advance lead to next stage"
-                                    >
-                                      Advance <ArrowRight size={13} />
-                                    </Button>
-                                  )}
-                                  {lead.status !== "Won" && lead.status !== "Lost" && (
-                                    <Button
-                                      className="row-action"
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => onBookLead(lead)}
-                                      title="Book this lead in 3 steps"
-                                    >
-                                      Book now <Plane size={13} />
-                                    </Button>
-                                  )}
+                                {lead.status !== "Won" && lead.status !== "Lost" && (
                                   <Button
                                     className="row-action"
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
-                                    onClick={() => onOpenTripBuilder(lead)}
-                                    title="Open advanced trip costing"
+                                    aria-label={`Follow up lead ${lead.name}`}
+                                    onClick={() => onOpenFollowUp(lead)}
+                                    title="Call, WhatsApp, or log follow-up"
                                   >
-                                    Advanced <Sparkles size={13} />
+                                    <CalendarClock size={13} /> Follow up
                                   </Button>
-                                  {lead.status === "Lost" && (
-                                    <Button
-                                      className="row-action"
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => onMoveLeadColumn(lead.id, "In progress")}
-                                      title="Create quotation and move lead to In progress"
-                                    >
-                                      <RefreshCw size={13} /> Quote &amp; Reopen
-                                    </Button>
-                                  )}
-                                  {lead.status !== "Lost" && (
-                                    <Button
-                                      className="row-action lead-lost-action"
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => onMarkLeadLost(lead.id)}
-                                      title="Mark lead as lost"
-                                    >
-                                      Lost
-                                    </Button>
-                                  )}
-                                </div>
+                                )}
                               </div>
                             </td>
                           </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-              {filteredPipelineLeads.length === 0 && (
-                <div className="empty-state">No leads match the specified filters.</div>
-              )}
+                          {isExpanded && (
+                            <tr className="table-expand-row">
+                              <td colSpan={9}>
+                                <div className="table-expand-panel">
+                                  <div className="table-expand-grid">
+                                    <div>
+                                      <span className="expand-label">Contact</span>
+                                      <strong>
+                                        {[lead.phone, lead.city, lead.email]
+                                          .filter(Boolean)
+                                          .join(" · ") || "No contact details"}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="expand-label">Preferences</span>
+                                      <strong>
+                                        {[
+                                          lead.tripType,
+                                          paxBreakdown,
+                                          lead.travelDate ? `Travel ${lead.travelDate}` : "",
+                                          lead.hotelCategory && lead.hotelCategory !== "Any"
+                                            ? lead.hotelCategory
+                                            : "",
+                                          lead.budgetType,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(" · ") || `${lead.travellers} pax`}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="expand-label">Source &amp; Follow-up</span>
+                                      <strong>
+                                        {lead.source} · Captured {lead.createdAt}
+                                        {lastLog
+                                          ? ` · ${followUpCount} log${followUpCount > 1 ? "s" : ""} (${lastLog.channel})`
+                                          : lead.followUpType
+                                            ? ` · Via ${lead.followUpType}`
+                                            : ""}
+                                      </strong>
+                                    </div>
+                                    {(lead.notes ||
+                                      (lead.status === "Lost" && lead.lostReason)) && (
+                                      <div>
+                                        <span className="expand-label">
+                                          {lead.status === "Lost" && lead.lostReason
+                                            ? "Lost Reason"
+                                            : "Notes"}
+                                        </span>
+                                        <strong>
+                                          {lead.status === "Lost" && lead.lostReason
+                                            ? lead.lostReason
+                                            : lead.notes}
+                                        </strong>
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="table-expand-actions">
+                                    {telUrl && lead.status !== "Won" && lead.status !== "Lost" && (
+                                      <a
+                                        href={telUrl}
+                                        className="icon-action-btn"
+                                        aria-label={`Call ${lead.name}`}
+                                        title={`Call ${lead.phone}`}
+                                      >
+                                        <Phone size={13} />
+                                      </a>
+                                    )}
+                                    {waUrl && lead.status !== "Won" && lead.status !== "Lost" && (
+                                      <a
+                                        href={waUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="icon-action-btn lead-wa-icon"
+                                        aria-label={`WhatsApp ${lead.name}`}
+                                        title="Message on WhatsApp"
+                                      >
+                                        <MessageCircle size={13} />
+                                      </a>
+                                    )}
+                                    {lead.status !== "Won" && lead.status !== "Lost" && (
+                                      <Button
+                                        className="row-action"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => onAdvanceLead(lead.id)}
+                                        title="Advance lead to next stage"
+                                      >
+                                        Advance <ArrowRight size={13} />
+                                      </Button>
+                                    )}
+                                    {lead.status !== "Won" && lead.status !== "Lost" && (
+                                      <Button
+                                        className="row-action"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => onBookLead(lead)}
+                                        title="Book this lead in 3 steps"
+                                      >
+                                        Book now <Plane size={13} />
+                                      </Button>
+                                    )}
+                                    <Button
+                                      className="row-action"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => onOpenTripBuilder(lead)}
+                                      title="Open advanced trip costing"
+                                    >
+                                      Advanced <Sparkles size={13} />
+                                    </Button>
+                                    {lead.status === "Lost" && (
+                                      <Button
+                                        className="row-action"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => onMoveLeadColumn(lead.id, "In progress")}
+                                        title="Create quotation and move lead to In progress"
+                                      >
+                                        <RefreshCw size={13} /> Quote &amp; Reopen
+                                      </Button>
+                                    )}
+                                    {lead.status !== "Lost" && (
+                                      <Button
+                                        className="row-action lead-lost-action"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => onMarkLeadLost(lead.id)}
+                                        title="Mark lead as lost"
+                                      >
+                                        Lost
+                                      </Button>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {filteredPipelineLeads.length === 0 && (
+                  <div className="empty-state">No leads match the specified filters.</div>
+                )}
+              </div>
             </div>
           )}
         </>
@@ -1275,7 +1748,8 @@ export function LeadsModule({
             {showHowTo && (
               <div className="callbacks-howto-body">
                 <p>
-                  1. Capture a lead with <strong>+ Add</strong> and pick a follow-up date &amp; time.
+                  1. Capture a lead with <strong>+ Add Lead</strong> and pick a follow-up date &amp;
+                  time.
                 </p>
                 <p>
                   2. Work through <strong>Overdue</strong> and <strong>Today</strong> reminders via
@@ -1283,7 +1757,8 @@ export function LeadsModule({
                 </p>
                 <p>
                   3. Click <strong>Follow up</strong> to log what the client said and set the next
-                  reminder — or click <strong>Confirm &amp; Book</strong> once they approve the trip!
+                  reminder — or click <strong>Confirm &amp; Book</strong> once they approve the
+                  trip!
                 </p>
               </div>
             )}
@@ -1330,7 +1805,10 @@ export function LeadsModule({
                       </div>
 
                       <div className="callbacks-item-identity">
-                        <div className="leads-card-avatar" data-column={getPipelineColumn(lead.status)}>
+                        <div
+                          className="leads-card-avatar"
+                          data-column={getPipelineColumn(lead.status)}
+                        >
                           {getLeadInitials(lead.name)}
                         </div>
                         <div>
@@ -1403,11 +1881,7 @@ export function LeadsModule({
                           </a>
                         )}
                         {mailUrl && (
-                          <a
-                            href={mailUrl}
-                            className="followup-contact-btn"
-                            title="Send Email"
-                          >
+                          <a href={mailUrl} className="followup-contact-btn" title="Send Email">
                             <Mail size={13} /> Email
                           </a>
                         )}

@@ -1,15 +1,28 @@
 import {
+  AlertCircle,
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
   Building2,
+  CalendarCheck2,
+  CalendarClock,
   CalendarDays,
+  CheckCircle2,
   CircleDollarSign,
+  Compass,
+  FileCheck2,
+  FileText,
   HandCoins,
+  MessageSquarePlus,
+  PhoneCall,
+  Plane,
   Plus,
+  Search,
+  Send,
   Sparkles,
   Target,
   TrendingUp,
+  Users,
   WalletCards,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -35,9 +48,14 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
+import type { Section } from "@/lib/desk-modules";
+import { computeGroupTripStats } from "@/lib/group-trips";
+import { getLeadCallbackInfo, getPipelineColumn } from "@/lib/lead-utils";
 import type {
   Booking,
   BookingStatus,
+  Customer,
+  GroupTrip,
   Lead,
   Payment,
   Quote,
@@ -45,19 +63,23 @@ import type {
 import { computeMonthlyRevenueTrend, formatCurrency } from "@/lib/travel-finance";
 import type { PipelineCounts } from "@/lib/travel-pipeline";
 
-type DashboardSection =
-  | "Bookings"
-  | "Leads"
-  | "Destinations"
-  | "Custom Trip Builder"
-  | "Finance"
-  | "Reports";
+export type DashboardSection = Section;
+
+export type OverviewViewTarget =
+  | { kind: "booking"; id: string }
+  | { kind: "lead"; id: string }
+  | { kind: "customer"; id: string }
+  | { kind: "quote"; id: string };
+
+type HeroTimeframe = "month" | "six_months" | "all";
 
 type OverviewDashboardProps = {
   bookings: Booking[];
   leads: Lead[];
   quotes: Quote[];
   payments: Payment[];
+  groupTrips?: GroupTrip[];
+  customers?: Customer[];
   pipeline: PipelineCounts;
   grossSales: number;
   collectedPayments: number;
@@ -66,51 +88,65 @@ type OverviewDashboardProps = {
   totalCashOnHand: number;
   pendingVendorSummary: string;
   onOpenBookTrip: () => void;
+  onOpenNewLead?: () => void;
+  onOpenNewQuote?: () => void;
+  onOpenNewGroupTrip?: () => void;
+  onOpenLeadFollowUp?: (lead: Lead) => void;
+  onBookLead?: (lead: Lead) => void;
+  onViewRecord?: (target: OverviewViewTarget) => void;
+  onNavigateLeadsStage?: (leadFilter: string, followUpFilter?: string) => void;
   onNavigate: (section: DashboardSection) => void;
 };
 
 const revenueChartConfig = {
   sales: {
     label: "Gross Invoiced",
-    theme: { light: "#527c4b", dark: "#a7be9f" },
+    theme: { light: "#ea580c", dark: "#fb923c" },
   },
   profit: {
     label: "Realized Margin",
-    theme: { light: "#d4c39e", dark: "#e5dcc6" },
+    theme: { light: "#f59e0b", dark: "#fbbf24" },
   },
   marginPct: {
     label: "Margin %",
-    theme: { light: "#3b8257", dark: "#8bc99d" },
+    theme: { light: "#e11d48", dark: "#fb7185" },
+  },
+} satisfies ChartConfig;
+
+const overviewCurveConfig = {
+  sales: {
+    label: "Revenue",
+    theme: { light: "#ea580c", dark: "#fb923c" },
   },
 } satisfies ChartConfig;
 
 const destinationChartConfig = {
   collected: {
     label: "Collected",
-    theme: { light: "#527c4b", dark: "#a7be9f" },
+    theme: { light: "#ea580c", dark: "#fb923c" },
   },
   due: {
     label: "Balance Due",
-    theme: { light: "#e8e2d5", dark: "#3e4a3b" },
+    theme: { light: "#fed7aa", dark: "#431407" },
   },
 } satisfies ChartConfig;
 
 const statusChartConfig = {
   Confirmed: {
     label: "Confirmed",
-    theme: { light: "#3b8257", dark: "#7ec496" },
+    theme: { light: "#16a34a", dark: "#4ade80" },
   },
   "Partially paid": {
     label: "Partially paid",
-    theme: { light: "#d4c39e", dark: "#e5dcc6" },
+    theme: { light: "#f59e0b", dark: "#fbbf24" },
   },
   "Awaiting payment": {
     label: "Awaiting payment",
-    theme: { light: "#b3a384", dark: "#cbc0a7" },
+    theme: { light: "#64748b", dark: "#94a3b8" },
   },
   Closed: {
     label: "Closed",
-    theme: { light: "#87997e", dark: "#a6b39d" },
+    theme: { light: "#3b82f6", dark: "#60a5fa" },
   },
 } satisfies ChartConfig;
 
@@ -160,9 +196,7 @@ export function RevenueAnalyticsChart({
         <div className="chart-summary-metrics">
           <div>
             <span className="metric-label">
-              {chartData.length > 0
-                ? `${chartData.length}-Month Gross Invoiced`
-                : "Gross Invoiced"}
+              {chartData.length > 0 ? `${chartData.length}-Month Gross Invoiced` : "Gross Invoiced"}
             </span>
             <div className="chart-total-row">
               <strong className="chart-total">{formatCompactINR(totalSales)}</strong>
@@ -259,18 +293,8 @@ export function RevenueAnalyticsChart({
                   />
                 }
               />
-              <Bar
-                dataKey="sales"
-                fill="var(--color-sales)"
-                radius={[6, 6, 0, 0]}
-                barSize={22}
-              />
-              <Bar
-                dataKey="profit"
-                fill="var(--color-profit)"
-                radius={[6, 6, 0, 0]}
-                barSize={22}
-              />
+              <Bar dataKey="sales" fill="var(--color-sales)" radius={[6, 6, 0, 0]} barSize={22} />
+              <Bar dataKey="profit" fill="var(--color-profit)" radius={[6, 6, 0, 0]} barSize={22} />
               <Line
                 type="monotone"
                 dataKey="profit"
@@ -338,6 +362,8 @@ export function OverviewDashboard({
   leads,
   quotes,
   payments,
+  groupTrips = [],
+  customers = [],
   pipeline,
   grossSales,
   collectedPayments,
@@ -346,19 +372,255 @@ export function OverviewDashboard({
   totalCashOnHand,
   pendingVendorSummary,
   onOpenBookTrip,
+  onOpenNewLead,
+  onOpenNewQuote,
+  onOpenNewGroupTrip,
+  onOpenLeadFollowUp,
+  onBookLead,
+  onViewRecord,
+  onNavigateLeadsStage,
   onNavigate,
 }: OverviewDashboardProps) {
+  const [timeframe, setTimeframe] = useState<HeroTimeframe>("six_months");
+  const [homeQuery, setHomeQuery] = useState("");
+
   const collectionRate = grossSales > 0 ? Math.round((collectedPayments / grossSales) * 100) : 0;
   const wonLeads = leads.filter((lead) => lead.status === "Won").length;
   const leadConversionRate = leads.length > 0 ? Math.round((wonLeads / leads.length) * 100) : 0;
 
+  const monthlyTrend = useMemo(
+    () => computeMonthlyRevenueTrend(bookings, quotes, payments),
+    [bookings, quotes, payments],
+  );
+
+  const visibleTrend = useMemo(() => {
+    if (timeframe === "month") return monthlyTrend.slice(-2);
+    if (timeframe === "six_months") return monthlyTrend.slice(-6);
+    return monthlyTrend;
+  }, [monthlyTrend, timeframe]);
+
+  const peakMonth = useMemo(() => {
+    if (visibleTrend.length === 0) return null;
+    return visibleTrend.reduce(
+      (best, item) => (item.sales > best.sales ? item : best),
+      visibleTrend[0]!,
+    );
+  }, [visibleTrend]);
+
+  const trendLatest = visibleTrend.at(-1);
+  const trendPrevious = visibleTrend.at(-2);
+  const trendDeltaPct =
+    trendLatest && trendPrevious && trendPrevious.sales > 0
+      ? Math.round(((trendLatest.sales - trendPrevious.sales) / trendPrevious.sales) * 100)
+      : collectionRate;
+
+  const activeQuotesCount = useMemo(
+    () => quotes.filter((quote) => quote.status === "Sent" || quote.status === "Draft").length,
+    [quotes],
+  );
+
+  const quoteAcceptanceValue = useMemo(
+    () =>
+      quotes
+        .filter((quote) => quote.status === "Sent" || quote.status === "Draft")
+        .reduce((sum, quote) => sum + quote.sellingPrice, 0),
+    [quotes],
+  );
+
+  const salesFunnelTiers = useMemo(() => {
+    const groups = {
+      New: leads.filter((lead) => getPipelineColumn(lead.status) === "New"),
+      "In Progress": leads.filter((lead) => getPipelineColumn(lead.status) === "In progress"),
+      Won: leads.filter((lead) => getPipelineColumn(lead.status) === "Won"),
+      Lost: leads.filter((lead) => getPipelineColumn(lead.status) === "Lost"),
+    };
+
+    const specs = [
+      { key: "New", filter: "New", tone: "blue", widthPct: 100 },
+      { key: "In Progress", filter: "All leads", tone: "teal", widthPct: 84 },
+      { key: "Won", filter: "Won", tone: "amber", widthPct: 68 },
+      { key: "Lost", filter: "Lost", tone: "coral", widthPct: 54 },
+    ] as const;
+
+    return specs.map((spec) => {
+      const items = groups[spec.key];
+      return {
+        ...spec,
+        count: items.length,
+        budget: items.reduce((sum, lead) => sum + (lead.budget || 0), 0),
+      };
+    });
+  }, [leads]);
+
+  const followUpQueue = useMemo(() => {
+    const open = leads
+      .filter((lead) => lead.status !== "Won" && lead.status !== "Lost")
+      .map((lead) => ({
+        lead,
+        info: getLeadCallbackInfo(lead),
+      }));
+
+    const rank = (item: (typeof open)[number]) => {
+      if (item.info.isOverdue) return 0;
+      if (item.info.isToday) return 1;
+      if (item.lead.priority === "Hot") return 2;
+      if (item.info.urgency === "upcoming") return 3;
+      return 4;
+    };
+
+    open.sort((a, b) => rank(a) - rank(b));
+
+    const overdueCount = open.filter((item) => item.info.isOverdue).length;
+    const dueTodayCount = open.filter((item) => item.info.isToday).length;
+
+    return {
+      items: open.slice(0, 4),
+      overdueCount,
+      dueTodayCount,
+      openCount: open.length,
+    };
+  }, [leads]);
+
+  const missingDocsBookingsCount = useMemo(() => {
+    return bookings.filter((booking) => {
+      if (booking.status === "Closed") return false;
+      const required = booking.requiredDocs ?? [];
+      if (required.length === 0) return false;
+      const customer = customers.find((item) => item.id === booking.customerId);
+      if (!customer) return true;
+      const uploadedTypes = new Set(
+        (customer.members ?? []).flatMap((member) =>
+          (member.documents ?? []).map((doc) => doc.type.toLowerCase()),
+        ),
+      );
+      return required.some((req) => !uploadedTypes.has(req.toLowerCase()));
+    }).length;
+  }, [bookings, customers]);
+
+  const instantSearchResults = useMemo(() => {
+    const q = homeQuery.trim().toLowerCase();
+    if (q.length < 2) return [];
+
+    const results: Array<{
+      id: string;
+      kindLabel: string;
+      title: string;
+      subtitle: string;
+      badge: string;
+      onOpen: () => void;
+    }> = [];
+
+    for (const lead of leads) {
+      if (
+        lead.name.toLowerCase().includes(q) ||
+        lead.destination.toLowerCase().includes(q) ||
+        lead.id.toLowerCase().includes(q) ||
+        lead.phone.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `lead-${lead.id}`,
+          kindLabel: "Lead",
+          title: lead.name,
+          subtitle: `${lead.id} · ${lead.destination} · ${formatCompactINR(lead.budget)}`,
+          badge: lead.status,
+          onOpen: () =>
+            onViewRecord ? onViewRecord({ kind: "lead", id: lead.id }) : onNavigate("Leads"),
+        });
+      }
+    }
+
+    for (const booking of bookings) {
+      if (
+        booking.customer.toLowerCase().includes(q) ||
+        booking.destination.toLowerCase().includes(q) ||
+        booking.id.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `booking-${booking.id}`,
+          kindLabel: "Booking",
+          title: `${booking.customer} · ${booking.destination}`,
+          subtitle: `${booking.id} · ${booking.travelDate} · ${formatCompactINR(booking.amount)}`,
+          badge: booking.status,
+          onOpen: () =>
+            onViewRecord
+              ? onViewRecord({ kind: "booking", id: booking.id })
+              : onNavigate("Bookings"),
+        });
+      }
+    }
+
+    for (const quote of quotes) {
+      if (
+        quote.customerName.toLowerCase().includes(q) ||
+        quote.tripTitle.toLowerCase().includes(q) ||
+        quote.destination.toLowerCase().includes(q) ||
+        quote.id.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `quote-${quote.id}`,
+          kindLabel: "Quote",
+          title: `${quote.tripTitle} (${quote.customerName})`,
+          subtitle: `${quote.id} · ${formatCompactINR(quote.sellingPrice)}`,
+          badge: quote.status,
+          onOpen: () =>
+            onViewRecord ? onViewRecord({ kind: "quote", id: quote.id }) : onNavigate("Quotes"),
+        });
+      }
+    }
+
+    for (const customer of customers) {
+      if (
+        customer.name.toLowerCase().includes(q) ||
+        customer.email.toLowerCase().includes(q) ||
+        customer.phone.toLowerCase().includes(q) ||
+        customer.id.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `customer-${customer.id}`,
+          kindLabel: "Client",
+          title: customer.name,
+          subtitle: `${customer.id} · ${customer.trips} trips · ${formatCompactINR(customer.spent)}`,
+          badge: customer.nextTrip || "Profile",
+          onOpen: () =>
+            onViewRecord
+              ? onViewRecord({ kind: "customer", id: customer.id })
+              : onNavigate("Customers"),
+        });
+      }
+    }
+
+    for (const trip of groupTrips) {
+      if (
+        trip.title.toLowerCase().includes(q) ||
+        trip.destination.toLowerCase().includes(q) ||
+        trip.id.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `group-${trip.id}`,
+          kindLabel: "Group Trip",
+          title: trip.title,
+          subtitle: `${trip.id} · ${trip.destination} · ${trip.departureDate}`,
+          badge: trip.status,
+          onOpen: () => onNavigate("Strangers Trips"),
+        });
+      }
+    }
+
+    return results.slice(0, 6);
+  }, [bookings, customers, groupTrips, homeQuery, leads, onNavigate, onViewRecord, quotes]);
+
+  const activeGroupTrips = useMemo(() => {
+    return groupTrips
+      .filter((trip) => trip.status !== "Cancelled" && trip.status !== "Completed")
+      .slice(0, 3)
+      .map((trip) => ({
+        trip,
+        stats: computeGroupTripStats(trip),
+      }));
+  }, [groupTrips]);
+
   const bookingStatusData = useMemo(() => {
-    const statuses: BookingStatus[] = [
-      "Confirmed",
-      "Partially paid",
-      "Awaiting payment",
-      "Closed",
-    ];
+    const statuses: BookingStatus[] = ["Confirmed", "Partially paid", "Awaiting payment", "Closed"];
     return statuses
       .map((status) => {
         const items = bookings.filter((booking) => booking.status === status);
@@ -376,7 +638,14 @@ export function OverviewDashboard({
   const destinationPerformance = useMemo(() => {
     const map = new Map<
       string,
-      { destination: string; collected: number; due: number; total: number; count: number; pax: number }
+      {
+        destination: string;
+        collected: number;
+        due: number;
+        total: number;
+        count: number;
+        pax: number;
+      }
     >();
 
     for (const booking of bookings) {
@@ -425,14 +694,13 @@ export function OverviewDashboard({
     for (const payment of payments) {
       totals.set(payment.method, (totals.get(payment.method) ?? 0) + payment.amount);
     }
-    const entries = Array.from(totals.entries())
+    return Array.from(totals.entries())
       .map(([method, amount]) => ({
         method,
         amount,
         share: collectedPayments > 0 ? Math.round((amount / collectedPayments) * 100) : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
-    return entries;
   }, [collectedPayments, payments]);
 
   const upcomingDepartures = useMemo(
@@ -440,45 +708,182 @@ export function OverviewDashboard({
     [bookings],
   );
 
-  const quoteAcceptanceValue = useMemo(
-    () =>
-      quotes
-        .filter((quote) => quote.status === "Sent" || quote.status === "Draft")
-        .reduce((sum, quote) => sum + quote.sellingPrice, 0),
-    [quotes],
-  );
+  const jumpToLeads = (filter = "All leads", followUpFilter = "All") => {
+    if (onNavigateLeadsStage) {
+      onNavigateLeadsStage(filter, followUpFilter);
+    } else {
+      onNavigate("Leads");
+    }
+  };
 
   return (
     <div className="dash-root">
-      <div className="dash-header">
-        <div>
-          <span className="eyebrow">Executive Workspace</span>
-          <h1>Overview</h1>
+      {/* Scenic Travel Hero Command Banner (pure inline SVG artwork, zero <img> tags) */}
+      <section className="dash-hero" aria-label="Travel desk command hero">
+        <div className="dash-hero-art" aria-hidden="true">
+          <svg className="dash-hero-svg" viewBox="0 0 640 220" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="heroSkySun" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fff7ed" stopOpacity="0.92" />
+                <stop offset="100%" stopColor="#fdba74" stopOpacity="0.24" />
+              </linearGradient>
+              <linearGradient id="heroContrail" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+                <stop offset="100%" stopColor="#ffffff" stopOpacity="0.86" />
+              </linearGradient>
+            </defs>
+            <circle cx="465" cy="56" r="46" fill="url(#heroSkySun)" />
+            <ellipse cx="140" cy="54" rx="58" ry="16" fill="#ffffff" fillOpacity="0.56" />
+            <ellipse cx="320" cy="42" rx="74" ry="18" fill="#ffffff" fillOpacity="0.48" />
+            <ellipse cx="555" cy="82" rx="64" ry="15" fill="#ffffff" fillOpacity="0.52" />
+            {/* Landmark silhouettes */}
+            <g fill="#c2410c" fillOpacity="0.13">
+              {/* Mountains */}
+              <path d="M0 220 L85 138 L165 186 L235 128 L330 220 Z" />
+              {/* Eiffel silhouette */}
+              <path d="M368 220 L382 145 L387 104 L391 104 L396 145 L410 220 L398 220 L393 185 L385 185 L380 220 Z" />
+              {/* Modern skyline & dome */}
+              <rect x="435" y="152" width="22" height="68" rx="2" />
+              <rect x="464" y="132" width="18" height="88" rx="2" />
+              <path d="M492 220 L501 96 L505 96 L514 220 Z" />
+              <rect x="525" y="148" width="26" height="72" rx="2" />
+              <path d="M565 220 C570 175 612 175 620 220 Z" />
+            </g>
+            {/* Contrail & ascending airplane */}
+            <path
+              d="M90 165 Q240 120 392 64"
+              stroke="url(#heroContrail)"
+              strokeWidth="4"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <g transform="translate(392, 54) rotate(-18)">
+              <path
+                d="M0 10 L36 4 L48 8 L36 13 L18 16 L8 28 L3 28 L9 15 L-8 14 L-14 21 L-18 21 L-13 11 L-18 3 L-14 3 L-6 9 Z"
+                fill="#ffffff"
+                fillOpacity="0.96"
+              />
+              <path d="M8 10 L18 -4 L23 -4 L19 9 Z" fill="#ffedd5" fillOpacity="0.94" />
+            </g>
+          </svg>
         </div>
-        <div className="dash-header-actions">
-          <Button variant="outline" onClick={() => onNavigate("Custom Trip Builder")}>
-            <Sparkles size={15} /> Trip Builder
-          </Button>
-          <Button className="button-hero" onClick={onOpenBookTrip}>
-            <Plus size={16} /> Book a Trip
-          </Button>
-        </div>
-      </div>
 
-      {/* Row 1: Executive KPI Grid */}
+        <div className="dash-hero-inner">
+          <div className="dash-hero-copy">
+            <span className="dash-hero-badge">
+              <Plane size={13} /> SHIV Travel Desk · Executive Command
+            </span>
+            <h1>Dream Bigger, Travel Further</h1>
+            <p>
+              Your complete travel business workspace — live pipeline, revenue pulse &amp;
+              today&apos;s follow-up queue.
+            </p>
+            <div className="dash-hero-actions">
+              <Button className="button-hero" onClick={onOpenBookTrip}>
+                <Plus size={16} /> Book a Trip
+              </Button>
+              <Button
+                variant="outline"
+                className="dash-hero-btn-soft"
+                onClick={() => (onOpenNewLead ? onOpenNewLead() : onNavigate("Leads"))}
+              >
+                <Plus size={14} /> New Lead
+              </Button>
+              <Button
+                variant="outline"
+                className="dash-hero-btn-soft"
+                onClick={() => (onOpenNewQuote ? onOpenNewQuote() : onNavigate("Quotes"))}
+              >
+                <FileText size={14} /> New Quote
+              </Button>
+              <Button
+                variant="outline"
+                className="dash-hero-btn-soft"
+                onClick={() => onNavigate("Custom Trip Builder")}
+              >
+                <Sparkles size={14} /> Trip Builder
+              </Button>
+            </div>
+          </div>
+
+          <div className="dash-hero-controls">
+            <div className="dash-timeframe-pills" role="group" aria-label="Dashboard period">
+              <button
+                type="button"
+                data-active={timeframe === "month"}
+                onClick={() => setTimeframe("month")}
+              >
+                This Month
+              </button>
+              <button
+                type="button"
+                data-active={timeframe === "six_months"}
+                onClick={() => setTimeframe("six_months")}
+              >
+                6 Months
+              </button>
+              <button
+                type="button"
+                data-active={timeframe === "all"}
+                onClick={() => setTimeframe("all")}
+              >
+                All Time
+              </button>
+            </div>
+            <div className="dash-hero-pulse-grid">
+              <div className="dash-hero-pulse-pill">
+                <CalendarDays size={13} />
+                <span>{trendLatest?.month ?? "Live DB"}</span>
+              </div>
+              <div className="dash-hero-pulse-pill">
+                <Target size={13} />
+                <span>{pipeline.leadsOpen} open leads</span>
+              </div>
+              <div className="dash-hero-pulse-pill">
+                <Compass size={13} />
+                <span>{pipeline.bookingsOpen} active trips</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Row 1: Vibrant Executive KPI Grid */}
       <section className="dash-kpi-grid" aria-label="Key business metrics">
         <button
           type="button"
-          className="dash-kpi-card"
+          className="dash-kpi-card dash-kpi-card-blue"
+          onClick={() => onNavigate("Leads")}
+        >
+          <div className="dash-kpi-top">
+            <span className="dash-kpi-icon-circle blue">
+              <Users size={18} />
+            </span>
+            <div className="dash-kpi-head-copy">
+              <span className="dash-kpi-label">Open Pipeline</span>
+              <strong className="dash-kpi-value">{formatCurrency(leadPipelineValue)}</strong>
+            </div>
+          </div>
+          <div className="dash-kpi-foot">
+            <span className="dash-pill blue">{leads.length} total leads</span>
+            <span className="dash-kpi-hint">{leadConversionRate}% win rate</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="dash-kpi-card dash-kpi-card-green"
           onClick={() => onNavigate("Bookings")}
         >
           <div className="dash-kpi-top">
-            <span className="dash-kpi-label">Booked Revenue</span>
-            <span className="dash-kpi-icon indigo">
-              <CircleDollarSign size={16} />
+            <span className="dash-kpi-icon-circle green">
+              <CalendarCheck2 size={18} />
             </span>
+            <div className="dash-kpi-head-copy">
+              <span className="dash-kpi-label">Booked Revenue</span>
+              <strong className="dash-kpi-value">{formatCurrency(grossSales)}</strong>
+            </div>
           </div>
-          <strong className="dash-kpi-value">{formatCurrency(grossSales)}</strong>
           <div className="dash-kpi-progress">
             <div className="dash-progress-track">
               <div
@@ -495,36 +900,40 @@ export function OverviewDashboard({
 
         <button
           type="button"
-          className="dash-kpi-card"
+          className="dash-kpi-card dash-kpi-card-purple"
           onClick={() => onNavigate("Finance")}
         >
           <div className="dash-kpi-top">
-            <span className="dash-kpi-label">Cash Collected</span>
-            <span className="dash-kpi-icon positive">
-              <BadgeCheck size={16} />
+            <span className="dash-kpi-icon-circle purple">
+              <BadgeCheck size={18} />
             </span>
+            <div className="dash-kpi-head-copy">
+              <span className="dash-kpi-label">Cash Collected</span>
+              <strong className="dash-kpi-value">{formatCurrency(collectedPayments)}</strong>
+            </div>
           </div>
-          <strong className="dash-kpi-value">{formatCurrency(collectedPayments)}</strong>
           <div className="dash-kpi-foot">
-            <span className="dash-pill positive">{payments.length} receipts</span>
+            <span className="dash-pill purple">{activeQuotesCount} active quotes</span>
             <span className="dash-kpi-hint">
-              {paymentMethodMix[0] ? `Top: ${paymentMethodMix[0].method}` : "No receipts"}
+              {payments.length} receipts · {formatCompactINR(pipeline.quoteMargin)} margin
             </span>
           </div>
         </button>
 
         <button
           type="button"
-          className="dash-kpi-card"
+          className="dash-kpi-card dash-kpi-card-amber"
           onClick={() => onNavigate("Bookings")}
         >
           <div className="dash-kpi-top">
-            <span className="dash-kpi-label">Receivables Due</span>
-            <span className="dash-kpi-icon warning">
-              <HandCoins size={16} />
+            <span className="dash-kpi-icon-circle amber">
+              <HandCoins size={18} />
             </span>
+            <div className="dash-kpi-head-copy">
+              <span className="dash-kpi-label">Receivables Due</span>
+              <strong className="dash-kpi-value">{formatCurrency(pendingCustomerPayments)}</strong>
+            </div>
           </div>
-          <strong className="dash-kpi-value">{formatCurrency(pendingCustomerPayments)}</strong>
           <div className="dash-kpi-foot">
             <span className="dash-pill warning">
               {pipeline.awaitingPayment + pipeline.partiallyPaid} files due
@@ -534,29 +943,413 @@ export function OverviewDashboard({
             </span>
           </div>
         </button>
-
-        <button
-          type="button"
-          className="dash-kpi-card"
-          onClick={() => onNavigate("Leads")}
-        >
-          <div className="dash-kpi-top">
-            <span className="dash-kpi-label">Open Pipeline</span>
-            <span className="dash-kpi-icon slate">
-              <Target size={16} />
-            </span>
-          </div>
-          <strong className="dash-kpi-value">{formatCurrency(leadPipelineValue)}</strong>
-          <div className="dash-kpi-foot">
-            <span className="dash-pill neutral">{leadConversionRate}% win rate</span>
-            <span className="dash-kpi-hint">
-              {pipeline.leadsOpen} leads · {formatCompactINR(quoteAcceptanceValue)} quoted
-            </span>
-          </div>
-        </button>
       </section>
 
-      {/* Row 2: Primary Analytics Row */}
+      {/* Super Feature: Instant Desk Spotlight Search + Live Priority Action Radar */}
+      <section className="dash-command-strip" aria-label="Quick desk finder and action radar">
+        <div className="dash-spotlight-wrap">
+          <label className="dash-spotlight-input">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              value={homeQuery}
+              onChange={(event) => setHomeQuery(event.target.value)}
+              placeholder="Quick jump to any lead, booking, quote, client, or group trip..."
+              aria-label="Quick jump across desk records"
+            />
+            {homeQuery.trim().length > 0 && (
+              <button
+                type="button"
+                className="dash-spotlight-clear"
+                onClick={() => setHomeQuery("")}
+              >
+                Clear
+              </button>
+            )}
+          </label>
+          {homeQuery.trim().length >= 2 && (
+            <div className="dash-spotlight-results" role="region" aria-label="Quick jump matches">
+              {instantSearchResults.length === 0 ? (
+                <div className="dash-spotlight-empty">
+                  No matching records for &ldquo;{homeQuery}&rdquo;.
+                </div>
+              ) : (
+                instantSearchResults.map((result) => (
+                  <button
+                    key={result.id}
+                    type="button"
+                    className="dash-spotlight-item"
+                    onClick={() => {
+                      setHomeQuery("");
+                      result.onOpen();
+                    }}
+                  >
+                    <span className="dash-spotlight-kind">{result.kindLabel}</span>
+                    <span className="dash-spotlight-text">
+                      <strong>{result.title}</strong>
+                      <small>{result.subtitle}</small>
+                    </span>
+                    <span className="dash-spotlight-badge">{result.badge}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="dash-radar-pills" aria-label="Priority action radar">
+          <button
+            type="button"
+            className="dash-radar-chip"
+            data-tone={followUpQueue.overdueCount > 0 ? "danger" : "ok"}
+            onClick={() =>
+              jumpToLeads("All leads", followUpQueue.overdueCount > 0 ? "Overdue" : "All")
+            }
+          >
+            <AlertCircle size={14} />
+            <span>
+              {followUpQueue.overdueCount > 0
+                ? `${followUpQueue.overdueCount} Overdue`
+                : "0 Overdue"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="dash-radar-chip"
+            data-tone={followUpQueue.dueTodayCount > 0 ? "warn" : "neutral"}
+            onClick={() =>
+              jumpToLeads("All leads", followUpQueue.dueTodayCount > 0 ? "Due Today" : "All")
+            }
+          >
+            <CalendarClock size={14} />
+            <span>{followUpQueue.dueTodayCount} Due Today</span>
+          </button>
+          <button
+            type="button"
+            className="dash-radar-chip"
+            data-tone="info"
+            onClick={() => onNavigate("Quotes")}
+          >
+            <Send size={14} />
+            <span>
+              {activeQuotesCount} Quotes ({formatCompactINR(quoteAcceptanceValue)})
+            </span>
+          </button>
+          <button
+            type="button"
+            className="dash-radar-chip"
+            data-tone={missingDocsBookingsCount > 0 ? "warn" : "ok"}
+            onClick={() => onNavigate("Bookings")}
+          >
+            <FileCheck2 size={14} />
+            <span>{missingDocsBookingsCount} KYC Pending</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Row 2: Screenshot 3-Column Command Grid (Sales Pipeline Funnel + Revenue Curve + Follow-ups Today) */}
+      <section
+        className="dash-command-grid"
+        aria-label="Sales pipeline, revenue curve and follow-ups"
+      >
+        {/* 1. Sales Pipeline Stepped Funnel */}
+        <div className="section-card dash-funnel-card">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">Pipeline Stages</span>
+              <h2>Sales Pipeline</h2>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => jumpToLeads("All leads", "All")}>
+              View All <ArrowRight size={14} />
+            </Button>
+          </div>
+
+          <div className="dash-trapezoid-funnel">
+            {salesFunnelTiers.map((tier) => (
+              <button
+                key={tier.key}
+                type="button"
+                className="dash-trapezoid-row"
+                onClick={() => jumpToLeads(tier.filter, "All")}
+                title={`${tier.key}: ${tier.count} leads (${formatCurrency(tier.budget)})`}
+              >
+                <span className="dash-trapezoid-meta">
+                  <span>{tier.key}</span>
+                  <small>{formatCompactINR(tier.budget)}</small>
+                </span>
+                <span className="dash-trapezoid-bar-wrap">
+                  <span
+                    className={`dash-trapezoid-bar tone-${tier.tone}`}
+                    style={{ width: `${tier.widthPct}%` }}
+                  >
+                    <strong>{tier.key}</strong>
+                  </span>
+                </span>
+                <strong className="dash-trapezoid-count">{tier.count}</strong>
+              </button>
+            ))}
+          </div>
+
+          <div className="dash-command-foot">
+            <span>
+              Win rate: <strong>{leadConversionRate}%</strong>
+            </span>
+            <span>
+              Quoted: <strong>{formatCompactINR(quoteAcceptanceValue)}</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* 2. Revenue Overview Smooth Curve */}
+        <div className="section-card dash-curve-card">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">
+                {timeframe === "month"
+                  ? "This Month"
+                  : timeframe === "six_months"
+                    ? "6-Month Trajectory"
+                    : "Full History"}
+              </span>
+              <h2>Revenue Overview</h2>
+            </div>
+            {peakMonth && (
+              <span className="dash-peak-badge">
+                Peak {peakMonth.month}: {formatCompactINR(peakMonth.sales)}
+              </span>
+            )}
+          </div>
+
+          <div className="dash-curve-headline">
+            <strong>{formatCompactINR(grossSales)}</strong>
+            <span className="dash-pill positive">
+              <TrendingUp size={12} />{" "}
+              {trendDeltaPct >= 0 ? `+${trendDeltaPct}%` : `${trendDeltaPct}%`}
+            </span>
+            <span className="dash-kpi-hint">{collectionRate}% collected</span>
+          </div>
+
+          {visibleTrend.length === 0 ? (
+            <div className="empty-state">No revenue trend recorded yet.</div>
+          ) : (
+            <ChartContainer
+              config={overviewCurveConfig}
+              className="aspect-auto h-[185px] w-full"
+              aria-label="Revenue overview trend curve"
+            >
+              <AreaChart data={visibleTrend} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="overviewBlueArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--color-sales)" stopOpacity={0.34} />
+                    <stop offset="95%" stopColor="var(--color-sales)" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                <XAxis
+                  dataKey="month"
+                  tickLine={false}
+                  axisLine={false}
+                  tickMargin={8}
+                  fontSize={11}
+                />
+                <YAxis
+                  tickLine={false}
+                  axisLine={false}
+                  tickMargin={6}
+                  fontSize={11}
+                  tickFormatter={(value) => formatCompactINR(Number(value))}
+                />
+                <ChartTooltip
+                  content={
+                    <ChartTooltipContent
+                      formatter={(value) => (
+                        <div className="flex flex-1 items-center justify-between gap-4">
+                          <span className="text-muted-foreground">Invoiced</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {formatCurrency(Number(value))}
+                          </span>
+                        </div>
+                      )}
+                    />
+                  }
+                />
+                <Area
+                  type="monotone"
+                  dataKey="sales"
+                  stroke="var(--color-sales)"
+                  strokeWidth={2.75}
+                  fill="url(#overviewBlueArea)"
+                  dot={{ r: 4, fill: "#ffffff", stroke: "var(--color-sales)", strokeWidth: 2 }}
+                  activeDot={{ r: 6 }}
+                />
+              </AreaChart>
+            </ChartContainer>
+          )}
+        </div>
+
+        {/* 3. Follow-ups Today & Actionable Callback Queue */}
+        <div className="section-card dash-followup-card">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">Action Queue</span>
+              <h2>Follow-ups Today</h2>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => jumpToLeads("All leads", "Due Now")}>
+              View All <ArrowRight size={14} />
+            </Button>
+          </div>
+
+          {followUpQueue.items.length === 0 ? (
+            <div className="empty-state">No open follow-ups pending.</div>
+          ) : (
+            <div className="dash-followup-list">
+              {followUpQueue.items.map(({ lead, info }) => {
+                const iconTone = info.isOverdue
+                  ? "amber"
+                  : lead.status === "Proposal sent"
+                    ? "blue"
+                    : "purple";
+                const channelIcon =
+                  lead.status === "Proposal sent" ? (
+                    <Send size={15} />
+                  ) : lead.followUpType === "Meeting" ? (
+                    <CalendarClock size={15} />
+                  ) : (
+                    <PhoneCall size={15} />
+                  );
+                const actionPrefix =
+                  lead.status === "Proposal sent"
+                    ? "Quote follow-up"
+                    : lead.followUpType === "Meeting"
+                      ? "Client meeting"
+                      : "Call back";
+                return (
+                  <div className="dash-followup-row" key={lead.id}>
+                    <span className={`dash-followup-icon tone-${iconTone}`}>{channelIcon}</span>
+                    <div className="dash-followup-main">
+                      <button
+                        type="button"
+                        className="dash-followup-title"
+                        onClick={() =>
+                          onViewRecord
+                            ? onViewRecord({ kind: "lead", id: lead.id })
+                            : jumpToLeads("All leads", "All")
+                        }
+                      >
+                        {actionPrefix} {lead.name}
+                      </button>
+                      <span className="dash-followup-meta">
+                        <span className="dash-priority-tag" data-priority={lead.priority ?? "Warm"}>
+                          {lead.priority ?? lead.status}
+                        </span>
+                        <span>
+                          {lead.destination} ·{" "}
+                          {lead.followUp && lead.followUp !== "—" ? lead.followUp : lead.status}
+                          {lead.followUpTime ? ` · ${lead.followUpTime}` : ""}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="dash-followup-actions">
+                      {onOpenLeadFollowUp && (
+                        <button
+                          type="button"
+                          className="dash-mini-action"
+                          title={`Log follow-up for ${lead.name}`}
+                          aria-label={`Log follow-up for ${lead.name}`}
+                          onClick={() => onOpenLeadFollowUp(lead)}
+                        >
+                          <MessageSquarePlus size={14} />
+                        </button>
+                      )}
+                      {onBookLead && (
+                        <button
+                          type="button"
+                          className="dash-mini-action primary"
+                          title={`Book trip for ${lead.name}`}
+                          aria-label={`Book trip for ${lead.name}`}
+                          onClick={() => onBookLead(lead)}
+                        >
+                          <ArrowUpRight size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="dash-followup-footer">
+            {followUpQueue.overdueCount > 0 ? (
+              <button
+                type="button"
+                className="dash-overdue-alert"
+                onClick={() => jumpToLeads("All leads", "Overdue")}
+              >
+                <AlertCircle size={14} /> {followUpQueue.overdueCount} Overdue
+              </button>
+            ) : (
+              <span className="dash-ontrack-pill">
+                <CheckCircle2 size={14} /> All callbacks on track
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Group Trips Pulse Strip (shown when group departures exist) */}
+      {activeGroupTrips.length > 0 && (
+        <section className="section-card dash-group-strip" aria-label="Active group departures">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">Fixed Departures</span>
+              <h2>Group Trips Capacity</h2>
+            </div>
+            <div className="dash-header-actions">
+              {onOpenNewGroupTrip && (
+                <Button variant="outline" size="sm" onClick={onOpenNewGroupTrip}>
+                  <Plus size={14} /> Create Group Trip
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => onNavigate("Strangers Trips")}>
+                All departures <ArrowRight size={14} />
+              </Button>
+            </div>
+          </div>
+
+          <div className="dash-group-grid">
+            {activeGroupTrips.map(({ trip, stats }) => (
+              <button
+                key={trip.id}
+                type="button"
+                className="dash-group-card"
+                onClick={() => onNavigate("Strangers Trips")}
+              >
+                <div className="dash-group-card-top">
+                  <strong>{trip.title}</strong>
+                  <span className="dash-pill blue">{trip.status}</span>
+                </div>
+                <span className="dash-group-sub">
+                  {trip.destination} · {trip.departureDate}
+                </span>
+                <div className="dash-progress-track">
+                  <div className="dash-progress-fill" style={{ width: `${stats.fillPercent}%` }} />
+                </div>
+                <div className="dash-group-card-foot">
+                  <span>
+                    {stats.filledSeats}/{stats.totalSeats} seats ({stats.fillPercent}%)
+                  </span>
+                  <span>
+                    {stats.quorumReached ? "Quorum met" : `${stats.seatsToQuorum} to quorum`}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Row 3: Deep Analytics Row (Invoiced & Margin + Booking Status) */}
       <section className="dash-primary-grid">
         <div className="section-card">
           <div className="section-heading">
@@ -587,73 +1380,73 @@ export function OverviewDashboard({
           ) : (
             <>
               <div className="dash-donut-wrap">
-            <ChartContainer
-              config={statusChartConfig}
-              className="aspect-auto h-[184px] w-full"
-              aria-label="Booking settlement status breakdown"
-            >
-              <PieChart>
-                <ChartTooltip
-                  content={
-                    <ChartTooltipContent
-                      nameKey="status"
-                      formatter={(value, _name, item) => {
-                        const row = item.payload as (typeof bookingStatusData)[number];
-                        return (
-                          <div className="flex flex-1 items-center justify-between gap-4">
-                            <span className="text-muted-foreground">
-                              {row.status} ({value})
-                            </span>
-                            <span className="font-mono font-semibold tabular-nums">
-                              {formatCurrency(row.amount)}
-                            </span>
-                          </div>
-                        );
-                      }}
-                    />
-                  }
-                />
-                <Pie
-                  data={bookingStatusData}
-                  dataKey="count"
-                  nameKey="status"
-                  innerRadius={56}
-                  outerRadius={78}
-                  paddingAngle={3}
-                  strokeWidth={0}
+                <ChartContainer
+                  config={statusChartConfig}
+                  className="aspect-auto h-[184px] w-full"
+                  aria-label="Booking settlement status breakdown"
                 >
-                  {bookingStatusData.map((entry) => (
-                    <Cell key={entry.status} fill={entry.fill} />
-                  ))}
-                </Pie>
-              </PieChart>
-            </ChartContainer>
-            <div className="dash-donut-center" aria-hidden="true">
-              <strong>{collectionRate}%</strong>
-              <span>Collected</span>
-            </div>
-          </div>
-
-          <div className="dash-status-list">
-            {bookingStatusData.map((row) => (
-              <div className="dash-status-row" key={row.status}>
-                <span className="dash-status-name">
-                  <i className="dash-dot" style={{ background: row.fill }} />
-                  {row.status}
-                </span>
-                <span className="dash-status-figures">
-                  <b>{row.count}</b>
-                  <span>{formatCompactINR(row.amount)}</span>
-                </span>
+                  <PieChart>
+                    <ChartTooltip
+                      content={
+                        <ChartTooltipContent
+                          nameKey="status"
+                          formatter={(value, _name, item) => {
+                            const row = item.payload as (typeof bookingStatusData)[number];
+                            return (
+                              <div className="flex flex-1 items-center justify-between gap-4">
+                                <span className="text-muted-foreground">
+                                  {row.status} ({value})
+                                </span>
+                                <span className="font-mono font-semibold tabular-nums">
+                                  {formatCurrency(row.amount)}
+                                </span>
+                              </div>
+                            );
+                          }}
+                        />
+                      }
+                    />
+                    <Pie
+                      data={bookingStatusData}
+                      dataKey="count"
+                      nameKey="status"
+                      innerRadius={56}
+                      outerRadius={78}
+                      paddingAngle={3}
+                      strokeWidth={0}
+                    >
+                      {bookingStatusData.map((entry) => (
+                        <Cell key={entry.status} fill={entry.fill} />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                </ChartContainer>
+                <div className="dash-donut-center" aria-hidden="true">
+                  <strong>{collectionRate}%</strong>
+                  <span>Collected</span>
+                </div>
               </div>
-            ))}
-          </div>
+
+              <div className="dash-status-list">
+                {bookingStatusData.map((row) => (
+                  <div className="dash-status-row" key={row.status}>
+                    <span className="dash-status-name">
+                      <i className="dash-dot" style={{ background: row.fill }} />
+                      {row.status}
+                    </span>
+                    <span className="dash-status-figures">
+                      <b>{row.count}</b>
+                      <span>{formatCompactINR(row.amount)}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </>
           )}
         </div>
       </section>
 
-      {/* Row 3: Destination Analytics, Funnel & Departures */}
+      {/* Row 4: Destination Analytics, Lead Conversion & Departures */}
       <section className="dash-secondary-grid">
         {/* Destination Revenue Chart */}
         <div className="section-card">
@@ -671,75 +1464,70 @@ export function OverviewDashboard({
           ) : (
             <>
               <ChartContainer
-            config={destinationChartConfig}
-            className="aspect-auto h-[236px] w-full"
-            aria-label="Booked revenue collected vs due by destination"
-          >
-            <BarChart
-              data={destinationPerformance}
-              layout="vertical"
-              margin={{ top: 4, right: 14, left: 4, bottom: 0 }}
-              barSize={16}
-            >
-              <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-              <XAxis
-                type="number"
-                tickLine={false}
-                axisLine={false}
-                fontSize={11}
-                tickFormatter={(value) => formatCompactINR(Number(value))}
-              />
-              <YAxis
-                type="category"
-                dataKey="destination"
-                tickLine={false}
-                axisLine={false}
-                width={86}
-                fontSize={12}
-              />
-              <ChartTooltip
-                cursor={{ fill: "var(--color-muted)", opacity: 0.4 }}
-                content={
-                  <ChartTooltipContent
-                    formatter={(value, name, item) => {
-                      const row = item.payload as (typeof destinationPerformance)[number];
-                      const label = name === "collected" ? "Collected" : "Balance Due";
-                      return (
-                        <div className="flex flex-1 items-center justify-between gap-4">
-                          <span className="text-muted-foreground">
-                            {label} ({row.count} trips · {row.pax} pax)
-                          </span>
-                          <span className="font-mono font-semibold tabular-nums">
-                            {formatCurrency(Number(value))}
-                          </span>
-                        </div>
-                      );
-                    }}
+                config={destinationChartConfig}
+                className="aspect-auto h-[236px] w-full"
+                aria-label="Booked revenue collected vs due by destination"
+              >
+                <BarChart
+                  data={destinationPerformance}
+                  layout="vertical"
+                  margin={{ top: 4, right: 14, left: 4, bottom: 0 }}
+                  barSize={16}
+                >
+                  <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    tickLine={false}
+                    axisLine={false}
+                    fontSize={11}
+                    tickFormatter={(value) => formatCompactINR(Number(value))}
                   />
-                }
-              />
-              <Bar
-                dataKey="collected"
-                stackId="dest"
-                fill="var(--color-collected)"
-                radius={[0, 0, 0, 0]}
-              />
-              <Bar
-                dataKey="due"
-                stackId="dest"
-                fill="var(--color-due)"
-                radius={[0, 5, 5, 0]}
-              />
-            </BarChart>
-          </ChartContainer>
-          <div className="dash-inline-legend">
-            <span>
-              <i className="legend-dot indigo" /> Collected
-            </span>
-            <span>
-              <i className="legend-dot muted" /> Balance Due
-            </span>
-          </div>
+                  <YAxis
+                    type="category"
+                    dataKey="destination"
+                    tickLine={false}
+                    axisLine={false}
+                    width={86}
+                    fontSize={12}
+                  />
+                  <ChartTooltip
+                    cursor={{ fill: "var(--color-muted)", opacity: 0.4 }}
+                    content={
+                      <ChartTooltipContent
+                        formatter={(value, name, item) => {
+                          const row = item.payload as (typeof destinationPerformance)[number];
+                          const label = name === "collected" ? "Collected" : "Balance Due";
+                          return (
+                            <div className="flex flex-1 items-center justify-between gap-4">
+                              <span className="text-muted-foreground">
+                                {label} ({row.count} trips · {row.pax} pax)
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums">
+                                {formatCurrency(Number(value))}
+                              </span>
+                            </div>
+                          );
+                        }}
+                      />
+                    }
+                  />
+                  <Bar
+                    dataKey="collected"
+                    stackId="dest"
+                    fill="var(--color-collected)"
+                    radius={[0, 0, 0, 0]}
+                  />
+                  <Bar dataKey="due" stackId="dest" fill="var(--color-due)" radius={[0, 5, 5, 0]} />
+                </BarChart>
+              </ChartContainer>
+              <div className="dash-inline-legend">
+                <span>
+                  <i className="legend-dot indigo" /> Collected
+                </span>
+                <span>
+                  <i className="legend-dot muted" /> Balance Due
+                </span>
+              </div>
             </>
           )}
         </div>
@@ -748,7 +1536,7 @@ export function OverviewDashboard({
         <div className="section-card">
           <div className="section-heading">
             <div>
-              <span className="eyebrow">Funnel & Mix</span>
+              <span className="eyebrow">Funnel &amp; Mix</span>
               <h2>Lead Conversion</h2>
             </div>
             <Button variant="ghost" size="sm" onClick={() => onNavigate("Leads")}>
@@ -866,7 +1654,7 @@ export function OverviewDashboard({
           <div className="dash-treasury-footer">
             <div className="dash-treasury-row">
               <span>
-                <WalletCards size={13} /> Cash & Bank
+                <WalletCards size={13} /> Cash &amp; Bank
               </span>
               <strong>{formatCurrency(totalCashOnHand)}</strong>
             </div>

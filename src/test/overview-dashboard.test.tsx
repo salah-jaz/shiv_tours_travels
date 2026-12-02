@@ -152,4 +152,108 @@ describe("OverviewDashboard", () => {
     expect(screen.getByText("No payments recorded yet.")).toBeInTheDocument();
     expect(screen.getByText("No upcoming departures.")).toBeInTheDocument();
   });
+
+  it("supports Home super features: period switch, spotlight search, funnel jump, and follow-up actions", () => {
+    const onOpenNewLead = vi.fn();
+    const onOpenLeadFollowUp = vi.fn();
+    const onViewRecord = vi.fn();
+    const onNavigateLeadsStage = vi.fn();
+
+    render(
+      <OverviewDashboard
+        bookings={fixtureBookings}
+        leads={[
+          ...fixtureLeads,
+          {
+            id: "LD-102",
+            name: "Overdue Priya",
+            email: "priya@example.com",
+            phone: "+91 90000 00009",
+            destination: "Dubai",
+            budget: 180000,
+            travellers: 2,
+            source: "WhatsApp",
+            priority: "Hot",
+            status: "Proposal sent",
+            notes: "",
+            createdAt: "01 Nov 2026",
+            followUp: "10 Nov 2026",
+            followUpTime: "10:30",
+          },
+        ]}
+        quotes={fixtureQuotes}
+        payments={fixturePayments}
+        groupTrips={[
+          {
+            id: "GT-101",
+            title: "Bali Adventure",
+            destination: "Bali",
+            departureDate: "2026-12-15",
+            returnDate: "2026-12-22",
+            nights: 7,
+            days: 8,
+            pricePerPerson: 45000,
+            totalSeats: 25,
+            minSeats: 10,
+            status: "Confirmed",
+            createdAt: "01 Dec 2026",
+            members: [
+              {
+                id: "GM-101",
+                name: "Asha",
+                phone: "+91 90000 12345",
+                seats: 18,
+                totalAmount: 810000,
+                paidAmount: 400000,
+                status: "Confirmed",
+                joinedAt: "01 Dec 2026",
+              },
+            ],
+          },
+        ]}
+        pipeline={pipeline}
+        grossSales={grossSales}
+        collectedPayments={collectedPayments}
+        pendingCustomerPayments={pipeline.outstanding}
+        leadPipelineValue={leadPipelineValue}
+        totalCashOnHand={50000}
+        pendingVendorSummary="₹0"
+        onOpenBookTrip={vi.fn()}
+        onOpenNewLead={onOpenNewLead}
+        onOpenLeadFollowUp={onOpenLeadFollowUp}
+        onViewRecord={onViewRecord}
+        onNavigateLeadsStage={onNavigateLeadsStage}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Dream Bigger, Travel Further")).toBeInTheDocument();
+    expect(screen.getByText("Sales Pipeline")).toBeInTheDocument();
+    expect(screen.getByText("Revenue Overview")).toBeInTheDocument();
+    expect(screen.getByText("Follow-ups Today")).toBeInTheDocument();
+    expect(screen.getByText("Group Trips Capacity")).toBeInTheDocument();
+    expect(screen.getByText("18/25 seats (72%)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "This Month" }));
+    expect(screen.getByRole("button", { name: "This Month" })).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
+    expect(onOpenNewLead).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Log follow-up for Overdue Priya/i }));
+    expect(onOpenLeadFollowUp).toHaveBeenCalledTimes(1);
+
+    const overdueButtons = screen.getAllByRole("button", { name: /1 Overdue/i });
+    expect(overdueButtons.length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(overdueButtons[0]!);
+    expect(onNavigateLeadsStage).toHaveBeenCalledWith("All leads", "Overdue");
+
+    const spotlight = screen.getByLabelText("Quick jump across desk records");
+    fireEvent.change(spotlight, { target: { value: "SH-101" } });
+    fireEvent.click(screen.getByRole("button", { name: /Test Client/i }));
+    expect(onViewRecord).toHaveBeenCalledWith({ kind: "booking", id: "SH-101" });
+  }, 15_000);
 });

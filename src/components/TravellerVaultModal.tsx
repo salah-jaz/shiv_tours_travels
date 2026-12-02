@@ -1,10 +1,22 @@
-import { ArrowRight, Check, Plane, X } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  FileCheck2,
+  MapPin,
+  Plane,
+  ShieldCheck,
+  User,
+  X,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { MemberDocumentsPanel } from "@/components/MemberDocumentsPanel";
 import { Button } from "@/components/ui/button";
 import {
   ensurePrimaryMember,
   getBookingDocsProgress,
+  memberHasDocument,
 } from "@/lib/customer-documents";
 import {
   DEFAULT_REQUIRED_DOCS,
@@ -100,19 +112,24 @@ export function TravellerVaultModal({
     return members.map((member) => member.id);
   });
 
+  const [showContactExtras, setShowContactExtras] = useState(
+    Boolean(
+      customer?.dob ||
+      customer?.address ||
+      customer?.emergencyContact ||
+      (customer?.nationality && customer.nationality !== "Indian"),
+    ),
+  );
+
   const toggleMemberId = (memberId: string) => {
     setSelectedMemberIds((current) =>
-      current.includes(memberId)
-        ? current.filter((id) => id !== memberId)
-        : [...current, memberId],
+      current.includes(memberId) ? current.filter((id) => id !== memberId) : [...current, memberId],
     );
   };
 
   const handleMembersChange = (nextMembers: TravellerMember[]) => {
     const previousIds = new Set(members.map((item) => item.id));
-    const addedIds = nextMembers
-      .filter((item) => !previousIds.has(item.id))
-      .map((item) => item.id);
+    const addedIds = nextMembers.filter((item) => !previousIds.has(item.id)).map((item) => item.id);
     const validIds = new Set(nextMembers.map((item) => item.id));
 
     setMembers(nextMembers);
@@ -154,8 +171,7 @@ export function TravellerVaultModal({
       trips: customer?.trips ?? (booking ? 1 : 0),
       spent: customer?.spent ?? (booking ? booking.amount : 0),
       nextTrip:
-        customer?.nextTrip ??
-        (booking ? `${booking.destination} · ${booking.travelDate}` : "—"),
+        customer?.nextTrip ?? (booking ? `${booking.destination} · ${booking.travelDate}` : "—"),
       ...(customer?.leadId
         ? { leadId: customer.leadId }
         : prefill?.leadId
@@ -196,6 +212,28 @@ export function TravellerVaultModal({
     });
   };
 
+  const syncPrimaryMemberField = (
+    field: "name" | "phone" | "email" | "dob" | "nationality",
+    prevVal: string,
+    nextVal: string,
+  ) => {
+    setMembers((current) => {
+      const first = current[0];
+      if (!first) return current;
+      const existing = (first[field] ?? "").trim();
+      const canSync =
+        field === "name"
+          ? !existing || existing === "Primary Traveller" || existing === prevVal.trim()
+          : !existing || existing === prevVal.trim();
+      if (!canSync) return current;
+      return current.map((item, idx) => (idx === 0 ? { ...item, [field]: nextVal } : item));
+    });
+  };
+
+  const readyMembersCount = members.filter((member) =>
+    requiredDocs.every((doc) => memberHasDocument(member, doc)),
+  ).length;
+  const totalStoredDocs = members.reduce((sum, member) => sum + (member.documents?.length ?? 0), 0);
   const progress = booking
     ? getBookingDocsProgress(
         {
@@ -208,79 +246,178 @@ export function TravellerVaultModal({
     : null;
 
   const formBody = (
-    <form className="modal-form-grid" onSubmit={handleSubmit}>
+    <form className="modal-form-grid lead-adv-form" onSubmit={handleSubmit}>
+      <div className="lead-form-summary" aria-label="Client vault preview">
+        <div className="lead-form-summary-main">
+          <span className="lead-summary-kicker">
+            {booking
+              ? `Booking ${booking.id} · ${booking.destination}`
+              : isNewCustomer
+                ? "New Client Onboarding"
+                : `Client Vault · ${customer?.id ?? ""}`}
+          </span>
+          <strong className="lead-summary-title">
+            {profile.name.trim() || "New Client"}
+            {profile.city.trim() ? ` · ${profile.city.trim()}` : ""}
+          </strong>
+          <span className="lead-summary-meta">
+            {profile.phone.trim() || "No phone"} · {profile.email.trim() || "No email"} ·{" "}
+            {members.length} traveller{members.length === 1 ? "" : "s"} · {totalStoredDocs} file
+            {totalStoredDocs === 1 ? "" : "s"} stored
+          </span>
+        </div>
+        <div className="lead-form-summary-badges">
+          <span
+            className="vault-ready-pill"
+            data-ready={
+              booking && progress
+                ? progress.isComplete
+                : members.length > 0 && readyMembersCount === members.length
+            }
+          >
+            <FileCheck2 size={12} />
+            {booking && progress
+              ? progress.isComplete
+                ? `All ${progress.readyMembers} members ready`
+                : `${progress.readyMembers}/${progress.expectedTravellers} members ready`
+              : readyMembersCount === members.length && members.length > 0
+                ? `All ${readyMembersCount} members ready`
+                : `${readyMembersCount}/${members.length} members ready`}
+          </span>
+          <div className="lead-summary-budget">
+            <span>Required Docs</span>
+            <strong>{requiredDocs.length} items</strong>
+          </div>
+        </div>
+      </div>
+
       {booking && progress && (
         <div className="vault-booking-banner">
-              <div>
-                <strong>
-                  {booking.destination} · {booking.travelDate}
-                </strong>
-                <span className="person-subline">
-                  {booking.travellers} travellers booked · {progress.assignedMembers.length} member
-                  profiles linked
-                </span>
-              </div>
-              <span className="vault-ready-pill" data-ready={progress.isComplete}>
-                {progress.isComplete
-                  ? `All ${progress.readyMembers} members ready`
-                  : `${progress.readyMembers}/${progress.expectedTravellers} members ready`}
-              </span>
-            </div>
-          )}
+          <div>
+            <strong>
+              {booking.destination} · {booking.travelDate}
+            </strong>
+            <span className="person-subline">
+              {booking.travellers} travellers booked · {progress.assignedMembers.length} member
+              profiles linked
+            </span>
+          </div>
+          <span className="vault-ready-pill" data-ready={progress.isComplete}>
+            {progress.isComplete
+              ? `All ${progress.readyMembers} members ready`
+              : `${progress.readyMembers}/${progress.expectedTravellers} members ready`}
+          </span>
+        </div>
+      )}
 
-          <div className="vault-profile-card">
-            <div className="vault-editor-head">
-              <div>
-                <span className="eyebrow">Primary Customer Details</span>
-                <h3>Contact &amp; Address</h3>
-              </div>
-              <span className="muted-copy">Auto-reused across future bookings</span>
+      <section className="lead-form-section">
+        <div className="lead-section-head">
+          <div className="lead-section-title">
+            <span className="lead-step-badge" aria-hidden="true">
+              1
+            </span>
+            <div>
+              <span className="lead-section-eyebrow">
+                <User size={13} /> Primary Client &amp; Contact
+              </span>
+              <p className="lead-section-sub">
+                Account holder details auto-reused across future quotes &amp; bookings
+              </p>
             </div>
-            <div className="form-grid three">
-              <label className="field-label">
-                Full name
-                <input
-                  className="field-control"
-                  required
-                  value={profile.name}
-                  onChange={(event) =>
-                    setProfile((current) => ({ ...current, name: event.target.value }))
-                  }
-                  placeholder="Customer name"
-                />
-              </label>
-              <label className="field-label">
-                Phone
-                <input
-                  className="field-control"
-                  value={profile.phone}
-                  onChange={(event) =>
-                    setProfile((current) => ({ ...current, phone: event.target.value }))
-                  }
-                  placeholder="+91 ..."
-                />
-              </label>
-              <label className="field-label">
-                Email
-                <input
-                  className="field-control"
-                  type="email"
-                  value={profile.email}
-                  onChange={(event) =>
-                    setProfile((current) => ({ ...current, email: event.target.value }))
-                  }
-                  placeholder="client@email.com"
-                />
-              </label>
+          </div>
+          <button
+            type="button"
+            className="lead-drawer-toggle"
+            aria-expanded={showContactExtras}
+            onClick={() => setShowContactExtras((prev) => !prev)}
+          >
+            <span>
+              {showContactExtras
+                ? "Hide address & extra details"
+                : "+ DOB, Nationality, Address & Emergency"}
+            </span>
+            {showContactExtras ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+        </div>
+
+        <div className="lead-grid-4">
+          <label className="field-label">
+            Full name
+            <input
+              className="field-control"
+              required
+              value={profile.name}
+              onChange={(event) => {
+                const nextVal = event.target.value;
+                const prevVal = profile.name;
+                setProfile((current) => ({ ...current, name: nextVal }));
+                syncPrimaryMemberField("name", prevVal, nextVal);
+              }}
+              placeholder="Customer full name"
+            />
+          </label>
+          <label className="field-label">
+            Phone
+            <input
+              className="field-control"
+              type="tel"
+              value={profile.phone}
+              onChange={(event) => {
+                const nextVal = event.target.value;
+                const prevVal = profile.phone;
+                setProfile((current) => ({ ...current, phone: nextVal }));
+                syncPrimaryMemberField("phone", prevVal, nextVal);
+              }}
+              placeholder="+91 98..."
+            />
+          </label>
+          <label className="field-label">
+            Email
+            <input
+              className="field-control"
+              type="email"
+              value={profile.email}
+              onChange={(event) => {
+                const nextVal = event.target.value;
+                const prevVal = profile.email;
+                setProfile((current) => ({ ...current, email: nextVal }));
+                syncPrimaryMemberField("email", prevVal, nextVal);
+              }}
+              placeholder="client@email.com"
+            />
+          </label>
+          <label className="field-label">
+            City
+            <input
+              className="field-control"
+              value={profile.city}
+              onChange={(event) =>
+                setProfile((current) => ({ ...current, city: event.target.value }))
+              }
+              placeholder="Mumbai / Chennai..."
+            />
+          </label>
+        </div>
+
+        {showContactExtras && (
+          <div className="lead-subpanel">
+            <span className="lead-subpanel-label">
+              <MapPin size={11} className="inline mr-1" />
+              Personal, Address &amp; Emergency Contact
+            </span>
+            <div className="lead-grid-4">
               <label className="field-label">
                 Date of birth
                 <input
                   className="field-control"
                   type="date"
                   value={profile.dob}
-                  onChange={(event) =>
-                    setProfile((current) => ({ ...current, dob: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    const prevVal = profile.dob;
+                    setProfile((current) => ({ ...current, dob: nextVal }));
+                    syncPrimaryMemberField("dob", prevVal, nextVal);
+                  }}
                 />
               </label>
               <label className="field-label">
@@ -288,21 +425,13 @@ export function TravellerVaultModal({
                 <input
                   className="field-control"
                   value={profile.nationality}
-                  onChange={(event) =>
-                    setProfile((current) => ({ ...current, nationality: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    const prevVal = profile.nationality;
+                    setProfile((current) => ({ ...current, nationality: nextVal }));
+                    syncPrimaryMemberField("nationality", prevVal, nextVal);
+                  }}
                   placeholder="Indian"
-                />
-              </label>
-              <label className="field-label">
-                City
-                <input
-                  className="field-control"
-                  value={profile.city}
-                  onChange={(event) =>
-                    setProfile((current) => ({ ...current, city: event.target.value }))
-                  }
-                  placeholder="Mumbai / Chennai..."
                 />
               </label>
               <label className="field-label">
@@ -319,7 +448,7 @@ export function TravellerVaultModal({
                   placeholder="Name & phone"
                 />
               </label>
-              <label className="field-label vault-address-span">
+              <label className="field-label">
                 Address
                 <input
                   className="field-control"
@@ -332,47 +461,55 @@ export function TravellerVaultModal({
               </label>
             </div>
           </div>
+        )}
+      </section>
 
-          <MemberDocumentsPanel
-            members={members}
-            onChangeMembers={handleMembersChange}
-            requiredDocs={requiredDocs}
-            onChangeRequiredDocs={setRequiredDocs}
-            showTripReqBar={Boolean(booking)}
-            {...(booking
-              ? {
-                  selectedMemberIds,
-                  onToggleMemberId: toggleMemberId,
-                  expectedTravellers: booking.travellers,
-                }
-              : {})}
-            todayLabel={todayLabel}
-            onNotify={onNotify}
-            onPreviewDocument={onPreviewDocument}
-          />
+      <MemberDocumentsPanel
+        members={members}
+        onChangeMembers={handleMembersChange}
+        requiredDocs={requiredDocs}
+        onChangeRequiredDocs={setRequiredDocs}
+        showTripReqBar={Boolean(booking)}
+        {...(booking
+          ? {
+              selectedMemberIds,
+              onToggleMemberId: toggleMemberId,
+              expectedTravellers: booking.travellers,
+            }
+          : {})}
+        todayLabel={todayLabel}
+        onNotify={onNotify}
+        onPreviewDocument={onPreviewDocument}
+      />
 
-          <div className="modal-footer">
-            {customer && !booking && onBookForCustomer && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  const saved = buildUpdatedCustomer();
-                  onSave({ customer: saved, isNewCustomer: false });
-                  onBookForCustomer(saved);
-                }}
-              >
-                <Plane size={14} /> Book Trip with Saved Details
-              </Button>
-            )}
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
+      <div className="modal-footer lead-form-footer">
+        <span className="lead-footer-hint">
+          <ShieldCheck size={14} />
+          Client profile, family IDs &amp; docs save once for instant reuse across trips
+        </span>
+        <div className="lead-footer-actions">
+          {customer && !booking && onBookForCustomer && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                const saved = buildUpdatedCustomer();
+                onSave({ customer: saved, isNewCustomer: false });
+                onBookForCustomer(saved);
+              }}
+            >
+              <Plane size={14} /> Book Trip with Saved Details
             </Button>
-            <Button className="button-hero" type="submit">
-              <Check size={14} /> Save Profile &amp; Docs <ArrowRight size={14} />
-            </Button>
-          </div>
-        </form>
+          )}
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button className="button-hero" type="submit">
+            <Check size={14} /> Save Profile &amp; Docs <ArrowRight size={14} />
+          </Button>
+        </div>
+      </div>
+    </form>
   );
 
   if (asPage) {
