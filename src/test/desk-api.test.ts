@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import dubaiImage from "@/assets/dubai-travel.webp";
 import {
   fetchDeskSnapshot,
+  getModuleApiUrl,
   packageImageFromKey,
   packageKeyFromImage,
   resolveDocumentUrl,
@@ -83,6 +84,30 @@ describe("desk-api helpers", () => {
     expect(saved.accounts).toHaveLength(1);
     expect(fetchMock).toHaveBeenLastCalledWith(
       expect.stringMatching(/\/desk$/),
+      expect.objectContaining({ method: "PUT" }),
+    );
+  });
+
+  it("builds and calls module-specific API URLs", async () => {
+    expect(getModuleApiUrl()).toMatch(/\/api\/desk$/);
+    expect(getModuleApiUrl("bookings")).toMatch(/\/api\/bookings\?include=desk$/);
+    expect(getModuleApiUrl("leads", false)).toMatch(/\/api\/leads$/);
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => sampleApiPayload,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const loaded = await fetchDeskSnapshot(undefined, "bookings");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/bookings\?include=desk$/),
+      expect.objectContaining({ method: "GET" }),
+    );
+
+    await saveDeskSnapshot(loaded, undefined, "leads");
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/api\/leads\?include=desk$/),
       expect.objectContaining({ method: "PUT" }),
     );
   });

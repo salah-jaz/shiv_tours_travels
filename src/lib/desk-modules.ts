@@ -1,0 +1,218 @@
+export type Section =
+  | "Overview"
+  | "Bookings"
+  | "Strangers Trips"
+  | "Leads"
+  | "Customers"
+  | "Destinations"
+  | "Travel Packages"
+  | "Custom Trip Builder"
+  | "Quotes"
+  | "Vendors"
+  | "Finance"
+  | "Reports";
+
+export type DeskModuleSlug =
+  | "overview"
+  | "bookings"
+  | "group-trips"
+  | "leads"
+  | "customers"
+  | "trip-builder"
+  | "quotes"
+  | "packages"
+  | "destinations"
+  | "vendors"
+  | "finance"
+  | "reports";
+
+export type DeskRoutePath =
+  | "/"
+  | "/bookings"
+  | "/group-trips"
+  | "/leads"
+  | "/customers"
+  | "/trip-builder"
+  | "/quotes"
+  | "/packages"
+  | "/destinations"
+  | "/vendors"
+  | "/finance"
+  | "/reports";
+
+export type DeskModuleMeta = {
+  section: Section;
+  slug: DeskModuleSlug;
+  path: DeskRoutePath;
+  apiPath: `/${DeskModuleSlug}`;
+  shortLabel: string;
+  group: "Desk" | "Tools";
+  title: string;
+  description: string;
+};
+
+export const DESK_MODULES: readonly DeskModuleMeta[] = [
+  {
+    section: "Overview",
+    slug: "overview",
+    path: "/",
+    apiPath: "/overview",
+    shortLabel: "Home",
+    group: "Desk",
+    title: "SHIV · Luxury Travel Operations & Itinerary Studio",
+    description:
+      "A high-performance workspace for custom luxury travel, multi-currency supplier reconciliations, and instant client proposals.",
+  },
+  {
+    section: "Leads",
+    slug: "leads",
+    path: "/leads",
+    apiPath: "/leads",
+    shortLabel: "Leads",
+    group: "Desk",
+    title: "Leads · SHIV Travel Desk",
+    description: "Track travel enquiries, follow-up callbacks, and pipeline conversions.",
+  },
+  {
+    section: "Quotes",
+    slug: "quotes",
+    path: "/quotes",
+    apiPath: "/quotes",
+    shortLabel: "Quotes",
+    group: "Desk",
+    title: "Quotes · SHIV Travel Desk",
+    description: "Review, send, and convert client travel proposals into confirmed bookings.",
+  },
+  {
+    section: "Customers",
+    slug: "customers",
+    path: "/customers",
+    apiPath: "/customers",
+    shortLabel: "Clients",
+    group: "Desk",
+    title: "Customers · SHIV Travel Desk",
+    description: "Client profiles, family members, and traveller document vaults.",
+  },
+  {
+    section: "Bookings",
+    slug: "bookings",
+    path: "/bookings",
+    apiPath: "/bookings",
+    shortLabel: "Bookings",
+    group: "Desk",
+    title: "Bookings · SHIV Travel Desk",
+    description: "Manage reservations, payment schedules, traveller documents, and trip bookings.",
+  },
+  {
+    section: "Strangers Trips",
+    slug: "group-trips",
+    path: "/group-trips",
+    apiPath: "/group-trips",
+    shortLabel: "Group Trips",
+    group: "Desk",
+    title: "Group Trips · SHIV Travel Desk",
+    description: "Coordinate fixed-departure group trips, seat capacity, and member payments.",
+  },
+  {
+    section: "Travel Packages",
+    slug: "packages",
+    path: "/packages",
+    apiPath: "/packages",
+    shortLabel: "Packages",
+    group: "Tools",
+    title: "Packages · SHIV Travel Desk",
+    description: "Manage curated travel packages, inclusions, expenses, and pricing.",
+  },
+  {
+    section: "Custom Trip Builder",
+    slug: "trip-builder",
+    path: "/trip-builder",
+    apiPath: "/trip-builder",
+    shortLabel: "Trip Builder",
+    group: "Tools",
+    title: "Trip Builder · SHIV Travel Desk",
+    description: "Build custom day-by-day itineraries, trip costing, margins, and quotes.",
+  },
+  {
+    section: "Destinations",
+    slug: "destinations",
+    path: "/destinations",
+    apiPath: "/destinations",
+    shortLabel: "Places",
+    group: "Tools",
+    title: "Destinations · SHIV Travel Desk",
+    description: "Explore destinations linked to packages, suppliers, and active bookings.",
+  },
+  {
+    section: "Vendors",
+    slug: "vendors",
+    path: "/vendors",
+    apiPath: "/vendors",
+    shortLabel: "Vendors",
+    group: "Tools",
+    title: "Vendors · SHIV Travel Desk",
+    description: "Manage DMCs, supplier rate cards, multi-currency payables, and terms.",
+  },
+  {
+    section: "Finance",
+    slug: "finance",
+    path: "/finance",
+    apiPath: "/finance",
+    shortLabel: "Accounts",
+    group: "Tools",
+    title: "Finance · SHIV Travel Desk",
+    description: "Cash drawers, bank accounts, payment receipts, and ledger transactions.",
+  },
+  {
+    section: "Reports",
+    slug: "reports",
+    path: "/reports",
+    apiPath: "/reports",
+    shortLabel: "Reports",
+    group: "Tools",
+    title: "Reports · SHIV Travel Desk",
+    description: "Revenue, margin, conversion, and supplier performance reporting.",
+  },
+] as const;
+
+const MODULE_BY_SECTION = new Map<Section, DeskModuleMeta>(
+  DESK_MODULES.map((mod) => [mod.section, mod]),
+);
+
+const MODULE_BY_SLUG = new Map<string, DeskModuleMeta>(
+  DESK_MODULES.map((mod) => [mod.slug, mod]),
+);
+
+const MODULE_BY_PATH = new Map<string, DeskModuleMeta>(
+  DESK_MODULES.map((mod) => [mod.path, mod]),
+);
+
+export function getModuleBySection(section: Section): DeskModuleMeta {
+  return MODULE_BY_SECTION.get(section) ?? DESK_MODULES[0]!;
+}
+
+export function getModuleBySlug(slug: string): DeskModuleMeta {
+  const normalized = slug.trim().toLowerCase() === "strangers-trips" ? "group-trips" : slug.trim().toLowerCase();
+  return MODULE_BY_SLUG.get(normalized) ?? DESK_MODULES[0]!;
+}
+
+export function getModuleByPath(pathname: string): DeskModuleMeta {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  if (clean === "/overview") return getModuleBySection("Overview");
+  if (clean === "/strangers-trips") return getModuleBySection("Strangers Trips");
+  return MODULE_BY_PATH.get(clean) ?? DESK_MODULES[0]!;
+}
+
+export function buildModuleHead(section: Section) {
+  const meta = getModuleBySection(section);
+  return {
+    meta: [
+      { title: meta.title },
+      { name: "description", content: meta.description },
+      { property: "og:title", content: meta.title },
+      { property: "og:description", content: meta.description },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  };
+}

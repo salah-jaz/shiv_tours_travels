@@ -7,6 +7,8 @@ use App\Models\AccountTransaction;
 use App\Models\Booking;
 use App\Models\Customer;
 use App\Models\CustomerMember;
+use App\Models\GroupTrip;
+use App\Models\GroupTripMember;
 use App\Models\Lead;
 use App\Models\MemberDocument;
 use App\Models\Payment;
@@ -18,6 +20,162 @@ use Illuminate\Support\Facades\DB;
 
 class DeskStore
 {
+    public const MODULE_SLUGS = [
+        'overview',
+        'bookings',
+        'group-trips',
+        'strangers-trips',
+        'leads',
+        'customers',
+        'trip-builder',
+        'quotes',
+        'packages',
+        'destinations',
+        'vendors',
+        'finance',
+        'reports',
+    ];
+
+    public const DESK_KEYS = [
+        'packages',
+        'vendors',
+        'customers',
+        'leads',
+        'quotes',
+        'bookings',
+        'payments',
+        'accounts',
+        'accountTransactions',
+        'groupTrips',
+    ];
+
+    public function normalizeModule(string $module): string
+    {
+        $slug = strtolower(trim($module));
+
+        return $slug === 'strangers-trips' ? 'group-trips' : $slug;
+    }
+
+    public function moduleSnapshot(string $module, bool $includeDesk = false): array
+    {
+        $normalized = $this->normalizeModule($module);
+        $snapshot = $this->snapshot();
+
+        $payload = match ($normalized) {
+            'overview' => [
+                'module' => 'overview',
+                'summary' => $this->buildSummary($snapshot),
+                'bookings' => $snapshot['bookings'],
+                'leads' => $snapshot['leads'],
+                'quotes' => $snapshot['quotes'],
+                'payments' => $snapshot['payments'],
+                'accounts' => $snapshot['accounts'],
+                'accountTransactions' => $snapshot['accountTransactions'],
+                'groupTrips' => $snapshot['groupTrips'],
+            ],
+            'bookings' => [
+                'module' => 'bookings',
+                'count' => count($snapshot['bookings']),
+                'bookings' => $snapshot['bookings'],
+            ],
+            'group-trips' => [
+                'module' => 'group-trips',
+                'count' => count($snapshot['groupTrips']),
+                'groupTrips' => $snapshot['groupTrips'],
+            ],
+            'leads' => [
+                'module' => 'leads',
+                'count' => count($snapshot['leads']),
+                'leads' => $snapshot['leads'],
+            ],
+            'customers' => [
+                'module' => 'customers',
+                'count' => count($snapshot['customers']),
+                'customers' => $snapshot['customers'],
+            ],
+            'trip-builder' => [
+                'module' => 'trip-builder',
+                'packages' => $snapshot['packages'],
+                'vendors' => $snapshot['vendors'],
+                'leads' => $snapshot['leads'],
+                'quotes' => $snapshot['quotes'],
+            ],
+            'quotes' => [
+                'module' => 'quotes',
+                'count' => count($snapshot['quotes']),
+                'quotes' => $snapshot['quotes'],
+            ],
+            'packages' => [
+                'module' => 'packages',
+                'count' => count($snapshot['packages']),
+                'packages' => $snapshot['packages'],
+            ],
+            'destinations' => (function () use ($snapshot): array {
+                $destinations = $this->buildDestinations(
+                    $snapshot['packages'],
+                    $snapshot['vendors'],
+                    $snapshot['bookings'],
+                );
+
+                return [
+                    'module' => 'destinations',
+                    'count' => count($destinations),
+                    'destinations' => $destinations,
+                ];
+            })(),
+            'vendors' => [
+                'module' => 'vendors',
+                'count' => count($snapshot['vendors']),
+                'vendors' => $snapshot['vendors'],
+            ],
+            'finance' => [
+                'module' => 'finance',
+                'accounts' => $snapshot['accounts'],
+                'accountTransactions' => $snapshot['accountTransactions'],
+                'payments' => $snapshot['payments'],
+            ],
+            'reports' => [
+                'module' => 'reports',
+                'summary' => $this->buildSummary($snapshot),
+                'bookings' => $snapshot['bookings'],
+                'payments' => $snapshot['payments'],
+                'packages' => $snapshot['packages'],
+                'vendors' => $snapshot['vendors'],
+                'leads' => $snapshot['leads'],
+                'quotes' => $snapshot['quotes'],
+                'accounts' => $snapshot['accounts'],
+                'accountTransactions' => $snapshot['accountTransactions'],
+                'groupTrips' => $snapshot['groupTrips'],
+            ],
+            default => [
+                'module' => $normalized,
+                ...$snapshot,
+            ],
+        };
+
+        if ($includeDesk) {
+            return array_merge($snapshot, $payload);
+        }
+
+        return $payload;
+    }
+
+    public function replaceModule(string $module, array $input): array
+    {
+        $current = $this->snapshot();
+        $merged = $current;
+
+        foreach (self::DESK_KEYS as $key) {
+            if (array_key_exists($key, $input)) {
+                $merged[$key] = $input[$key];
+            }
+        }
+
+        $this->replace($merged);
+
+        return $merged;
+    }
+
     public function snapshot(): array
     {
         $this->ensureDefaultCashAccount();
@@ -30,6 +188,10 @@ class DeskStore
             ->orderBy('position')
             ->get()
             ->groupBy('member_id');
+        $membersByGroupTrip = GroupTripMember::query()
+            ->orderBy('position')
+            ->get()
+            ->groupBy('group_trip_id');
 
         return [
             'packages' => TravelPackage::query()->orderBy('position')->get()->map(fn (TravelPackage $row) => $this->presentPackage($row))->values()->all(),
@@ -41,6 +203,7 @@ class DeskStore
             'payments' => Payment::query()->orderBy('position')->get()->map(fn (Payment $row) => $this->presentPayment($row))->values()->all(),
             'accounts' => Account::query()->orderBy('position')->get()->map(fn (Account $row) => $this->presentAccount($row))->values()->all(),
             'accountTransactions' => AccountTransaction::query()->orderBy('position')->get()->map(fn (AccountTransaction $row) => $this->presentTransaction($row))->values()->all(),
+            'groupTrips' => GroupTrip::query()->orderBy('position')->get()->map(fn (GroupTrip $row) => $this->presentGroupTrip($row, $membersByGroupTrip))->values()->all(),
         ];
     }
 
@@ -240,6 +403,7 @@ class DeskStore
                     'lead_id' => $this->nullable($row, 'leadId'),
                     'quote_id' => $this->nullable($row, 'quoteId'),
                     'customer_id' => $this->nullable($row, 'customerId'),
+                    'group_trip_id' => $this->nullable($row, 'groupTripId'),
                     'member_ids' => $this->stringList($row['memberIds'] ?? null),
                     'required_docs' => $this->stringList($row['requiredDocs'] ?? null),
                     'closed_at' => $this->nullable($row, 'closedAt'),
@@ -325,6 +489,63 @@ class DeskStore
                     'kind' => ($row['kind'] ?? '') === 'opening' ? 'opening' : 'entry',
                     'created_label' => $this->text($row, 'createdAt'),
                 ]);
+            }
+
+            if (array_key_exists('groupTrips', $desk)) {
+                GroupTripMember::query()->delete();
+                GroupTrip::query()->delete();
+
+                foreach ($this->rows($desk['groupTrips'] ?? []) as $index => $row) {
+                    $tripId = $this->id($row);
+                    GroupTrip::query()->create([
+                        'id' => $tripId,
+                        'position' => $index,
+                        'title' => $this->text($row, 'title'),
+                        'destination' => $this->text($row, 'destination'),
+                        'departure_city' => $this->nullable($row, 'departureCity'),
+                        'departure_date' => $this->text($row, 'departureDate'),
+                        'return_date' => $this->nullable($row, 'returnDate'),
+                        'nights' => max(1, (int) ($row['nights'] ?? 4)),
+                        'days' => max(1, (int) ($row['days'] ?? 5)),
+                        'total_seats' => max(1, (int) ($row['totalSeats'] ?? 30)),
+                        'min_seats' => isset($row['minSeats']) && (int) $row['minSeats'] > 0 ? (int) $row['minSeats'] : null,
+                        'price_per_person' => $this->money($row['pricePerPerson'] ?? 0),
+                        'token_amount' => isset($row['tokenAmount']) && (float) $row['tokenAmount'] > 0 ? $this->money($row['tokenAmount']) : null,
+                        'captain_name' => $this->nullable($row, 'captainName'),
+                        'captain_phone' => $this->nullable($row, 'captainPhone'),
+                        'package_id' => $this->nullable($row, 'packageId'),
+                        'status' => $this->enum($row['status'] ?? 'Announced', ['Announced', 'Filling Fast', 'Confirmed', 'Full', 'Departed', 'Completed', 'Cancelled'], 'Announced'),
+                        'announcement_text' => $this->nullable($row, 'announcementText'),
+                        'highlights' => $this->stringList($row['highlights'] ?? null),
+                        'notes' => $this->nullable($row, 'notes'),
+                        'image_key' => $this->nullable($row, 'imageKey'),
+                        'created_label' => $this->text($row, 'createdAt', now()->format('d M Y')),
+                    ]);
+
+                    foreach ($this->rows($row['members'] ?? []) as $memberIndex => $member) {
+                        GroupTripMember::query()->create([
+                            'id' => $this->id($member),
+                            'group_trip_id' => $tripId,
+                            'position' => $memberIndex,
+                            'name' => $this->text($member, 'name'),
+                            'phone' => $this->text($member, 'phone'),
+                            'email' => $this->nullable($member, 'email'),
+                            'city' => $this->nullable($member, 'city'),
+                            'gender' => $this->nullable($member, 'gender'),
+                            'age' => isset($member['age']) && (int) $member['age'] > 0 ? (int) $member['age'] : null,
+                            'seats' => max(1, (int) ($member['seats'] ?? 1)),
+                            'room_preference' => $this->nullable($member, 'roomPreference'),
+                            'total_amount' => $this->money($member['totalAmount'] ?? 0),
+                            'paid_amount' => $this->money($member['paidAmount'] ?? 0),
+                            'status' => $this->enum($member['status'] ?? 'Joined', ['Joined', 'Advance Paid', 'Confirmed', 'Waitlist', 'Cancelled'], 'Joined'),
+                            'joined_at' => $this->text($member, 'joinedAt', now()->format('d M Y')),
+                            'notes' => $this->nullable($member, 'notes'),
+                            'customer_id' => $this->nullable($member, 'customerId'),
+                            'booking_id' => $this->nullable($member, 'bookingId'),
+                            'lead_id' => $this->nullable($member, 'leadId'),
+                        ]);
+                    }
+                }
             }
         });
     }
@@ -579,6 +800,7 @@ class DeskStore
             'leadId' => $row->lead_id,
             'quoteId' => $row->quote_id,
             'customerId' => $row->customer_id,
+            'groupTripId' => $row->group_trip_id,
             'memberIds' => $row->member_ids,
             'requiredDocs' => $row->required_docs,
             'closedAt' => $row->closed_at,
@@ -623,6 +845,62 @@ class DeskStore
             'note' => $row->note ?? '',
             'kind' => $row->kind,
             'createdAt' => $row->created_label,
+        ]);
+    }
+
+    private function presentGroupTrip(GroupTrip $row, Collection $membersByGroupTrip): array
+    {
+        $members = $membersByGroupTrip->get($row->id, collect())
+            ->map(fn (GroupTripMember $member) => $this->presentGroupTripMember($member))
+            ->values()
+            ->all();
+
+        return $this->compact([
+            'id' => $row->id,
+            'title' => $row->title,
+            'destination' => $row->destination,
+            'departureCity' => $row->departure_city,
+            'departureDate' => $row->departure_date,
+            'returnDate' => $row->return_date,
+            'nights' => (int) $row->nights,
+            'days' => (int) $row->days,
+            'totalSeats' => (int) $row->total_seats,
+            'minSeats' => $row->min_seats !== null ? (int) $row->min_seats : null,
+            'pricePerPerson' => $this->number($row->price_per_person),
+            'tokenAmount' => $row->token_amount !== null ? $this->number($row->token_amount) : null,
+            'captainName' => $row->captain_name,
+            'captainPhone' => $row->captain_phone,
+            'packageId' => $row->package_id,
+            'status' => $row->status,
+            'announcementText' => $row->announcement_text,
+            'highlights' => $row->highlights ?? [],
+            'notes' => $row->notes,
+            'imageKey' => $row->image_key,
+            'createdAt' => $row->created_label,
+            'members' => $members,
+        ]);
+    }
+
+    private function presentGroupTripMember(GroupTripMember $row): array
+    {
+        return $this->compact([
+            'id' => $row->id,
+            'name' => $row->name,
+            'phone' => $row->phone,
+            'email' => $row->email,
+            'city' => $row->city,
+            'gender' => $row->gender,
+            'age' => $row->age !== null ? (int) $row->age : null,
+            'seats' => (int) $row->seats,
+            'roomPreference' => $row->room_preference,
+            'totalAmount' => $this->number($row->total_amount),
+            'paidAmount' => $this->number($row->paid_amount),
+            'status' => $row->status,
+            'joinedAt' => $row->joined_at,
+            'notes' => $row->notes,
+            'customerId' => $row->customer_id,
+            'bookingId' => $row->booking_id,
+            'leadId' => $row->lead_id,
         ]);
     }
 
@@ -835,6 +1113,153 @@ class DeskStore
         }
 
         return $items === [] ? null : $items;
+    }
+
+    private function buildSummary(array $snapshot): array
+    {
+        $bookings = $snapshot['bookings'] ?? [];
+        $leads = $snapshot['leads'] ?? [];
+        $quotes = $snapshot['quotes'] ?? [];
+        $customers = $snapshot['customers'] ?? [];
+        $packages = $snapshot['packages'] ?? [];
+        $vendors = $snapshot['vendors'] ?? [];
+        $groupTrips = $snapshot['groupTrips'] ?? [];
+
+        $totalRevenue = 0.0;
+        $collectedRevenue = 0.0;
+        foreach ($bookings as $booking) {
+            $totalRevenue += (float) ($booking['amount'] ?? 0);
+            $collectedRevenue += (float) ($booking['paid'] ?? 0);
+        }
+
+        $openLeads = count(array_filter(
+            $leads,
+            fn (array $lead) => ! in_array($lead['status'] ?? '', ['Won', 'Lost'], true),
+        ));
+
+        $pendingQuotes = count(array_filter(
+            $quotes,
+            fn (array $quote) => in_array($quote['status'] ?? '', ['Draft', 'Sent'], true),
+        ));
+
+        return [
+            'totalRevenue' => $this->number($totalRevenue),
+            'collectedRevenue' => $this->number($collectedRevenue),
+            'pendingBalance' => $this->number(max(0, $totalRevenue - $collectedRevenue)),
+            'totalBookings' => count($bookings),
+            'openLeads' => $openLeads,
+            'pendingQuotes' => $pendingQuotes,
+            'totalCustomers' => count($customers),
+            'totalPackages' => count($packages),
+            'totalVendors' => count($vendors),
+            'totalGroupTrips' => count($groupTrips),
+        ];
+    }
+
+    private function buildDestinations(array $packages, array $vendors, array $bookings): array
+    {
+        $map = [];
+
+        foreach ($packages as $pkg) {
+            $country = trim((string) ($pkg['country'] ?? ''));
+            if ($country === '') {
+                continue;
+            }
+            $key = strtolower($country);
+            $nights = (int) ($pkg['nights'] ?? 0);
+            $price = $this->number($pkg['price'] ?? 0);
+
+            if (isset($map[$key])) {
+                $map[$key]['packageCount'] += 1;
+                $map[$key]['nights'] = $map[$key]['nights'] > 0 ? min($map[$key]['nights'], $nights) : $nights;
+                $map[$key]['price'] = $map[$key]['price'] > 0 ? min($map[$key]['price'], $price) : $price;
+            } else {
+                $map[$key] = [
+                    'country' => $country,
+                    'city' => $country,
+                    'nights' => $nights,
+                    'price' => $price,
+                    'imageKey' => (string) ($pkg['imageKey'] ?? 'dubai'),
+                    'packageCount' => 1,
+                    'vendorCount' => 0,
+                    'bookingCount' => 0,
+                ];
+            }
+        }
+
+        foreach ($vendors as $vendor) {
+            $country = trim((string) ($vendor['country'] ?? ''));
+            $city = trim((string) ($vendor['city'] ?? ''));
+            if ($country === '' && $city === '') {
+                continue;
+            }
+            $countryKey = strtolower($country);
+            $cityKey = strtolower($city);
+            $matchKey = isset($map[$countryKey]) ? $countryKey : (isset($map[$cityKey]) ? $cityKey : null);
+
+            if ($matchKey !== null) {
+                $map[$matchKey]['vendorCount'] += 1;
+                if ($city !== '' && $map[$matchKey]['city'] === $map[$matchKey]['country']) {
+                    $map[$matchKey]['city'] = $city;
+                }
+            } else {
+                $label = $country !== '' ? $country : $city;
+                $labelKey = strtolower($label);
+                $map[$labelKey] = [
+                    'country' => $label,
+                    'city' => $city !== '' ? $city : $label,
+                    'nights' => 0,
+                    'price' => $this->number($vendor['rate'] ?? 0),
+                    'imageKey' => 'dubai',
+                    'packageCount' => 0,
+                    'vendorCount' => 1,
+                    'bookingCount' => 0,
+                ];
+            }
+        }
+
+        foreach ($bookings as $booking) {
+            $rawDest = trim((string) ($booking['destination'] ?? ''));
+            $destName = trim(explode(',', $rawDest)[0] ?? $rawDest);
+            if ($destName === '') {
+                continue;
+            }
+            $key = strtolower($destName);
+            if (isset($map[$key])) {
+                $map[$key]['bookingCount'] += 1;
+                continue;
+            }
+
+            $matchedKey = null;
+            foreach ($map as $candidateKey => $entry) {
+                if (
+                    strtolower($entry['city']) === $key ||
+                    strtolower($entry['country']) === $key ||
+                    str_contains(strtolower($rawDest), strtolower($entry['country'])) ||
+                    str_contains(strtolower($rawDest), strtolower($entry['city']))
+                ) {
+                    $matchedKey = $candidateKey;
+                    break;
+                }
+            }
+
+            if ($matchedKey !== null) {
+                $map[$matchedKey]['bookingCount'] += 1;
+            } else {
+                $map[$key] = [
+                    'country' => $destName,
+                    'city' => $destName,
+                    'nights' => 0,
+                    'price' => $this->number($booking['amount'] ?? 0),
+                    'imageKey' => 'dubai',
+                    'packageCount' => 0,
+                    'vendorCount' => 0,
+                    'bookingCount' => 1,
+                ];
+            }
+        }
+
+        return array_values($map);
     }
 
     private function compact(array $row): array

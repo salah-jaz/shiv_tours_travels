@@ -72,45 +72,45 @@ type OverviewDashboardProps = {
 const revenueChartConfig = {
   sales: {
     label: "Gross Invoiced",
-    theme: { light: "#4a6548", dark: "#9cb396" },
+    theme: { light: "#527c4b", dark: "#a7be9f" },
   },
   profit: {
     label: "Realized Margin",
-    theme: { light: "#c5b9a0", dark: "#dcd3be" },
+    theme: { light: "#d4c39e", dark: "#e5dcc6" },
   },
   marginPct: {
     label: "Margin %",
-    theme: { light: "#355e43", dark: "#86b893" },
+    theme: { light: "#3b8257", dark: "#8bc99d" },
   },
 } satisfies ChartConfig;
 
 const destinationChartConfig = {
   collected: {
     label: "Collected",
-    theme: { light: "#4a6548", dark: "#9cb396" },
+    theme: { light: "#527c4b", dark: "#a7be9f" },
   },
   due: {
     label: "Balance Due",
-    theme: { light: "#e4ddd0", dark: "#3e463b" },
+    theme: { light: "#e8e2d5", dark: "#3e4a3b" },
   },
 } satisfies ChartConfig;
 
 const statusChartConfig = {
   Confirmed: {
     label: "Confirmed",
-    theme: { light: "#356648", dark: "#79b48d" },
+    theme: { light: "#3b8257", dark: "#7ec496" },
   },
   "Partially paid": {
     label: "Partially paid",
-    theme: { light: "#c5b9a0", dark: "#dcd3be" },
+    theme: { light: "#d4c39e", dark: "#e5dcc6" },
   },
   "Awaiting payment": {
     label: "Awaiting payment",
-    theme: { light: "#9d927b", dark: "#bfb59e" },
+    theme: { light: "#b3a384", dark: "#cbc0a7" },
   },
   Closed: {
     label: "Closed",
-    theme: { light: "#7a8573", dark: "#9ca694" },
+    theme: { light: "#87997e", dark: "#a6b39d" },
   },
 } satisfies ChartConfig;
 

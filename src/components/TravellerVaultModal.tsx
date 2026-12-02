@@ -36,6 +36,8 @@ export function TravellerVaultModal({
   onClose,
   onNotify,
   onPreviewDocument,
+  asPage = false,
+  prefill,
 }: {
   customer: Customer | null;
   booking: Booking | null;
@@ -46,12 +48,20 @@ export function TravellerVaultModal({
   onClose: () => void;
   onNotify: (message: string) => void;
   onPreviewDocument: (doc: TravellerDocument, memberName: string) => void;
+  asPage?: boolean;
+  prefill?: {
+    name?: string | undefined;
+    phone?: string | undefined;
+    email?: string | undefined;
+    city?: string | undefined;
+    leadId?: string | undefined;
+  };
 }) {
   const isNewCustomer = !customer && !booking;
 
-  const initialName = customer?.name ?? booking?.customer ?? "";
-  const initialPhone = customer?.phone ?? "";
-  const initialEmail = customer?.email ?? "";
+  const initialName = customer?.name ?? booking?.customer ?? prefill?.name ?? "";
+  const initialPhone = customer?.phone ?? prefill?.phone ?? "";
+  const initialEmail = customer?.email ?? prefill?.email ?? "";
 
   const [profile, setProfile] = useState({
     name: initialName,
@@ -59,7 +69,7 @@ export function TravellerVaultModal({
     email: initialEmail,
     dob: customer?.dob ?? "",
     nationality: customer?.nationality ?? "Indian",
-    city: customer?.city ?? "",
+    city: customer?.city ?? prefill?.city ?? "",
     address: customer?.address ?? "",
     emergencyContact: customer?.emergencyContact ?? "",
   });
@@ -146,7 +156,11 @@ export function TravellerVaultModal({
       nextTrip:
         customer?.nextTrip ??
         (booking ? `${booking.destination} · ${booking.travelDate}` : "—"),
-      ...(customer?.leadId ? { leadId: customer.leadId } : {}),
+      ...(customer?.leadId
+        ? { leadId: customer.leadId }
+        : prefill?.leadId
+          ? { leadId: prefill.leadId }
+          : {}),
       requiredDocs,
       members: cleanedMembers,
     };
@@ -193,45 +207,10 @@ export function TravellerVaultModal({
       )
     : null;
 
-  return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="modal-dialog vault-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="vault-modal-title"
-      >
-        <div className="modal-header">
-          <div>
-            <span className="eyebrow">
-              {booking
-                ? `Booking ${booking.id} · ${booking.destination}`
-                : isNewCustomer
-                  ? "New Customer Account"
-                  : `Client Vault · ${customer?.id ?? ""}`}
-            </span>
-            <h2 id="vault-modal-title">
-              {booking
-                ? "Travellers & Documents"
-                : isNewCustomer
-                  ? "Add Customer & Documents"
-                  : `${profile.name || "Customer"} · Profile & Docs`}
-            </h2>
-          </div>
-          <Button variant="ghost" size="icon" aria-label="Close dialog" onClick={onClose}>
-            <X />
-          </Button>
-        </div>
-
-        <form className="modal-form-grid" onSubmit={handleSubmit}>
-          {booking && progress && (
-            <div className="vault-booking-banner">
+  const formBody = (
+    <form className="modal-form-grid" onSubmit={handleSubmit}>
+      {booking && progress && (
+        <div className="vault-booking-banner">
               <div>
                 <strong>
                   {booking.destination} · {booking.travelDate}
@@ -394,6 +373,48 @@ export function TravellerVaultModal({
             </Button>
           </div>
         </form>
+  );
+
+  if (asPage) {
+    return formBody;
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="modal-dialog vault-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vault-modal-title"
+      >
+        <div className="modal-header">
+          <div>
+            <span className="eyebrow">
+              {booking
+                ? `Booking ${booking.id} · ${booking.destination}`
+                : isNewCustomer
+                  ? "New Customer Account"
+                  : `Client Vault · ${customer?.id ?? ""}`}
+            </span>
+            <h2 id="vault-modal-title">
+              {booking
+                ? "Travellers & Documents"
+                : isNewCustomer
+                  ? "Add Customer & Documents"
+                  : `${profile.name || "Customer"} · Profile & Docs`}
+            </h2>
+          </div>
+          <Button variant="ghost" size="icon" aria-label="Close dialog" onClick={onClose}>
+            <X />
+          </Button>
+        </div>
+        {formBody}
       </section>
     </div>
   );

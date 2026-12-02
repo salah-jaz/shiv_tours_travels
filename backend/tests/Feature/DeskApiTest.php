@@ -475,4 +475,172 @@ class DeskApiTest extends TestCase
             ->assertJsonPath('leads.0.followUpType', 'Call')
             ->assertJsonPath('customers.0.requiredDocs.3', 'Visa');
     }
+
+    public function test_persists_group_trips_members_and_booking_links(): void
+    {
+        $payload = [
+            'packages' => [],
+            'vendors' => [],
+            'customers' => [],
+            'leads' => [],
+            'quotes' => [],
+            'bookings' => [
+                [
+                    'id' => 'SH-7701',
+                    'customer' => 'Karthik Subramanian',
+                    'initials' => 'KS',
+                    'destination' => 'Dubai',
+                    'travelDate' => '27 Dec 2026',
+                    'travellers' => 1,
+                    'amount' => 68500,
+                    'paid' => 15000,
+                    'status' => 'Partially paid',
+                    'groupTripId' => 'GT-701',
+                ],
+            ],
+            'payments' => [],
+            'accounts' => [],
+            'accountTransactions' => [],
+            'groupTrips' => [
+                [
+                    'id' => 'GT-701',
+                    'title' => 'Dubai Strangers Trip — Dec 27',
+                    'destination' => 'Dubai',
+                    'departureCity' => 'Chennai',
+                    'departureDate' => '2026-12-27',
+                    'returnDate' => '2026-12-31',
+                    'nights' => 4,
+                    'days' => 5,
+                    'totalSeats' => 50,
+                    'minSeats' => 15,
+                    'pricePerPerson' => 68500,
+                    'tokenAmount' => 15000,
+                    'captainName' => 'Irfan',
+                    'status' => 'Announced',
+                    'highlights' => ['Desert Safari', 'Burj Khalifa'],
+                    'imageKey' => 'dubai',
+                    'createdAt' => '02 Dec 2026',
+                    'members' => [
+                        [
+                            'id' => 'GM-7001',
+                            'name' => 'Karthik Subramanian',
+                            'phone' => '+91 98401 11223',
+                            'city' => 'Chennai',
+                            'gender' => 'Male',
+                            'age' => 27,
+                            'seats' => 1,
+                            'roomPreference' => 'Twin Sharing',
+                            'totalAmount' => 68500,
+                            'paidAmount' => 15000,
+                            'status' => 'Advance Paid',
+                            'joinedAt' => '02 Dec 2026',
+                            'bookingId' => 'SH-7701',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $putResponse = $this->putJson('/api/desk', $payload);
+        $putResponse->assertOk()
+            ->assertJsonCount(1, 'groupTrips')
+            ->assertJsonPath('groupTrips.0.title', 'Dubai Strangers Trip — Dec 27')
+            ->assertJsonPath('groupTrips.0.totalSeats', 50)
+            ->assertJsonPath('groupTrips.0.members.0.name', 'Karthik Subramanian')
+            ->assertJsonPath('groupTrips.0.members.0.bookingId', 'SH-7701')
+            ->assertJsonPath('bookings.0.groupTripId', 'GT-701');
+
+        $this->assertDatabaseHas('group_trips', [
+            'id' => 'GT-701',
+            'destination' => 'Dubai',
+            'total_seats' => 50,
+        ]);
+
+        $this->assertDatabaseHas('group_trip_members', [
+            'id' => 'GM-7001',
+            'group_trip_id' => 'GT-701',
+            'booking_id' => 'SH-7701',
+        ]);
+
+        $getResponse = $this->getJson('/api/desk');
+        $getResponse->assertOk()
+            ->assertJsonPath('groupTrips.0.members.0.roomPreference', 'Twin Sharing')
+            ->assertJsonPath('bookings.0.groupTripId', 'GT-701');
+    }
+
+    public function test_module_api_urls_return_and_update_each_module(): void
+    {
+        $this->seed(DeskSeeder::class);
+
+        $modules = [
+            'overview' => ['summary', 'bookings', 'leads'],
+            'bookings' => ['module', 'count', 'bookings'],
+            'group-trips' => ['module', 'count', 'groupTrips'],
+            'leads' => ['module', 'count', 'leads'],
+            'customers' => ['module', 'count', 'customers'],
+            'trip-builder' => ['module', 'packages', 'vendors', 'leads', 'quotes'],
+            'quotes' => ['module', 'count', 'quotes'],
+            'packages' => ['module', 'count', 'packages'],
+            'destinations' => ['module', 'count', 'destinations'],
+            'vendors' => ['module', 'count', 'vendors'],
+            'finance' => ['module', 'accounts', 'accountTransactions', 'payments'],
+            'reports' => ['module', 'summary', 'bookings', 'packages'],
+        ];
+
+        foreach ($modules as $slug => $keys) {
+            $response = $this->getJson("/api/{$slug}");
+            $response->assertOk()
+                ->assertJsonPath('module', $slug)
+                ->assertJsonStructure($keys);
+
+            $deskResponse = $this->getJson("/api/{$slug}?include=desk");
+            $deskResponse->assertOk()
+                ->assertJsonPath('module', $slug)
+                ->assertJsonStructure([
+                    'packages',
+                    'vendors',
+                    'customers',
+                    'leads',
+                    'quotes',
+                    'bookings',
+                    'payments',
+                    'accounts',
+                    'accountTransactions',
+                    'groupTrips',
+                ]);
+        }
+
+        // Alias /api/strangers-trips normalizes to group-trips
+        $this->getJson('/api/strangers-trips')
+            ->assertOk()
+            ->assertJsonPath('module', 'group-trips');
+
+        // Partial PUT /api/leads updates leads while preserving other modules
+        $leads = $this->getJson('/api/leads')->json('leads');
+        $leads[] = [
+            'id' => 'LD-998',
+            'name' => 'Module API Lead',
+            'email' => 'module@example.com',
+            'phone' => '+91 91111 22222',
+            'destination' => 'Switzerland',
+            'budget' => 250000,
+            'travellers' => 2,
+            'source' => 'Website',
+            'status' => 'New',
+            'notes' => 'Saved via /api/leads',
+            'createdAt' => '02 Dec 2026',
+            'followUp' => '04 Dec 2026',
+        ];
+
+        $this->putJson('/api/leads', ['leads' => $leads])
+            ->assertOk()
+            ->assertJsonPath('module', 'leads')
+            ->assertJsonCount(7, 'leads');
+
+        $this->assertDatabaseHas('leads', ['id' => 'LD-998', 'name' => 'Module API Lead']);
+        $this->assertDatabaseCount('bookings', 6);
+
+        // Invalid empty PUT returns 422
+        $this->putJson('/api/leads', [])->assertStatus(422);
+    }
 }

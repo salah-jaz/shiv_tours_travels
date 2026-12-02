@@ -2,6 +2,7 @@ import { ArrowRight, Flame, Snowflake, Sun } from "lucide-react";
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 
 import { Button } from "@/components/ui/button";
+import { addDaysToIsoDate } from "@/lib/lead-utils";
 import type {
   Lead,
   LeadFollowUpChannel,
@@ -96,6 +97,7 @@ export const LEAD_FOLLOW_UP_CHANNELS: LeadFollowUpChannel[] = [
 export const LEAD_PRIORITIES: LeadPriority[] = ["Hot", "Warm", "Cold"];
 
 export function createEmptyLeadForm(): LeadFormState {
+  const todayIso = new Date().toISOString().slice(0, 10);
   return {
     name: "",
     email: "",
@@ -124,8 +126,8 @@ export function createEmptyLeadForm(): LeadFormState {
     assignedTo: "",
     status: "New",
     lostReason: "",
-    followUp: "",
-    followUpTime: "",
+    followUp: addDaysToIsoDate(todayIso, 1),
+    followUpTime: "11:00",
     followUpType: "Call",
     notes: "",
   };
@@ -586,16 +588,92 @@ export function LeadForm({
                   }))
                 }
               >
-                {statusOptions.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
+                {statusOptions.map((status) => {
+                  const isWonDisabled =
+                    status === "Won" &&
+                    (editingLead.status === "New" || editingLead.status === "Lost");
+                  const isBackFromWonDisabled =
+                    editingLead.status === "Won" &&
+                    status !== "Won" &&
+                    status !== "Lost";
+                  return (
+                    <option
+                      key={status}
+                      value={status}
+                      disabled={isWonDisabled || isBackFromWonDisabled}
+                    >
+                      {status}
+                    </option>
+                  );
+                })}
               </select>
             </label>
           )}
           <label className="field-label">
-            Follow-up date
+            <span className="lead-label-row">
+              <span>Follow-up date</span>
+              <span className="followup-date-presets">
+                {(() => {
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        className="followup-preset-btn"
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            followUp: todayIso,
+                            followUpTime: current.followUpTime || "11:00",
+                          }))
+                        }
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        className="followup-preset-btn"
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            followUp: addDaysToIsoDate(todayIso, 1),
+                            followUpTime: current.followUpTime || "11:00",
+                          }))
+                        }
+                      >
+                        Tomorrow
+                      </button>
+                      <button
+                        type="button"
+                        className="followup-preset-btn"
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            followUp: addDaysToIsoDate(todayIso, 3),
+                            followUpTime: current.followUpTime || "11:00",
+                          }))
+                        }
+                      >
+                        +3D
+                      </button>
+                      <button
+                        type="button"
+                        className="followup-preset-btn"
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            followUp: "",
+                            followUpTime: "",
+                          }))
+                        }
+                      >
+                        Clear
+                      </button>
+                    </>
+                  );
+                })()}
+              </span>
+            </span>
             <input
               className="field-control"
               type="date"
