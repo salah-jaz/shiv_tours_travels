@@ -1,8 +1,12 @@
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Eye,
+  FileCheck2,
   FileText,
+  Paperclip,
   Plus,
   Trash2,
   Upload,
@@ -54,9 +58,7 @@ const emptyDocDraft = {
 };
 
 function toDocumentType(value: string): DocumentType {
-  const matched = DOCUMENT_TYPES.find(
-    (item) => item.toLowerCase() === value.trim().toLowerCase(),
-  );
+  const matched = DOCUMENT_TYPES.find((item) => item.toLowerCase() === value.trim().toLowerCase());
   return matched ?? "Other";
 }
 
@@ -94,6 +96,8 @@ export function MemberDocumentsPanel({
   const [showAddReqDoc, setShowAddReqDoc] = useState(false);
   const [localExtraReqDocs, setLocalExtraReqDocs] = useState<string[]>([]);
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
+  const [showExtraMemberFields, setShowExtraMemberFields] = useState(false);
+  const [showAttachAdditional, setShowAttachAdditional] = useState(false);
 
   useEffect(() => {
     if (members.length === 0) {
@@ -112,7 +116,10 @@ export function MemberDocumentsPanel({
     : Array.from(new Set([...baseReqDocs, ...localExtraReqDocs]));
   const selectedSet = selectedMemberIds ? new Set(selectedMemberIds) : null;
 
-  const updateMember = (memberId: string, updater: (member: TravellerMember) => TravellerMember) => {
+  const updateMember = (
+    memberId: string,
+    updater: (member: TravellerMember) => TravellerMember,
+  ) => {
     onChangeMembers(members.map((member) => (member.id === memberId ? updater(member) : member)));
   };
 
@@ -231,8 +238,7 @@ export function MemberDocumentsPanel({
               ? member.panNumber
               : "");
       const autoExpiry =
-        existingRecord?.expiryDate ||
-        (docType === "Passport" ? member.passportExpiry : "");
+        existingRecord?.expiryDate || (docType === "Passport" ? member.passportExpiry : "");
 
       updateMember(member.id, (current) =>
         upsertMemberDocument(current, {
@@ -320,6 +326,15 @@ export function MemberDocumentsPanel({
     ? members.filter((member) => selectedSet.has(member.id)).length
     : members.length;
 
+  const extraMemberExpanded =
+    showExtraMemberFields ||
+    Boolean(
+      activeMember &&
+      (activeMember.gender ||
+        activeMember.notes ||
+        (activeMember.nationality && activeMember.nationality !== "Indian")),
+    );
+
   return (
     <div className={`vault-panel ${compact ? "vault-panel-compact" : ""}`}>
       {onChangeRequiredDocs && showTripReqBar && (
@@ -369,546 +384,608 @@ export function MemberDocumentsPanel({
         </div>
       )}
 
-      <div className="vault-members-header">
-        <div>
-          <span className="eyebrow">
-            <Users size={12} className="inline mr-1" />
-            Travellers &amp; Saved Members ({members.length})
-          </span>
-          {selectedSet && (
-            <span className="muted-copy ml-2">
-              {selectedCount} selected
-              {expectedTravellers ? ` of ${expectedTravellers} pax` : ""}
+      <section className="lead-form-section">
+        <div className="lead-section-head">
+          <div className="lead-section-title">
+            <span className="lead-step-badge" aria-hidden="true">
+              2
             </span>
-          )}
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={handleAddMember}>
-          <UserPlus size={14} /> Add Member
-        </Button>
-      </div>
-
-      <div className="vault-member-strip">
-        {members.map((member, index) => {
-          const isActive = activeMember?.id === member.id;
-          const isSelected = selectedSet ? selectedSet.has(member.id) : true;
-          const readyDocsCount = activeReqDocs.filter((doc) =>
-            memberHasDocument(member, doc),
-          ).length;
-          const expiryState = getPassportExpiryStatus(member.passportExpiry);
-
-          return (
-            <div
-              key={member.id}
-              className="vault-member-card"
-              data-active={isActive}
-              data-selected={isSelected}
-              onClick={() => setActiveMemberId(member.id)}
-            >
-              <div className="vault-member-card-top">
-                {onToggleMemberId && (
-                  <input
-                    type="checkbox"
-                    aria-label={`Include ${member.name || `Member ${index + 1}`} on this trip`}
-                    checked={isSelected}
-                    onClick={(event) => event.stopPropagation()}
-                    onChange={() => onToggleMemberId(member.id)}
-                  />
-                )}
-                <div className="vault-member-title">
-                  <strong>{member.name.trim() || `Member ${index + 1}`}</strong>
-                  <span className="vault-relation-pill">{member.relation || "Member"}</span>
-                </div>
-                {members.length > 1 && (
-                  <button
-                    type="button"
-                    className="vault-remove-btn"
-                    aria-label={`Remove ${member.name || `Member ${index + 1}`}`}
-                    title="Remove member"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      handleRemoveMember(member.id);
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                )}
-              </div>
-              <div className="vault-member-pills">
-                <span
-                  className="vault-ready-pill"
-                  data-ready={readyDocsCount >= activeReqDocs.length}
-                >
-                  Docs {readyDocsCount}/{activeReqDocs.length}
-                </span>
-                {activeReqDocs.map((docName) => {
-                  const has = memberHasDocument(member, docName);
-                  return (
-                    <span key={docName} className="vault-mini-doc" data-has={has}>
-                      {has ? "✓" : "•"} {docName}
-                    </span>
-                  );
-                })}
-                {expiryState && (
-                  <span className="vault-expiry-warn" data-state={expiryState}>
-                    <AlertTriangle size={11} />
-                    {expiryState === "expired" ? "Passport expired" : "Expiring <6m"}
-                  </span>
-                )}
-              </div>
+            <div>
+              <span className="lead-section-eyebrow">
+                <Users size={13} /> Travellers &amp; Saved Members ({members.length})
+              </span>
+              <p className="lead-section-sub">
+                {selectedSet
+                  ? `${selectedCount} selected${expectedTravellers ? ` of ${expectedTravellers} pax` : ""} · Passport & ID vault`
+                  : "Family or group travellers saved permanently under this client"}
+              </p>
             </div>
-          );
-        })}
-      </div>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={handleAddMember}>
+            <UserPlus size={14} /> Add Member
+          </Button>
+        </div>
+
+        <div className="vault-member-strip">
+          {members.map((member, index) => {
+            const isActive = activeMember?.id === member.id;
+            const isSelected = selectedSet ? selectedSet.has(member.id) : true;
+            const readyDocsCount = activeReqDocs.filter((doc) =>
+              memberHasDocument(member, doc),
+            ).length;
+            const expiryState = getPassportExpiryStatus(member.passportExpiry);
+
+            return (
+              <div
+                key={member.id}
+                className="vault-member-card"
+                data-active={isActive}
+                data-selected={isSelected}
+                onClick={() => setActiveMemberId(member.id)}
+              >
+                <div className="vault-member-card-top">
+                  {onToggleMemberId && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Include ${member.name || `Member ${index + 1}`} on this trip`}
+                      checked={isSelected}
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={() => onToggleMemberId(member.id)}
+                    />
+                  )}
+                  <div className="vault-member-title">
+                    <strong>{member.name.trim() || `Member ${index + 1}`}</strong>
+                    <span className="vault-relation-pill">{member.relation || "Member"}</span>
+                  </div>
+                  {members.length > 1 && (
+                    <button
+                      type="button"
+                      className="vault-remove-btn"
+                      aria-label={`Remove ${member.name || `Member ${index + 1}`}`}
+                      title="Remove member"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleRemoveMember(member.id);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+                <div className="vault-member-pills">
+                  <span
+                    className="vault-ready-pill"
+                    data-ready={readyDocsCount >= activeReqDocs.length}
+                  >
+                    Docs {readyDocsCount}/{activeReqDocs.length}
+                  </span>
+                  {activeReqDocs.map((docName) => {
+                    const has = memberHasDocument(member, docName);
+                    return (
+                      <span key={docName} className="vault-mini-doc" data-has={has}>
+                        {has ? "✓" : "•"} {docName}
+                      </span>
+                    );
+                  })}
+                  {expiryState && (
+                    <span className="vault-expiry-warn" data-state={expiryState}>
+                      <AlertTriangle size={11} />
+                      {expiryState === "expired" ? "Passport expired" : "Expiring <6m"}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {activeMember && (
+          <div className="vault-member-editor">
+            <div className="vault-editor-head">
+              <div>
+                <span className="eyebrow">Active Member Identity</span>
+                <h3>{activeMember.name.trim() || "New Traveller"}</h3>
+              </div>
+              <button
+                type="button"
+                className="lead-drawer-toggle"
+                aria-expanded={extraMemberExpanded}
+                onClick={() => setShowExtraMemberFields((prev) => !prev)}
+              >
+                <span>
+                  {extraMemberExpanded ? "Hide contact & notes" : "+ Phone, Email, Gender & Notes"}
+                </span>
+                {extraMemberExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+            </div>
+
+            <div className="lead-grid-3">
+              <label className="field-label">
+                Full name (as per Passport/ID)
+                <input
+                  className="field-control"
+                  value={activeMember.name}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                  placeholder="Full legal name"
+                />
+              </label>
+              <label className="field-label">
+                Relation
+                <select
+                  className="field-control"
+                  value={activeMember.relation}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      relation: event.target.value,
+                    }))
+                  }
+                >
+                  {MEMBER_RELATIONS.map((rel) => (
+                    <option key={rel} value={rel}>
+                      {rel}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-label">
+                Date of birth
+                <input
+                  className="field-control"
+                  type="date"
+                  value={activeMember.dob ?? ""}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      dob: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="lead-grid-4">
+              <label className="field-label">
+                Passport No.
+                <input
+                  className="field-control"
+                  value={activeMember.passportNumber ?? ""}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      passportNumber: event.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Z4821904"
+                />
+              </label>
+              <label className="field-label">
+                Passport Expiry
+                <input
+                  className="field-control"
+                  type="date"
+                  value={activeMember.passportExpiry ?? ""}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      passportExpiry: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="field-label">
+                Aadhar No.
+                <input
+                  className="field-control"
+                  value={activeMember.aadharNumber ?? ""}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      aadharNumber: event.target.value,
+                    }))
+                  }
+                  placeholder="XXXX XXXX XXXX"
+                />
+              </label>
+              <label className="field-label">
+                PAN No.
+                <input
+                  className="field-control"
+                  value={activeMember.panNumber ?? ""}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      panNumber: event.target.value,
+                    }))
+                  }
+                  placeholder="ABCDE1234F"
+                />
+              </label>
+            </div>
+
+            {extraMemberExpanded && (
+              <div className="lead-subpanel">
+                <span className="lead-subpanel-label">Member Contact &amp; Preferences</span>
+                <div className="lead-grid-3">
+                  <label className="field-label">
+                    Gender
+                    <select
+                      className="field-control"
+                      value={activeMember.gender ?? ""}
+                      onChange={(event) =>
+                        updateMember(activeMember.id, (current) => ({
+                          ...current,
+                          gender: event.target.value as "" | "Male" | "Female" | "Other",
+                        }))
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Nationality
+                    <input
+                      className="field-control"
+                      value={activeMember.nationality ?? ""}
+                      onChange={(event) =>
+                        updateMember(activeMember.id, (current) => ({
+                          ...current,
+                          nationality: event.target.value,
+                        }))
+                      }
+                      placeholder="Indian"
+                    />
+                  </label>
+                  <label className="field-label">
+                    Phone
+                    <input
+                      className="field-control"
+                      value={activeMember.phone ?? ""}
+                      onChange={(event) =>
+                        updateMember(activeMember.id, (current) => ({
+                          ...current,
+                          phone: event.target.value,
+                        }))
+                      }
+                      placeholder="+91 ..."
+                    />
+                  </label>
+                  <label className="field-label">
+                    Email
+                    <input
+                      className="field-control"
+                      type="email"
+                      value={activeMember.email ?? ""}
+                      onChange={(event) =>
+                        updateMember(activeMember.id, (current) => ({
+                          ...current,
+                          email: event.target.value,
+                        }))
+                      }
+                      placeholder="member@email.com"
+                    />
+                  </label>
+                  <label className="field-label vault-address-span">
+                    Travel notes (meal / seat / medical)
+                    <input
+                      className="field-control"
+                      value={activeMember.notes ?? ""}
+                      onChange={(event) =>
+                        updateMember(activeMember.id, (current) => ({
+                          ...current,
+                          notes: event.target.value,
+                        }))
+                      }
+                      placeholder="Veg meal, window seat..."
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {activeMember && (
-        <div className="vault-member-editor">
-          <div className="vault-editor-head">
-            <div>
-              <span className="eyebrow">Member Profile &amp; IDs</span>
-              <h3>{activeMember.name.trim() || "New Traveller"}</h3>
-            </div>
-            <span className="muted-copy">Saved to customer vault for future trips</span>
-          </div>
-
-          <div className="form-grid three">
-            <label className="field-label">
-              Full name (as per Passport/ID)
-              <input
-                className="field-control"
-                value={activeMember.name}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    name: event.target.value,
-                  }))
-                }
-                placeholder="Full legal name"
-              />
-            </label>
-            <label className="field-label">
-              Relation
-              <select
-                className="field-control"
-                value={activeMember.relation}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    relation: event.target.value,
-                  }))
-                }
-              >
-                {MEMBER_RELATIONS.map((rel) => (
-                  <option key={rel} value={rel}>
-                    {rel}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-label">
-              Date of birth
-              <input
-                className="field-control"
-                type="date"
-                value={activeMember.dob ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    dob: event.target.value,
-                  }))
-                }
-              />
-            </label>
-            <label className="field-label">
-              Gender
-              <select
-                className="field-control"
-                value={activeMember.gender ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    gender: event.target.value as "" | "Male" | "Female" | "Other",
-                  }))
-                }
-              >
-                <option value="">Select</option>
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
-            </label>
-            <label className="field-label">
-              Nationality
-              <input
-                className="field-control"
-                value={activeMember.nationality ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    nationality: event.target.value,
-                  }))
-                }
-                placeholder="Indian"
-              />
-            </label>
-            <label className="field-label">
-              Phone
-              <input
-                className="field-control"
-                value={activeMember.phone ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    phone: event.target.value,
-                  }))
-                }
-                placeholder="+91 ..."
-              />
-            </label>
-            <label className="field-label">
-              Passport No.
-              <input
-                className="field-control"
-                value={activeMember.passportNumber ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    passportNumber: event.target.value,
-                  }))
-                }
-                placeholder="e.g. Z4821904"
-              />
-            </label>
-            <label className="field-label">
-              Passport Expiry
-              <input
-                className="field-control"
-                type="date"
-                value={activeMember.passportExpiry ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    passportExpiry: event.target.value,
-                  }))
-                }
-              />
-            </label>
-            <label className="field-label">
-              Aadhar No.
-              <input
-                className="field-control"
-                value={activeMember.aadharNumber ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    aadharNumber: event.target.value,
-                  }))
-                }
-                placeholder="XXXX XXXX XXXX"
-              />
-            </label>
-            <label className="field-label">
-              PAN No.
-              <input
-                className="field-control"
-                value={activeMember.panNumber ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    panNumber: event.target.value,
-                  }))
-                }
-                placeholder="ABCDE1234F"
-              />
-            </label>
-            <label className="field-label">
-              Email
-              <input
-                className="field-control"
-                type="email"
-                value={activeMember.email ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    email: event.target.value,
-                  }))
-                }
-                placeholder="member@email.com"
-              />
-            </label>
-            <label className="field-label">
-              Travel notes (meal / seat / medical)
-              <input
-                className="field-control"
-                value={activeMember.notes ?? ""}
-                onChange={(event) =>
-                  updateMember(activeMember.id, (current) => ({
-                    ...current,
-                    notes: event.target.value,
-                  }))
-                }
-                placeholder="Veg meal, window seat..."
-              />
-            </label>
-          </div>
-
-          <div className="vault-docs-section">
-            <div className="vault-docs-head">
-              <span className="eyebrow">
-                Required Documents for {activeMember.name.trim() || "this member"}
+        <section className="lead-form-section">
+          <div className="lead-section-head">
+            <div className="lead-section-title">
+              <span className="lead-step-badge" aria-hidden="true">
+                3
               </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="vault-add-req-btn"
-                onClick={() => setShowAddReqDoc((current) => !current)}
-              >
-                <Plus size={13} /> {showAddReqDoc ? "Close" : "Add Document"}
-              </Button>
-            </div>
-
-            {showAddReqDoc && (
-              <div className="vault-inline-req-adder">
-                <div className="vault-req-chips">
-                  {COMMON_REQUIRED_DOC_OPTIONS.filter(
-                    (option) =>
-                      !activeReqDocs.some((item) => item.toLowerCase() === option.toLowerCase()),
-                  ).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className="vault-doc-chip"
-                      onClick={() => addRequiredDocName(option)}
-                    >
-                      <Plus size={11} />
-                      <span>{option}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="vault-inline-req-input-row">
-                  <input
-                    className="field-control"
-                    value={inlineReqDoc}
-                    onChange={(event) => setInlineReqDoc(event.target.value)}
-                    placeholder="Other document name (e.g. Bank Statement, Vaccination, Rent Agreement)"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        handleAddInlineReqDoc();
-                      }
-                    }}
-                  />
-                  <Button type="button" variant="outline" size="sm" onClick={handleAddInlineReqDoc}>
-                    <Plus size={13} /> Add
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="vault-checklist">
-              {activeReqDocs.map((docName) => {
-                const hasDoc = memberHasDocument(activeMember, docName);
-                const record = getMemberDocRecord(activeMember, docName);
-                const isUploading = uploadingSlot === `${activeMember.id}:${docName}`;
-                const canRemoveReq =
-                  activeReqDocs.length > 1 &&
-                  (Boolean(onChangeRequiredDocs) ||
-                    localExtraReqDocs.some((item) => item.toLowerCase() === docName.toLowerCase()));
-
-                return (
-                  <div className="vault-check-row" key={docName} data-has={hasDoc}>
-                    <div className="vault-check-info">
-                      <span className="vault-check-badge" data-has={hasDoc}>
-                        {hasDoc ? <Check size={12} /> : <FileText size={12} />}
-                        {docName}
-                      </span>
-                      <span className="muted-copy">
-                        {record?.fileName
-                          ? `${record.fileName}${record.number ? ` · ${record.number}` : ""}`
-                          : hasDoc
-                            ? record?.number ||
-                              (docName.toLowerCase() === "passport"
-                                ? activeMember.passportNumber
-                                : docName.toLowerCase().includes("aadhar")
-                                  ? activeMember.aadharNumber
-                                  : activeMember.panNumber) ||
-                              "Details saved"
-                            : "Not collected yet"}
-                      </span>
-                    </div>
-                    <div className="row-actions">
-                      {record && (record.fileUrl || record.number) && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="row-action"
-                          onClick={() =>
-                            onPreviewDocument(record, activeMember.name || "Traveller")
-                          }
-                        >
-                          <Eye size={13} /> View
-                        </Button>
-                      )}
-                      <label className="vault-upload-btn">
-                        <Upload size={13} />
-                        <span>{isUploading ? "Uploading..." : record?.fileUrl ? "Replace" : "Upload"}</span>
-                        <input
-                          type="file"
-                          accept=".pdf,image/*"
-                          hidden
-                          disabled={isUploading}
-                          onChange={(event) => handleQuickFileUpload(activeMember, docName, event)}
-                        />
-                      </label>
-                      {canRemoveReq && (
-                        <button
-                          type="button"
-                          className="vault-remove-btn"
-                          aria-label={`Remove ${docName} from required documents`}
-                          title={`Remove ${docName}`}
-                          onClick={() => removeRequiredDocName(docName)}
-                        >
-                          <X size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {(activeMember.documents ?? []).length > 0 && (
-              <div className="vault-saved-files">
-                <span className="price-caption">
-                  All stored documents ({activeMember.documents.length})
+              <div>
+                <span className="lead-section-eyebrow">
+                  <FileCheck2 size={13} /> Required Documents for{" "}
+                  {activeMember.name.trim() || "this member"}
                 </span>
-                <div className="vault-saved-file-list">
-                  {activeMember.documents.map((doc) => (
-                    <div className="vault-saved-file-row" key={doc.id}>
-                      <div>
-                        <strong>{doc.label || doc.type}</strong>
-                        <span className="person-subline">
-                          {[doc.type, doc.number, doc.expiryDate ? `Exp ${doc.expiryDate}` : "", doc.fileName]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
-                      </div>
-                      <div className="row-actions">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="row-action"
-                          onClick={() => onPreviewDocument(doc, activeMember.name || "Traveller")}
-                        >
-                          <Eye size={13} /> View
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="row-action"
-                          aria-label={`Delete ${doc.label || doc.type}`}
-                          onClick={() =>
-                            updateMember(activeMember.id, (current) =>
-                              removeMemberDocument(current, doc.id),
-                            )
-                          }
-                        >
-                          <Trash2 size={13} />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <p className="lead-section-sub">
+                  Upload KYC scans once · Saved permanently to client vault
+                </p>
               </div>
-            )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="vault-add-req-btn"
+              onClick={() => setShowAddReqDoc((current) => !current)}
+            >
+              <Plus size={13} /> {showAddReqDoc ? "Close" : "Add Document"}
+            </Button>
+          </div>
 
-            <div className="vault-add-doc-box">
-              <span className="eyebrow">Attach Additional Document</span>
-              <div className="form-grid three">
-                <label className="field-label">
-                  Document type
-                  <select
-                    className="field-control"
-                    value={docDraft.type}
-                    onChange={(event) =>
-                      setDocDraft((current) => ({
-                        ...current,
-                        type: event.target.value as DocumentType,
-                      }))
-                    }
+          {showAddReqDoc && (
+            <div className="vault-inline-req-adder">
+              <div className="vault-req-chips">
+                {COMMON_REQUIRED_DOC_OPTIONS.filter(
+                  (option) =>
+                    !activeReqDocs.some((item) => item.toLowerCase() === option.toLowerCase()),
+                ).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className="vault-doc-chip"
+                    onClick={() => addRequiredDocName(option)}
                   >
-                    {DOCUMENT_TYPES.map((type) => (
-                      <option key={type} value={type}>
-                        {type}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field-label">
-                  Label (optional)
-                  <input
-                    className="field-control"
-                    value={docDraft.label}
-                    onChange={(event) =>
-                      setDocDraft((current) => ({ ...current, label: event.target.value }))
+                    <Plus size={11} />
+                    <span>{option}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="vault-inline-req-input-row">
+                <input
+                  className="field-control"
+                  value={inlineReqDoc}
+                  onChange={(event) => setInlineReqDoc(event.target.value)}
+                  placeholder="Other document name (e.g. Bank Statement, Vaccination, Rent Agreement)"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleAddInlineReqDoc();
                     }
-                    placeholder="e.g. Schengen Visa / Back page"
-                  />
-                </label>
-                <label className="field-label">
-                  Doc number
-                  <input
-                    className="field-control"
-                    value={docDraft.number}
-                    onChange={(event) =>
-                      setDocDraft((current) => ({ ...current, number: event.target.value }))
-                    }
-                    placeholder="ID / Passport / Visa no."
-                  />
-                </label>
-                <label className="field-label">
-                  Expiry date (optional)
-                  <input
-                    className="field-control"
-                    type="date"
-                    value={docDraft.expiryDate}
-                    onChange={(event) =>
-                      setDocDraft((current) => ({ ...current, expiryDate: event.target.value }))
-                    }
-                  />
-                </label>
-                <label className="field-label">
-                  File (PDF / Image)
-                  <div className="vault-file-input-wrap">
+                  }}
+                />
+                <Button type="button" variant="outline" size="sm" onClick={handleAddInlineReqDoc}>
+                  <Plus size={13} /> Add
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="vault-checklist">
+            {activeReqDocs.map((docName) => {
+              const hasDoc = memberHasDocument(activeMember, docName);
+              const record = getMemberDocRecord(activeMember, docName);
+              const isUploading = uploadingSlot === `${activeMember.id}:${docName}`;
+              const canRemoveReq =
+                activeReqDocs.length > 1 &&
+                (Boolean(onChangeRequiredDocs) ||
+                  localExtraReqDocs.some((item) => item.toLowerCase() === docName.toLowerCase()));
+
+              return (
+                <div className="vault-check-row" key={docName} data-has={hasDoc}>
+                  <div className="vault-check-info">
+                    <span className="vault-check-badge" data-has={hasDoc}>
+                      {hasDoc ? <Check size={12} /> : <FileText size={12} />}
+                      {docName}
+                    </span>
+                    <span className="muted-copy">
+                      {record?.fileName
+                        ? `${record.fileName}${record.number ? ` · ${record.number}` : ""}`
+                        : hasDoc
+                          ? record?.number ||
+                            (docName.toLowerCase() === "passport"
+                              ? activeMember.passportNumber
+                              : docName.toLowerCase().includes("aadhar")
+                                ? activeMember.aadharNumber
+                                : activeMember.panNumber) ||
+                            "Details saved"
+                          : "Not collected yet"}
+                    </span>
+                  </div>
+                  <div className="row-actions">
+                    {record && (record.fileUrl || record.number) && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="row-action"
+                        onClick={() => onPreviewDocument(record, activeMember.name || "Traveller")}
+                      >
+                        <Eye size={13} /> View
+                      </Button>
+                    )}
                     <label className="vault-upload-btn">
                       <Upload size={13} />
                       <span>
-                        {uploadingSlot === "draft"
-                          ? "Uploading..."
-                          : docDraft.fileName || "Choose file"}
+                        {isUploading ? "Uploading..." : record?.fileUrl ? "Replace" : "Upload"}
                       </span>
                       <input
                         type="file"
                         accept=".pdf,image/*"
                         hidden
-                        disabled={uploadingSlot === "draft"}
-                        onChange={handleDraftFileSelect}
+                        disabled={isUploading}
+                        onChange={(event) => handleQuickFileUpload(activeMember, docName, event)}
                       />
                     </label>
+                    {canRemoveReq && (
+                      <button
+                        type="button"
+                        className="vault-remove-btn"
+                        aria-label={`Remove ${docName} from required documents`}
+                        title={`Remove ${docName}`}
+                        onClick={() => removeRequiredDocName(docName)}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
                   </div>
-                </label>
-                <div className="vault-add-doc-action">
-                  <Button type="button" variant="outline" onClick={handleSaveDocumentDraft}>
-                    <Plus size={14} /> Save Document
-                  </Button>
                 </div>
+              );
+            })}
+          </div>
+
+          {(activeMember.documents ?? []).length > 0 && (
+            <div className="vault-saved-files">
+              <span className="price-caption">
+                All stored documents ({activeMember.documents.length})
+              </span>
+              <div className="vault-saved-file-list">
+                {activeMember.documents.map((doc) => (
+                  <div className="vault-saved-file-row" key={doc.id}>
+                    <div>
+                      <strong>{doc.label || doc.type}</strong>
+                      <span className="person-subline">
+                        {[
+                          doc.type,
+                          doc.number,
+                          doc.expiryDate ? `Exp ${doc.expiryDate}` : "",
+                          doc.fileName,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </div>
+                    <div className="row-actions">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="row-action"
+                        onClick={() => onPreviewDocument(doc, activeMember.name || "Traveller")}
+                      >
+                        <Eye size={13} /> View
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="row-action"
+                        aria-label={`Delete ${doc.label || doc.type}`}
+                        onClick={() =>
+                          updateMember(activeMember.id, (current) =>
+                            removeMemberDocument(current, doc.id),
+                          )
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
+          )}
+
+          <div className="lead-collapse-bar">
+            <button
+              type="button"
+              className="lead-collapse-trigger"
+              aria-expanded={showAttachAdditional}
+              onClick={() => setShowAttachAdditional((prev) => !prev)}
+            >
+              <span className="lead-collapse-title">
+                <Paperclip size={13} />
+                Attach Additional Document (Visa, Insurance, Tickets)
+              </span>
+              <span className="lead-collapse-meta">
+                {docDraft.fileName ? `Draft: ${docDraft.fileName}` : "Custom upload"}
+                {showAttachAdditional ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </span>
+            </button>
+            {showAttachAdditional && (
+              <div className="lead-collapse-body">
+                <div className="lead-grid-3">
+                  <label className="field-label">
+                    Document type
+                    <select
+                      className="field-control"
+                      value={docDraft.type}
+                      onChange={(event) =>
+                        setDocDraft((current) => ({
+                          ...current,
+                          type: event.target.value as DocumentType,
+                        }))
+                      }
+                    >
+                      {DOCUMENT_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Label (optional)
+                    <input
+                      className="field-control"
+                      value={docDraft.label}
+                      onChange={(event) =>
+                        setDocDraft((current) => ({ ...current, label: event.target.value }))
+                      }
+                      placeholder="e.g. Schengen Visa / Back page"
+                    />
+                  </label>
+                  <label className="field-label">
+                    Doc number
+                    <input
+                      className="field-control"
+                      value={docDraft.number}
+                      onChange={(event) =>
+                        setDocDraft((current) => ({ ...current, number: event.target.value }))
+                      }
+                      placeholder="ID / Passport / Visa no."
+                    />
+                  </label>
+                  <label className="field-label">
+                    Expiry date (optional)
+                    <input
+                      className="field-control"
+                      type="date"
+                      value={docDraft.expiryDate}
+                      onChange={(event) =>
+                        setDocDraft((current) => ({ ...current, expiryDate: event.target.value }))
+                      }
+                    />
+                  </label>
+                  <label className="field-label">
+                    File (PDF / Image)
+                    <div className="vault-file-input-wrap">
+                      <label className="vault-upload-btn">
+                        <Upload size={13} />
+                        <span>
+                          {uploadingSlot === "draft"
+                            ? "Uploading..."
+                            : docDraft.fileName || "Choose file"}
+                        </span>
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          hidden
+                          disabled={uploadingSlot === "draft"}
+                          onChange={handleDraftFileSelect}
+                        />
+                      </label>
+                    </div>
+                  </label>
+                  <div className="vault-add-doc-action">
+                    <Button type="button" variant="outline" onClick={handleSaveDocumentDraft}>
+                      <Plus size={14} /> Save Document
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

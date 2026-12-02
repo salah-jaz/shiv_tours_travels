@@ -196,9 +196,27 @@ describe("lead-utils pipeline & callback helpers", () => {
       createdAt: TODAY_LABEL,
     };
 
-    const overdue: Lead = { ...base, id: "LD-1", name: "Overdue", status: "New", followUp: YESTERDAY_LABEL };
-    const today: Lead = { ...base, id: "LD-2", name: "Today", status: "Contacted", followUp: TODAY_LABEL };
-    const soon: Lead = { ...base, id: "LD-3", name: "Soon", status: "Qualified", followUp: IN_THREE_DAYS_LABEL };
+    const overdue: Lead = {
+      ...base,
+      id: "LD-1",
+      name: "Overdue",
+      status: "New",
+      followUp: YESTERDAY_LABEL,
+    };
+    const today: Lead = {
+      ...base,
+      id: "LD-2",
+      name: "Today",
+      status: "Contacted",
+      followUp: TODAY_LABEL,
+    };
+    const soon: Lead = {
+      ...base,
+      id: "LD-3",
+      name: "Soon",
+      status: "Qualified",
+      followUp: IN_THREE_DAYS_LABEL,
+    };
     const unsched: Lead = { ...base, id: "LD-4", name: "Unsched", status: "New", followUp: "—" };
     const won: Lead = { ...base, id: "LD-5", name: "Won", status: "Won", followUp: TODAY_LABEL };
 
@@ -259,8 +277,11 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     expect(within(wonCol).getByText("Harish Menon")).toBeInTheDocument();
     expect(within(lostCol).getByText("Drop inquiries here")).toBeInTheDocument();
 
-    // Reminder banner is visible for overdue + due today leads
-    expect(screen.getByText(/2 follow-up reminders due/i)).toBeInTheDocument();
+    // Top reminder banner is removed so pipeline cards remain immediately visible; Callbacks tab still surfaces the due count badge
+    expect(screen.queryByText(/follow-up reminders? due/i)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("tab", { name: /Callbacks/i })).getByText("2"),
+    ).toBeInTheDocument();
 
     // Log a follow-up on Arjun Kapoor -> moves from New to In progress
     fireEvent.click(screen.getByRole("button", { name: "Follow up lead Arjun Kapoor" }));
@@ -275,7 +296,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     fireEvent.click(within(followUpPage).getByRole("button", { name: /Log Follow-up/i }));
 
     await waitFor(() => {
-      expect(screen.queryByRole("region", { name: "Follow-up & Activity Log" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("region", { name: "Follow-up & Activity Log" }),
+      ).not.toBeInTheDocument();
     });
     const updatedInProgressCol = screen.getByRole("region", { name: "In progress column" });
     expect(within(updatedInProgressCol).getByText("Arjun Kapoor")).toBeInTheDocument();
@@ -328,7 +351,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     fireEvent.click(within(importPage).getByRole("button", { name: /Import 2 Leads/i }));
 
     await waitFor(() => {
-      expect(screen.queryByRole("region", { name: "Import or Export Leads" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("region", { name: "Import or Export Leads" }),
+      ).not.toBeInTheDocument();
     });
 
     const newCol = screen.getByRole("region", { name: "New column" });
@@ -385,12 +410,18 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "New lead" })).not.toBeInTheDocument();
     });
-    expect(within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
 
     // 2. New -> Won directly must be blocked
     dragCardToColumn("Kaja Moideen", "New column", "Won column");
-    expect(within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
+    ).not.toBeInTheDocument();
 
     // 3. New -> In progress opens quotation form; canceling keeps it in New
     dragCardToColumn("Kaja Moideen", "New column", "In progress column");
@@ -398,7 +429,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     expect(within(canceledQuotePage).getByLabelText("Client Name")).toHaveValue("Kaja Moideen");
     expect(within(canceledQuotePage).getByLabelText("Destination")).toHaveValue("Maldives");
     fireEvent.click(within(canceledQuotePage).getByRole("button", { name: "Cancel" }));
-    expect(within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
 
     // 4. New -> In progress: create quotation -> lead lands in In progress
     dragCardToColumn("Kaja Moideen", "New column", "In progress column");
@@ -410,8 +443,12 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     });
-    expect(within(screen.getByRole("region", { name: "In progress column" })).getByText("Kaja Moideen")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "New column" })).queryByText("Kaja Moideen")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "In progress column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).queryByText("Kaja Moideen"),
+    ).not.toBeInTheDocument();
 
     // Verify quotation exists in Quotes module
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
@@ -431,7 +468,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     // 6. Won -> Lost deletes quotation AND booking
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     dragCardToColumn("Kaja Moideen", "Won column", "Lost column");
-    expect(within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
 
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     expect(screen.queryByText("Kaja Moideen")).not.toBeInTheDocument();
@@ -442,8 +481,12 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     // 7. Lost -> Won directly is NOT allowed
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     dragCardToColumn("Kaja Moideen", "Lost column", "Won column");
-    expect(within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
+    ).not.toBeInTheDocument();
 
     // 8. Lost -> In progress opens quote form, creates quote -> moves to In progress
     dragCardToColumn("Kaja Moideen", "Lost column", "In progress column");
@@ -453,11 +496,15 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     });
-    expect(within(screen.getByRole("region", { name: "In progress column" })).getByText("Kaja Moideen")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "In progress column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
 
     // 9. In progress -> Lost deletes quote
     dragCardToColumn("Kaja Moideen", "In progress column", "Lost column");
-    expect(within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     expect(screen.queryByText("Kaja Moideen")).not.toBeInTheDocument();
 
@@ -470,8 +517,58 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     });
     dragCardToColumn("Kaja Moideen", "In progress column", "Won column");
-    expect(within(screen.getByRole("region", { name: "Won column" })).getByText("Kaja Moideen")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
     fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
     expect(screen.getByText("Kaja Moideen")).toBeInTheDocument();
   }, 25000);
+
+  it("supports Leads Insights drawer, expandable Kanban cards, quick stage filters, and List view bulk updates", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    // Insights KPIs remain permanently fixed and visible on the Leads workspace
+    expect(screen.queryByRole("button", { name: /Insights/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Total Pipeline")).toBeInTheDocument();
+    expect(screen.getByText("Won Conversions")).toBeInTheDocument();
+
+    // Expand per-card details on Arjun Kapoor to reveal readiness score & source
+    expect(screen.queryByText(/Score \d+%/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand details for Arjun Kapoor" }));
+    expect(screen.getByText(/Score \d+%/)).toBeInTheDocument();
+
+    // Filter to In Progress stage pill
+    const stageBar = screen.getByRole("group", { name: "Stage quick filters" });
+    fireEvent.click(within(stageBar).getByRole("button", { name: /In Progress/i }));
+    expect(
+      within(screen.getByRole("region", { name: "In progress column" })).getByText(
+        "Meena Sundaram",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).queryByText("Arjun Kapoor"),
+    ).not.toBeInTheDocument();
+
+    // Reset back to All via Stage bar
+    fireEvent.click(within(stageBar).getByRole("button", { name: /^All/i }));
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Arjun Kapoor"),
+    ).toBeInTheDocument();
+
+    // Switch to List view & bulk-assign owner
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select lead Arjun Kapoor" }));
+    const bulkBar = screen.getByRole("region", { name: "Bulk lead actions" });
+    fireEvent.change(within(bulkBar).getByLabelText("Bulk assign owner"), {
+      target: { value: "Riya" },
+    });
+    fireEvent.click(within(bulkBar).getByRole("button", { name: "Assign" }));
+    expect(screen.getByText("Owner: Riya")).toBeInTheDocument();
+  }, 20000);
 });

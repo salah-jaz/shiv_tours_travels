@@ -1,29 +1,18 @@
 import { useEffect, useRef } from "react";
 
-interface WaterRing {
+interface ClickPulseRing {
   delay: number;
   maxRadius: number;
   lineWidth: number;
-  phase: number;
-  freqA: number;
-  freqB: number;
-  kind: "gold" | "highlight" | "amber";
+  kind: "accent" | "halo";
 }
 
-interface WaterDroplet {
-  angle: number;
-  speed: number;
-  size: number;
-  life: number;
-}
-
-interface WaterSplash {
+interface ClickPulse {
   x: number;
   y: number;
   startTime: number;
   duration: number;
-  rings: WaterRing[];
-  droplets: WaterDroplet[];
+  rings: ClickPulseRing[];
 }
 
 const INTERACTIVE_SELECTOR = [
@@ -40,100 +29,45 @@ const INTERACTIVE_SELECTOR = [
   ".mini-destination",
   ".quick-client-chip",
   ".sidebar-nav-btn",
-  ".data-table tbody tr",
-  ".customer-row",
+  ".leads-stage-pill",
+  ".leads-priority-chip",
+  ".leads-subtab-btn",
 ].join(", ");
 
-const RING_COLORS: Record<WaterRing["kind"], [number, number, number]> = {
-  gold: [128, 162, 120],
-  highlight: [252, 250, 245],
-  amber: [224, 212, 186],
-};
-
-function createSplash(x: number, y: number, now: number): WaterSplash {
-  const basePhase = Math.random() * Math.PI * 2;
+function createClickPulse(x: number, y: number, now: number): ClickPulse {
   return {
     x,
     y,
     startTime: now,
-    duration: 960,
+    duration: 340,
     rings: [
       {
         delay: 0,
-        maxRadius: 96 + Math.random() * 18,
-        lineWidth: 2.8,
-        phase: basePhase,
-        freqA: 5,
-        freqB: 3,
-        kind: "gold",
+        maxRadius: 24,
+        lineWidth: 1.4,
+        kind: "accent",
       },
       {
-        delay: 85,
-        maxRadius: 128 + Math.random() * 20,
-        lineWidth: 2.1,
-        phase: basePhase + 1.4,
-        freqA: 6,
-        freqB: 4,
-        kind: "highlight",
-      },
-      {
-        delay: 175,
-        maxRadius: 156 + Math.random() * 24,
-        lineWidth: 1.6,
-        phase: basePhase + 2.7,
-        freqA: 4,
-        freqB: 7,
-        kind: "amber",
+        delay: 35,
+        maxRadius: 15,
+        lineWidth: 1,
+        kind: "halo",
       },
     ],
-    droplets: Array.from({ length: 7 }, (_, index) => ({
-      angle: (Math.PI * 2 * index) / 7 + (Math.random() - 0.5) * 0.45,
-      speed: 36 + Math.random() * 38,
-      size: 1.6 + Math.random() * 1.8,
-      life: 480 + Math.random() * 200,
-    })),
   };
 }
 
-function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
+function easeOutQuart(t: number): number {
+  return 1 - Math.pow(1 - t, 4);
 }
 
-function drawOrganicWaveRing(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  radius: number,
-  wobbleAmp: number,
-  ring: WaterRing,
-  progress: number,
-) {
-  const steps = 44;
-  const phase = ring.phase + progress * 4.5;
-  ctx.beginPath();
-  for (let i = 0; i <= steps; i++) {
-    const theta = (i / steps) * Math.PI * 2;
-    const wave =
-      Math.sin(theta * ring.freqA + phase) * 0.65 +
-      Math.cos(theta * ring.freqB - phase * 0.8) * 0.35;
-    const r = Math.max(1, radius + wave * wobbleAmp);
-    const px = cx + Math.cos(theta) * r;
-    const py = cy + Math.sin(theta) * r;
-    if (i === 0) {
-      ctx.moveTo(px, py);
-    } else {
-      ctx.lineTo(px, py);
-    }
-  }
-  ctx.closePath();
-}
-
-const waterWaveTimers = new WeakMap<HTMLElement, number>();
+const clickFeedbackTimers = new WeakMap<HTMLElement, number>();
 
 function triggerElementWaterWave(target: EventTarget | null, clientX: number, clientY: number) {
   if (!(target instanceof Element)) return;
   const interactiveEl = target.closest(INTERACTIVE_SELECTOR);
   if (!(interactiveEl instanceof HTMLElement)) return;
+  if ((interactiveEl as HTMLButtonElement).disabled) return;
 
   const rect = interactiveEl.getBoundingClientRect();
   if (rect.width > 0 && rect.height > 0) {
@@ -144,17 +78,17 @@ function triggerElementWaterWave(target: EventTarget | null, clientX: number, cl
   }
 
   interactiveEl.classList.remove("water-click-wave");
-  // Force reflow so rapid consecutive clicks replay the liquid wave cleanly.
+  // Force reflow so rapid consecutive clicks replay the tactile feedback cleanly.
   void interactiveEl.offsetWidth;
   interactiveEl.classList.add("water-click-wave");
 
-  const prevTimer = waterWaveTimers.get(interactiveEl);
+  const prevTimer = clickFeedbackTimers.get(interactiveEl);
   if (prevTimer !== undefined) window.clearTimeout(prevTimer);
   const timerId = window.setTimeout(() => {
     interactiveEl.classList.remove("water-click-wave");
-    waterWaveTimers.delete(interactiveEl);
-  }, 640);
-  waterWaveTimers.set(interactiveEl, timerId);
+    clickFeedbackTimers.delete(interactiveEl);
+  }, 340);
+  clickFeedbackTimers.set(interactiveEl, timerId);
 }
 
 /**
@@ -204,7 +138,7 @@ export function WaterRippleLayer() {
       }
     }
 
-    const splashes: WaterSplash[] = [];
+    const pulses: ClickPulse[] = [];
     let rafId = 0;
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -226,76 +160,65 @@ export function WaterRippleLayer() {
     const renderFrame = (now: number) => {
       if (!ctx) return;
       ctx.clearRect(0, 0, width, height);
+      const isDark = document.documentElement.classList.contains("dark");
 
-      for (let i = splashes.length - 1; i >= 0; i--) {
-        const splash = splashes[i];
-        if (!splash) continue;
-        const elapsed = now - splash.startTime;
+      for (let i = pulses.length - 1; i >= 0; i--) {
+        const pulse = pulses[i];
+        if (!pulse) continue;
+        const elapsed = now - pulse.startTime;
 
-        if (elapsed > splash.duration) {
-          splashes.splice(i, 1);
+        if (elapsed > pulse.duration) {
+          pulses.splice(i, 1);
           continue;
         }
 
-        // Soft sunlit water bloom right at the click point.
-        if (elapsed < 420) {
-          const bloomProgress = elapsed / 420;
-          const bloomRadius = 8 + easeOutCubic(bloomProgress) * 46;
-          const bloomAlpha = (1 - bloomProgress) * 0.28;
+        // Subtle, refined soft click halo right at the cursor origin.
+        if (elapsed < 220) {
+          const haloProgress = elapsed / 220;
+          const haloRadius = 3 + easeOutQuart(haloProgress) * 14;
+          const haloAlpha = (1 - haloProgress) * (isDark ? 0.16 : 0.12);
           const gradient = ctx.createRadialGradient(
-            splash.x,
-            splash.y,
+            pulse.x,
+            pulse.y,
             0,
-            splash.x,
-            splash.y,
-            bloomRadius,
+            pulse.x,
+            pulse.y,
+            haloRadius,
           );
-          gradient.addColorStop(0, `rgba(254, 240, 138, ${bloomAlpha})`);
-          gradient.addColorStop(0.55, `rgba(234, 179, 8, ${bloomAlpha * 0.65})`);
-          gradient.addColorStop(1, "rgba(234, 179, 8, 0)");
+          gradient.addColorStop(0, `rgba(234, 88, 12, ${haloAlpha})`);
+          gradient.addColorStop(1, "rgba(234, 88, 12, 0)");
           ctx.fillStyle = gradient;
           ctx.beginPath();
-          ctx.arc(splash.x, splash.y, bloomRadius, 0, Math.PI * 2);
+          ctx.arc(pulse.x, pulse.y, haloRadius, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Concentric undulating water wave rings.
-        for (const ring of splash.rings) {
+        // Crisp concentric hairline cursor confirmation ring.
+        for (const ring of pulse.rings) {
           const ringElapsed = elapsed - ring.delay;
           if (ringElapsed <= 0) continue;
-          const ringLife = splash.duration - ring.delay;
+          const ringLife = pulse.duration - ring.delay;
           const progress = Math.min(1, ringElapsed / ringLife);
           if (progress >= 1) continue;
 
-          const eased = easeOutCubic(progress);
-          const radius = 6 + eased * ring.maxRadius;
-          const alpha = Math.pow(1 - progress, 1.45) * 0.62;
-          const wobbleAmp = (1 - progress) * 4.2 + 0.6;
-          const [r, g, b] = RING_COLORS[ring.kind];
+          const eased = easeOutQuart(progress);
+          const radius = 3 + eased * ring.maxRadius;
+          const alpha =
+            ring.kind === "accent"
+              ? Math.pow(1 - progress, 1.8) * (isDark ? 0.44 : 0.34)
+              : Math.pow(1 - progress, 1.8) * (isDark ? 0.22 : 0.16);
+          const strokeRgb =
+            ring.kind === "accent" ? "234, 88, 12" : isDark ? "255, 255, 255" : "15, 23, 42";
 
-          drawOrganicWaveRing(ctx, splash.x, splash.y, radius, wobbleAmp, ring, progress);
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
-          ctx.lineWidth = Math.max(0.5, ring.lineWidth * (1 - progress * 0.72));
-          ctx.stroke();
-        }
-
-        // Tiny splashing water droplets around the impact point.
-        for (const drop of splash.droplets) {
-          if (elapsed > drop.life) continue;
-          const dp = elapsed / drop.life;
-          const dist = easeOutCubic(dp) * drop.speed;
-          const dx = splash.x + Math.cos(drop.angle) * dist;
-          const dy = splash.y + Math.sin(drop.angle) * dist + dp * dp * 10;
-          const alpha = (1 - dp) * 0.7;
-
-          ctx.fillStyle = `rgba(253, 224, 71, ${alpha})`;
           ctx.beginPath();
-          ctx.arc(dx, dy, drop.size * (1 - dp * 0.45), 0, Math.PI * 2);
-          ctx.fill();
+          ctx.arc(pulse.x, pulse.y, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${strokeRgb}, ${alpha})`;
+          ctx.lineWidth = Math.max(0.65, ring.lineWidth * (1 - progress * 0.4));
+          ctx.stroke();
         }
       }
 
-      if (splashes.length > 0) {
+      if (pulses.length > 0) {
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
         rafId = 0;
@@ -308,7 +231,7 @@ export function WaterRippleLayer() {
 
       if (!ctx) return;
       const now = performance.now();
-      splashes.push(createSplash(event.clientX, event.clientY, now));
+      pulses.push(createClickPulse(event.clientX, event.clientY, now));
 
       if (!rafId) {
         rafId = window.requestAnimationFrame(renderFrame);

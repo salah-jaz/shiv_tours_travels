@@ -119,9 +119,7 @@ export function computeMonthlyRevenueTrend(
       parseDeskDate(firstPayment?.paidAt) ??
       parseDeskDate(booking.travelDate);
 
-    const key = parsed
-      ? `${parsed.year}-${String(parsed.month + 1).padStart(2, "0")}`
-      : "0000-00";
+    const key = parsed ? `${parsed.year}-${String(parsed.month + 1).padStart(2, "0")}` : "0000-00";
     const monthLabel = parsed
       ? `${SHORT_MONTHS[parsed.month]} ${String(parsed.year).slice(-2)}`
       : "Other";
@@ -159,10 +157,7 @@ export function signedTransactionAmount(direction: TransactionDirection, amount:
   return direction === "in" ? safeAmount : -safeAmount;
 }
 
-export function computeAccountBalance(
-  transactions: AccountTransaction[],
-  accountId: string,
-) {
+export function computeAccountBalance(transactions: AccountTransaction[], accountId: string) {
   return transactions
     .filter((transaction) => transaction.accountId === accountId)
     .reduce(
@@ -307,6 +302,15 @@ export function formatCurrency(amount: number, currency = "INR") {
   }).format(amount);
 }
 
+export function formatCompactINR(value: number) {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (abs >= 10000000) return `${sign}₹${(abs / 10000000).toFixed(1)}Cr`;
+  if (abs >= 100000) return `${sign}₹${(abs / 100000).toFixed(1)}L`;
+  if (abs >= 1000) return `${sign}₹${Math.round(abs / 1000)}K`;
+  return `${sign}₹${abs}`;
+}
+
 export const PACKAGE_EXPENSE_FIELDS: ReadonlyArray<{
   key: PackageExpenseKey;
   label: string;
@@ -395,7 +399,9 @@ export function calculatePackageCostSummary(input: {
   const netCost = totalExpenses + totalTaxesAndFees;
   const suggestedPrice = Math.max(0, netCost + serviceCharge - discount);
   const sellingPrice =
-    input.sellingPrice !== undefined ? Math.max(0, Number(input.sellingPrice) || 0) : suggestedPrice;
+    input.sellingPrice !== undefined
+      ? Math.max(0, Number(input.sellingPrice) || 0)
+      : suggestedPrice;
   const estimatedProfit = sellingPrice - netCost;
   const marginPct = sellingPrice > 0 ? (estimatedProfit / sellingPrice) * 100 : 0;
 
@@ -417,7 +423,9 @@ export function calculatePackageCostSummary(input: {
   };
 }
 
-export function packageUnitCost(pkg: Pick<TravelPackage, "expenses" | "customExpenses" | "charges" | "costTotal">): number {
+export function packageUnitCost(
+  pkg: Pick<TravelPackage, "expenses" | "customExpenses" | "charges" | "costTotal">,
+): number {
   const summary = calculatePackageCostSummary({
     expenses: pkg.expenses,
     customExpenses: pkg.customExpenses,

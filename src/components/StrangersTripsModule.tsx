@@ -14,6 +14,7 @@ import {
   UserPlus,
   Users,
   Wallet,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -50,11 +51,7 @@ type StrangersTripsModuleProps = {
   onJoinMember: (trip: GroupTrip) => void;
   onEditMember: (trip: GroupTrip, member: GroupTripMember) => void;
   onDeleteMember: (trip: GroupTrip, member: GroupTripMember) => void;
-  onChangeMemberStatus: (
-    tripId: string,
-    memberId: string,
-    status: GroupMemberStatus,
-  ) => void;
+  onChangeMemberStatus: (tripId: string, memberId: string, status: GroupMemberStatus) => void;
   onCollectMemberPayment: (trip: GroupTrip, member: GroupTripMember) => void;
   onNotify: (message: string) => void;
   renderStatusPill: (status: string) => ReactNode;
@@ -129,11 +126,7 @@ export function StrangersTripsModule({
     if (filteredTrips.length === 0) {
       return groupTrips.find((trip) => trip.id === selectedTripId) ?? null;
     }
-    return (
-      filteredTrips.find((trip) => trip.id === selectedTripId) ??
-      filteredTrips[0] ??
-      null
-    );
+    return filteredTrips.find((trip) => trip.id === selectedTripId) ?? filteredTrips[0] ?? null;
   }, [filteredTrips, groupTrips, selectedTripId]);
 
   const selectedStats = useMemo(
@@ -196,70 +189,190 @@ export function StrangersTripsModule({
     onNotify(`Exported ${selectedTrip.members.length} members for ${selectedTrip.id}`);
   };
 
+  const batchStatusTabs: ReadonlyArray<{
+    key: "All" | GroupTripStatus;
+    label: string;
+    count: number;
+  }> = [
+    { key: "All", label: "All", count: groupTrips.length },
+    ...GROUP_TRIP_STATUSES.map((status) => ({
+      key: status,
+      label: status,
+      count: groupTrips.filter((trip) => trip.status === status).length,
+    })),
+  ];
+
+  const getInitials = (value: string) => {
+    const parts = value.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "GT";
+    if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+    return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+  };
+
   return (
     <div className="strangers-module">
-      <div className="metric-strip metric-strip-quiet" aria-label="Strangers trips summary">
-        <div className="metric-item">
-          <span className="metric-label">
-            <CalendarDays size={13} /> Active Batches
-          </span>
-          <strong className="metric-value">
-            {String(summary.activeBatches).padStart(2, "0")}
-          </strong>
+      <section
+        className="leads-hero leads-hero-compact group-hero"
+        aria-label="Group trips command header"
+      >
+        <div className="leads-hero-art" aria-hidden="true">
+          <svg viewBox="0 0 600 140" preserveAspectRatio="xMidYMid slice">
+            <circle cx="535" cy="30" r="46" fill="#fdba74" fillOpacity="0.2" />
+            <path
+              d="M390 120 Q460 45 555 34"
+              stroke="#ea580c"
+              strokeOpacity="0.18"
+              strokeWidth="2"
+              strokeDasharray="5 5"
+              fill="none"
+            />
+          </svg>
         </div>
-        <div className="metric-item">
-          <span className="metric-label">
-            <Users size={13} /> Open Seats
-          </span>
-          <strong className="metric-value">{summary.totalOpenSeats}</strong>
-        </div>
-        <div className="metric-item">
-          <span className="metric-label">
-            <UserCheck size={13} /> Joined Travellers
-          </span>
-          <strong className="metric-value">{summary.totalJoinedSeats}</strong>
-        </div>
-        <div className="metric-item">
-          <span className="metric-label">
-            <Wallet size={13} /> Collected
-          </span>
-          <strong className="metric-value">{formatCurrency(summary.totalCollected)}</strong>
-        </div>
-      </div>
 
-      <div className="filter-row group-controls">
-        <label className="list-search">
-          <Search size={15} />
-          <input
-            aria-label="Search strangers trips"
-            value={tripQuery}
-            onChange={(event) => setTripQuery(event.target.value)}
-            placeholder="Search batch, destination, city, captain..."
-          />
-        </label>
-        <label className="filter-select-label">
-          <span>Batch Status</span>
-          <select
-            aria-label="Filter batches by status"
-            value={statusFilter}
-            onChange={(event) =>
-              setStatusFilter(event.target.value as "All" | GroupTripStatus)
+        <div className="leads-hero-inner">
+          <div className="leads-hero-copy">
+            <div className="leads-hero-title-row">
+              <h1>Strangers Trips</h1>
+              <span className="leads-hero-count-pill">
+                {groupTrips.length} batches · {summary.totalOpenSeats} open seats
+              </span>
+            </div>
+          </div>
+
+          <div className="leads-hero-right">
+            <div className="leads-top-actions">
+              <Button
+                type="button"
+                size="sm"
+                className="button-hero leads-hero-add"
+                onClick={onNewTrip}
+              >
+                <Plus size={14} />
+                <span>New Strangers Trip</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className="leads-insights-panel">
+        <section className="dash-kpi-grid" aria-label="Strangers trips summary">
+          <button type="button" className="dash-kpi-card" onClick={() => setStatusFilter("All")}>
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle blue">
+                <CalendarDays size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Active Batches</span>
+                <strong className="dash-kpi-value">
+                  {String(summary.activeBatches).padStart(2, "0")}
+                </strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill blue">{groupTrips.length} total batches</span>
+              <span className="dash-kpi-hint">Open departures</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="dash-kpi-card"
+            onClick={() =>
+              setStatusFilter((current) => (current === "Filling Fast" ? "All" : "Filling Fast"))
             }
           >
-            <option value="All">All batches</option>
-            {GROUP_TRIP_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="muted-copy">
-          {filteredTrips.length} of {groupTrips.length} batches
-        </span>
-        <Button className="button-hero" onClick={onNewTrip}>
-          <Plus size={15} /> New Strangers Trip
-        </Button>
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle amber">
+                <Users size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Open Seats</span>
+                <strong className="dash-kpi-value">{summary.totalOpenSeats}</strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill warning">Available capacity</span>
+              <span className="dash-kpi-hint">Filter filling fast</span>
+            </div>
+          </button>
+
+          <button type="button" className="dash-kpi-card" onClick={() => setStatusFilter("All")}>
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle purple">
+                <UserCheck size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Joined Travellers</span>
+                <strong className="dash-kpi-value">{summary.totalJoinedSeats}</strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill purple">Confirmed &amp; advance</span>
+              <span className="dash-kpi-hint">Across all batches</span>
+            </div>
+          </button>
+
+          <button type="button" className="dash-kpi-card" onClick={() => setStatusFilter("All")}>
+            <div className="dash-kpi-top">
+              <span className="dash-kpi-icon-circle green">
+                <Wallet size={18} />
+              </span>
+              <div className="dash-kpi-head-copy">
+                <span className="dash-kpi-label">Collected</span>
+                <strong className="dash-kpi-value">{formatCurrency(summary.totalCollected)}</strong>
+              </div>
+            </div>
+            <div className="dash-kpi-foot">
+              <span className="dash-pill positive">Seat deposits</span>
+              <span className="dash-kpi-hint">Ledger synced</span>
+            </div>
+          </button>
+        </section>
+      </div>
+
+      <div className="leads-toolbar leads-toolbar-unified group-controls">
+        <div className="leads-stage-tabs" role="tablist" aria-label="Filter batches by status">
+          {batchStatusTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={statusFilter === tab.key}
+              className="leads-stage-pill"
+              data-active={statusFilter === tab.key}
+              onClick={() => setStatusFilter(tab.key)}
+            >
+              <span>{tab.label}</span>
+              <b>{tab.count}</b>
+            </button>
+          ))}
+        </div>
+
+        <div className="leads-toolbar-right">
+          <label className="leads-search-input">
+            <Search size={15} />
+            <input
+              aria-label="Search strangers trips"
+              value={tripQuery}
+              onChange={(event) => setTripQuery(event.target.value)}
+              placeholder="Search batch, destination, captain..."
+            />
+            {tripQuery && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Clear batch search"
+                onClick={() => setTripQuery("")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </label>
+          <span className="quotes-count-pill">
+            {filteredTrips.length} of {groupTrips.length} batches
+          </span>
+        </div>
       </div>
 
       <div className="group-workspace-grid">
@@ -287,11 +400,7 @@ export function StrangersTripsModule({
                   onClick={() => onSelectTrip(trip.id)}
                 >
                   <div className="group-batch-card-head">
-                    <img
-                      className="group-batch-thumb"
-                      src={cover}
-                      alt={trip.destination}
-                    />
+                    <img className="group-batch-thumb" src={cover} alt={trip.destination} />
                     <div className="group-batch-card-meta">
                       <div className="group-batch-card-top">
                         <span className="booking-code">{trip.id}</span>
@@ -311,9 +420,7 @@ export function StrangersTripsModule({
                         <strong>{stats.filledSeats}</strong> / {stats.totalSeats} seats
                       </span>
                       <span>
-                        {stats.availableSeats > 0
-                          ? `${stats.availableSeats} left`
-                          : "Batch full"}
+                        {stats.availableSeats > 0 ? `${stats.availableSeats} left` : "Batch full"}
                       </span>
                     </div>
                     <div className="group-progress-track" aria-hidden="true">
@@ -342,8 +449,8 @@ export function StrangersTripsModule({
               <Megaphone size={24} />
               <strong>Select or announce a Strangers Trip</strong>
               <p>
-                Plan an open group departure (20, 30, or 50 seats), share the
-                announcement, and track solo &amp; small-group joiners in one place.
+                Plan an open group departure (20, 30, or 50 seats), share the announcement, and
+                track solo &amp; small-group joiners in one place.
               </p>
               <Button className="button-hero" onClick={onNewTrip}>
                 <Plus size={15} /> New Strangers Trip
@@ -366,10 +473,7 @@ export function StrangersTripsModule({
                         className="group-status-select"
                         value={selectedTrip.status}
                         onChange={(event) =>
-                          onChangeTripStatus(
-                            selectedTrip.id,
-                            event.target.value as GroupTripStatus,
-                          )
+                          onChangeTripStatus(selectedTrip.id, event.target.value as GroupTripStatus)
                         }
                       >
                         {GROUP_TRIP_STATUSES.map((status) => (
@@ -394,30 +498,21 @@ export function StrangersTripsModule({
                       {selectedTrip.destination}
                       {selectedTrip.departureCity
                         ? ` · Ex-${selectedTrip.departureCity}`
-                        : ""}{" "}
-                      · {formatGroupDateShort(selectedTrip.departureDate)}
+                        : ""} · {formatGroupDateShort(selectedTrip.departureDate)}
                       {selectedTrip.returnDate
                         ? ` – ${formatGroupDateShort(selectedTrip.returnDate)}`
                         : ""}{" "}
                       · {selectedTrip.nights}N/{selectedTrip.days}D
-                      {selectedTrip.captainName
-                        ? ` · Captain: ${selectedTrip.captainName}`
-                        : ""}
+                      {selectedTrip.captainName ? ` · Captain: ${selectedTrip.captainName}` : ""}
                     </p>
                   </div>
                 </div>
 
                 <div className="group-detail-actions">
-                  <Button
-                    className="button-hero"
-                    onClick={() => onJoinMember(selectedTrip)}
-                  >
+                  <Button className="button-hero" onClick={() => onJoinMember(selectedTrip)}>
                     <UserPlus size={15} /> Join Member
                   </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => setSubTab("announce")}
-                  >
+                  <Button variant="outline" onClick={() => setSubTab("announce")}>
                     <Megaphone size={14} /> Announce
                   </Button>
                   <Button
@@ -526,9 +621,7 @@ export function StrangersTripsModule({
                       className="field-control group-member-filter"
                       value={memberStatusFilter}
                       onChange={(event) =>
-                        setMemberStatusFilter(
-                          event.target.value as "All" | GroupMemberStatus,
-                        )
+                        setMemberStatusFilter(event.target.value as "All" | GroupMemberStatus)
                       }
                     >
                       <option value="All">All statuses</option>
@@ -556,8 +649,8 @@ export function StrangersTripsModule({
                       </Button>
                     </div>
                   ) : (
-                    <div className="data-surface table-scroll">
-                      <table className="data-table data-table-compact">
+                    <div className="data-surface table-scroll quotes-surface">
+                      <table className="data-table data-table-compact quotes-table">
                         <thead>
                           <tr>
                             <th>Traveller</th>
@@ -573,28 +666,43 @@ export function StrangersTripsModule({
                               0,
                               (member.totalAmount || 0) - (member.paidAmount || 0),
                             );
+                            const paidPct =
+                              member.totalAmount > 0
+                                ? Math.max(
+                                    0,
+                                    Math.min(
+                                      100,
+                                      Math.round(
+                                        ((member.paidAmount || 0) / member.totalAmount) * 100,
+                                      ),
+                                    ),
+                                  )
+                                : 0;
                             return (
                               <tr key={member.id}>
                                 <td>
-                                  <div className="group-member-cell">
-                                    <strong>{member.name}</strong>
-                                    <span>
-                                      {member.phone}
-                                      {member.city ? ` · ${member.city}` : ""}
-                                      {member.gender ? ` · ${member.gender}` : ""}
-                                      {member.age ? ` (${member.age})` : ""}
+                                  <div className="group-member-wrap">
+                                    <span className="quotes-avatar" aria-hidden="true">
+                                      {getInitials(member.name)}
                                     </span>
-                                    <div className="group-member-tags">
-                                      {member.bookingId && (
-                                        <span className="booking-code">
-                                          {member.bookingId}
-                                        </span>
-                                      )}
-                                      {member.notes && (
-                                        <span className="group-member-note">
-                                          {member.notes}
-                                        </span>
-                                      )}
+                                    <div className="group-member-cell">
+                                      <strong>{member.name}</strong>
+                                      <span>
+                                        {member.phone}
+                                        {member.city ? ` · ${member.city}` : ""}
+                                        {member.gender ? ` · ${member.gender}` : ""}
+                                        {member.age ? ` (${member.age})` : ""}
+                                      </span>
+                                      <div className="group-member-tags">
+                                        {member.bookingId && (
+                                          <span className="quotes-code-pill">
+                                            {member.bookingId}
+                                          </span>
+                                        )}
+                                        {member.notes && (
+                                          <span className="group-member-note">{member.notes}</span>
+                                        )}
+                                      </div>
                                     </div>
                                   </div>
                                 </td>
@@ -607,14 +715,25 @@ export function StrangersTripsModule({
                                   </div>
                                 </td>
                                 <td>
-                                  <div className="group-money-cell">
-                                    <strong>{formatCurrency(member.paidAmount)}</strong>
-                                    <span>
-                                      of {formatCurrency(member.totalAmount)}
-                                      {due > 0
-                                        ? ` · Due ${formatCurrency(due)}`
-                                        : " · Settled"}
-                                    </span>
+                                  <div className="bookings-settlement-cell">
+                                    <div className="bookings-settlement-row">
+                                      <span className="payment-cell">
+                                        {formatCurrency(member.paidAmount)}
+                                      </span>
+                                      <span
+                                        className={
+                                          due > 0 ? "bookings-due-text" : "bookings-settled-text"
+                                        }
+                                      >
+                                        {due > 0 ? `${formatCurrency(due)} due` : "Settled"}
+                                      </span>
+                                    </div>
+                                    <div className="bookings-pay-track" aria-hidden="true">
+                                      <span
+                                        data-settled={due === 0}
+                                        style={{ width: `${paidPct}%` }}
+                                      />
+                                    </div>
                                   </div>
                                 </td>
                                 <td>
@@ -644,9 +763,7 @@ export function StrangersTripsModule({
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        onClick={() =>
-                                          onCollectMemberPayment(selectedTrip, member)
-                                        }
+                                        onClick={() => onCollectMemberPayment(selectedTrip, member)}
                                       >
                                         Pay
                                       </Button>
@@ -720,8 +837,8 @@ export function StrangersTripsModule({
                         <li>
                           <span>Solo vs Small Groups</span>
                           <strong>
-                            {selectedStats.soloJoinCount} solo ·{" "}
-                            {selectedStats.groupJoinCount} groups
+                            {selectedStats.soloJoinCount} solo · {selectedStats.groupJoinCount}{" "}
+                            groups
                           </strong>
                         </li>
                       </ul>
@@ -763,9 +880,7 @@ export function StrangersTripsModule({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() =>
-                        setCustomInviteDraft(buildGroupTripAnnouncement(selectedTrip))
-                      }
+                      onClick={() => setCustomInviteDraft(buildGroupTripAnnouncement(selectedTrip))}
                     >
                       Refresh Live Seats
                     </Button>

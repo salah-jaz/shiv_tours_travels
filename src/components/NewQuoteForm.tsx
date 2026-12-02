@@ -1,13 +1,18 @@
-import { Check, Globe2, Send, Sparkles } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Globe2,
+  Send,
+  Sparkles,
+  User,
+  WalletCards,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Customer, Lead, QuoteStatus, TravelPackage } from "@/lib/travel-data";
-import {
-  formatCurrency,
-  packagePriceMultiplier,
-  packageUnitCost,
-} from "@/lib/travel-finance";
+import { formatCurrency, packagePriceMultiplier, packageUnitCost } from "@/lib/travel-finance";
 
 export type NewPackageQuotePayload = {
   packageId?: string;
@@ -73,9 +78,7 @@ export function NewQuoteForm({
     ...packages.filter((item) => item.status !== "Published"),
   ];
 
-  const initialLead = initialLeadId
-    ? leads.find((item) => item.id === initialLeadId)
-    : undefined;
+  const initialLead = initialLeadId ? leads.find((item) => item.id === initialLeadId) : undefined;
 
   const resolvedInitialPackageId = initialPackageId || initialLead?.packageId || "";
   const initialPackage = resolvedInitialPackageId
@@ -95,8 +98,7 @@ export function NewQuoteForm({
     initialPackage?.country ?? initialLead?.destination ?? "",
   );
   const [tripTitle, setTripTitle] = useState(
-    initialPackage?.title ??
-      (initialLead?.destination ? `Trip to ${initialLead.destination}` : ""),
+    initialPackage?.title ?? (initialLead?.destination ? `Trip to ${initialLead.destination}` : ""),
   );
   const [travelDate, setTravelDate] = useState(initialTravelDate || defaultTravelDate);
   const [travellers, setTravellers] = useState(String(initialPax));
@@ -111,12 +113,18 @@ export function NewQuoteForm({
     initialPackage ? String(packageUnitCost(initialPackage) * initialPkgMultiplier) : "0",
   );
   const [notes, setNotes] = useState(initialLead?.notes ?? "");
+  const [showContactFields, setShowContactFields] = useState(() =>
+    Boolean(initialLead && (initialLead.email?.trim() || initialLead.phone?.trim())),
+  );
 
   const activePackage = packageId ? packages.find((item) => item.id === packageId) : undefined;
   const paxCount = Math.max(1, Number(travellers) || 1);
   const numericSell = Math.max(0, Number(sellingPrice) || 0);
   const numericCost = Math.max(0, Number(costTotal) || 0);
   const estimatedMargin = numericSell - numericCost;
+  const marginPct = numericSell > 0 ? Math.round((estimatedMargin / numericSell) * 100) : 0;
+  const costSharePct =
+    numericSell > 0 ? Math.max(0, Math.min(100, Math.round((numericCost / numericSell) * 100))) : 0;
 
   const openLeads = leads.filter(
     (lead) => lead.status !== "Won" && lead.status !== "Lost" && !lead.quoteId,
@@ -222,9 +230,41 @@ export function NewQuoteForm({
   });
 
   return (
-    <form className="modal-form-grid" onSubmit={handleSubmit}>
+    <form className="modal-form-grid lead-adv-form quote-adv-form" onSubmit={handleSubmit}>
+      <div className="lead-form-summary" aria-label="Quote proposal preview">
+        <div className="lead-form-summary-main">
+          <span className="lead-summary-kicker">
+            {initialLead
+              ? `Quotation for ${initialLead.id} · ${initialLead.name}`
+              : activePackage
+                ? `Package Quote · ${activePackage.id}`
+                : "New Proposal Brief"}
+          </span>
+          <strong className="lead-summary-title">
+            {tripTitle.trim() ||
+              (destination.trim() ? `Trip to ${destination.trim()}` : "Select package or route")}
+          </strong>
+          <span className="lead-summary-meta">
+            {customerName.trim() || "Client TBD"} · {destination.trim() || "Destination TBD"} ·{" "}
+            {paxCount} traveller{paxCount === 1 ? "" : "s"}
+            {travelDate ? ` · ${travelDate}` : ""}
+          </span>
+        </div>
+        <div className="lead-form-summary-badges">
+          {numericSell > 0 && (
+            <span className="quotes-margin-pct">
+              {marginPct}% margin ({formatCurrency(estimatedMargin)})
+            </span>
+          )}
+          <div className="lead-summary-budget">
+            <span>Selling Price</span>
+            <strong>{numericSell > 0 ? formatCurrency(numericSell) : "₹0"}</strong>
+          </div>
+        </div>
+      </div>
+
       {initialLead && (
-        <div className="pipeline-context" role="status">
+        <div className="pipeline-context quote-lead-notice" role="status">
           <span>
             Quotation for{" "}
             <strong>
@@ -234,6 +274,7 @@ export function NewQuoteForm({
           <span>Lead moves to In progress after quote creation</span>
         </div>
       )}
+
       <div className="wizard-steps quote-mode-switch" role="group" aria-label="Quote creation mode">
         <button type="button" className="wizard-step" data-active="true">
           <span className="wizard-step-num">
@@ -245,9 +286,7 @@ export function NewQuoteForm({
           type="button"
           className="wizard-step"
           data-active="false"
-          onClick={() =>
-            onOpenTripBuilder(initialLead ? buildTripBuilderPrefill() : undefined)
-          }
+          onClick={() => onOpenTripBuilder(initialLead ? buildTripBuilderPrefill() : undefined)}
         >
           <span className="wizard-step-num">
             <Sparkles size={13} />
@@ -256,212 +295,293 @@ export function NewQuoteForm({
         </button>
       </div>
 
-      <div className="view-detail-section">
-        <span className="eyebrow">01 · Existing Package</span>
-        {orderedPackages.length > 0 ? (
-          <div className="wizard-package-grid">
-            {orderedPackages.map((pkg) => {
-              const basisLabel =
-                pkg.pricingBasis === "Per Group"
-                  ? "group"
-                  : pkg.pricingBasis === "Per Couple"
-                    ? "couple"
-                    : "person";
-              return (
-                <button
-                  key={pkg.id}
-                  type="button"
-                  className="wizard-package"
-                  data-active={packageId === pkg.id}
-                  onClick={() => selectPackage(pkg)}
-                >
-                  <img src={pkg.image} alt="" />
-                  <span>
-                    <strong>{pkg.title}</strong>
-                    <span className="person-subline">
-                      {pkg.country} · {pkg.nights}N · {pkg.status}
-                    </span>
-                    <span className="wizard-package-price">
-                      {formatCurrency(pkg.price)} / {basisLabel}
-                    </span>
+      <div className="lead-form-layout">
+        <div className="lead-form-col">
+          <section className="lead-form-section">
+            <div className="lead-section-head">
+              <div className="lead-section-title">
+                <span className="lead-step-badge" aria-hidden="true">
+                  1
+                </span>
+                <div>
+                  <span className="lead-section-eyebrow">
+                    <Globe2 size={13} /> Existing Package
                   </span>
-                  {packageId === pkg.id && (
-                    <span className="wizard-package-check" aria-hidden="true">
-                      <Check size={12} />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="empty-state">
-            No packages in catalogue yet. Switch to Custom Trip Builder or enter details below.
-          </div>
-        )}
-      </div>
+                  <p className="lead-section-sub">Pick a pre-priced tour or customize below</p>
+                </div>
+              </div>
+              {activePackage && (
+                <span className="lead-pax-pill">{activePackage.nights}N selected</span>
+              )}
+            </div>
 
-      {(customers.length > 0 || openLeads.length > 0) && (
-        <div className="view-detail-section">
-          <span className="eyebrow">02 · Quick Pick Client or Open Lead</span>
-          <div className="quick-clients">
-            {customers.slice(0, 5).map((customer) => (
+            {orderedPackages.length > 0 ? (
+              <div className="wizard-package-grid quote-package-grid">
+                {orderedPackages.map((pkg) => {
+                  const basisLabel =
+                    pkg.pricingBasis === "Per Group"
+                      ? "group"
+                      : pkg.pricingBasis === "Per Couple"
+                        ? "couple"
+                        : "person";
+                  return (
+                    <button
+                      key={pkg.id}
+                      type="button"
+                      className="wizard-package"
+                      data-active={packageId === pkg.id}
+                      onClick={() => selectPackage(pkg)}
+                    >
+                      <img src={pkg.image} alt="" />
+                      <span>
+                        <strong>{pkg.title}</strong>
+                        <span className="person-subline">
+                          {pkg.country} · {pkg.nights}N · {pkg.status}
+                        </span>
+                        <span className="wizard-package-price">
+                          {formatCurrency(pkg.price)} / {basisLabel}
+                        </span>
+                      </span>
+                      {packageId === pkg.id && (
+                        <span className="wizard-package-check" aria-hidden="true">
+                          <Check size={12} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty-state">
+                No packages in catalogue yet. Switch to Custom Trip Builder or enter details below.
+              </div>
+            )}
+          </section>
+
+          <section className="lead-form-section">
+            <div className="lead-section-head">
+              <div className="lead-section-title">
+                <span className="lead-step-badge" aria-hidden="true">
+                  2
+                </span>
+                <div>
+                  <span className="lead-section-eyebrow">
+                    <User size={13} /> Client &amp; Trip Details
+                  </span>
+                  <p className="lead-section-sub">Quick pick client or fill trip details</p>
+                </div>
+              </div>
               <button
-                key={customer.id}
                 type="button"
-                className="quick-client-chip"
-                data-active={customerName === customer.name && !leadId}
-                onClick={() => selectCustomer(customer)}
+                className="lead-drawer-toggle"
+                aria-expanded={showContactFields}
+                onClick={() => setShowContactFields((prev) => !prev)}
               >
-                {customer.name}
+                <span>{showContactFields ? "Hide contact" : "+ Email & Phone"}</span>
+                {showContactFields ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
               </button>
-            ))}
-            {openLeads.slice(0, 4).map((lead) => (
-              <button
-                key={lead.id}
-                type="button"
-                className="quick-client-chip"
-                data-active={leadId === lead.id}
-                onClick={() => selectOpenLead(lead)}
-              >
-                {lead.id} · {lead.name}
-              </button>
-            ))}
-          </div>
+            </div>
+
+            {(customers.length > 0 || openLeads.length > 0) && (
+              <div className="lead-subpanel">
+                <span className="lead-subpanel-label">Quick Pick Client or Open Lead</span>
+                <div className="quick-clients">
+                  {customers.slice(0, 5).map((customer) => (
+                    <button
+                      key={customer.id}
+                      type="button"
+                      className="quick-client-chip"
+                      data-active={customerName === customer.name && !leadId}
+                      onClick={() => selectCustomer(customer)}
+                    >
+                      {customer.name}
+                    </button>
+                  ))}
+                  {openLeads.slice(0, 4).map((lead) => (
+                    <button
+                      key={lead.id}
+                      type="button"
+                      className="quick-client-chip"
+                      data-active={leadId === lead.id}
+                      onClick={() => selectOpenLead(lead)}
+                    >
+                      {lead.id} · {lead.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="lead-grid-2">
+              <label className="field-label">
+                Client Name
+                <input
+                  className="field-control"
+                  required
+                  value={customerName}
+                  onChange={(event) => {
+                    setCustomerName(event.target.value);
+                    if (leadId && !initialLeadId) setLeadId("");
+                  }}
+                  placeholder="e.g. Mohamed"
+                />
+              </label>
+              <label className="field-label">
+                Destination
+                <input
+                  className="field-control"
+                  list="package-destination-options"
+                  required
+                  value={destination}
+                  onChange={(event) => {
+                    setDestination(event.target.value);
+                    if (packageId) setPackageId("");
+                  }}
+                  placeholder="Select or enter destination"
+                />
+                <datalist id="package-destination-options">
+                  {destinationSuggestions.map((option) => (
+                    <option key={option} value={option} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="field-label">
+                Trip Title
+                <input
+                  className="field-control"
+                  value={tripTitle}
+                  onChange={(event) => setTripTitle(event.target.value)}
+                  placeholder="e.g. Bali Heritage Escape"
+                />
+              </label>
+              <div className="lead-grid-2">
+                <label className="field-label">
+                  Travel Date
+                  <input
+                    className="field-control"
+                    type="date"
+                    value={travelDate}
+                    onChange={(event) => setTravelDate(event.target.value)}
+                  />
+                </label>
+                <label className="field-label">
+                  Travellers
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={travellers}
+                    onChange={(event) => handleTravellersChange(event.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {showContactFields && (
+              <div className="lead-subpanel lead-grid-2">
+                <label className="field-label">
+                  Client Email
+                  <input
+                    className="field-control"
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="client@email.com"
+                  />
+                </label>
+                <label className="field-label">
+                  Client Phone
+                  <input
+                    className="field-control"
+                    value={phone}
+                    onChange={(event) => setPhone(event.target.value)}
+                    placeholder="+91 ..."
+                  />
+                </label>
+              </div>
+            )}
+          </section>
         </div>
-      )}
 
-      <div className="form-grid">
-        <label className="field-label">
-          Client Name
-          <input
-            className="field-control"
-            required
-            value={customerName}
-            onChange={(event) => {
-              setCustomerName(event.target.value);
-              if (leadId && !initialLeadId) setLeadId("");
-            }}
-            placeholder="e.g. Mohamed"
-          />
-        </label>
-        <label className="field-label">
-          Client Email
-          <input
-            className="field-control"
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="client@email.com"
-          />
-        </label>
-        <label className="field-label">
-          Client Phone
-          <input
-            className="field-control"
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-            placeholder="+91 ..."
-          />
-        </label>
-        <label className="field-label">
-          Trip Title
-          <input
-            className="field-control"
-            value={tripTitle}
-            onChange={(event) => setTripTitle(event.target.value)}
-            placeholder="e.g. Bali Heritage Escape"
-          />
-        </label>
-        <label className="field-label">
-          Destination
-          <input
-            className="field-control"
-            list="package-destination-options"
-            required
-            value={destination}
-            onChange={(event) => {
-              setDestination(event.target.value);
-              if (packageId) setPackageId("");
-            }}
-            placeholder="Select or enter destination"
-          />
-          <datalist id="package-destination-options">
-            {destinationSuggestions.map((option) => (
-              <option key={option} value={option} />
-            ))}
-          </datalist>
-        </label>
-        <label className="field-label">
-          Travel Date
-          <input
-            className="field-control"
-            type="date"
-            value={travelDate}
-            onChange={(event) => setTravelDate(event.target.value)}
-          />
-        </label>
-        <label className="field-label">
-          Travellers
-          <input
-            className="field-control"
-            type="number"
-            min={1}
-            max={50}
-            required
-            value={travellers}
-            onChange={(event) => handleTravellersChange(event.target.value)}
-          />
-        </label>
-        <label className="field-label">
-          Selling Price (₹)
-          <input
-            className="field-control"
-            type="number"
-            min={0}
-            required
-            value={sellingPrice}
-            onChange={(event) => setSellingPrice(event.target.value)}
-            placeholder="0"
-          />
-        </label>
-        <label className="field-label">
-          Cost Total (₹)
-          <input
-            className="field-control"
-            type="number"
-            min={0}
-            required
-            value={costTotal}
-            onChange={(event) => setCostTotal(event.target.value)}
-          />
-        </label>
+        <div className="lead-form-col lead-form-aside">
+          <section className="lead-form-section">
+            <div className="lead-section-head">
+              <div className="lead-section-title">
+                <span className="lead-step-badge" aria-hidden="true">
+                  3
+                </span>
+                <div>
+                  <span className="lead-section-eyebrow">
+                    <WalletCards size={13} /> Pricing &amp; Margin
+                  </span>
+                  <p className="lead-section-sub">Commercial breakdown &amp; notes</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="lead-grid-2">
+              <label className="field-label">
+                Selling Price (₹)
+                <input
+                  className="field-control"
+                  type="number"
+                  min={0}
+                  required
+                  value={sellingPrice}
+                  onChange={(event) => setSellingPrice(event.target.value)}
+                  placeholder="0"
+                />
+              </label>
+              <label className="field-label">
+                Cost Total (₹)
+                <input
+                  className="field-control"
+                  type="number"
+                  min={0}
+                  required
+                  value={costTotal}
+                  onChange={(event) => setCostTotal(event.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="quote-margin-card" aria-label="Quote margin summary">
+              <div className="quote-margin-row">
+                <span>Selling</span>
+                <strong>{formatCurrency(numericSell)}</strong>
+              </div>
+              <div className="quote-margin-row">
+                <span>Cost</span>
+                <strong>{formatCurrency(numericCost)}</strong>
+              </div>
+              <div className="quote-margin-row is-total">
+                <span>Margin</span>
+                <strong>
+                  {formatCurrency(estimatedMargin)} ({marginPct}%)
+                </strong>
+              </div>
+              <div className="quotes-cost-track" aria-hidden="true">
+                <span style={{ width: `${costSharePct}%` }} />
+              </div>
+            </div>
+
+            <label className="field-label">
+              Notes
+              <textarea
+                className="field-control lead-notes-field"
+                rows={3}
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                placeholder="Optional inclusions or quote notes"
+              />
+            </label>
+          </section>
+        </div>
       </div>
 
-      <label className="field-label">
-        Notes
-        <textarea
-          className="field-control lead-notes-field"
-          rows={2}
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-          placeholder="Optional inclusions or quote notes"
-        />
-      </label>
-
-      <div className="pipeline-context" aria-label="Quote margin summary">
-        <span>
-          Selling <strong>{formatCurrency(numericSell)}</strong>
-        </span>
-        <span>
-          Cost <strong>{formatCurrency(numericCost)}</strong>
-        </span>
-        <span>
-          Margin <strong>{formatCurrency(estimatedMargin)}</strong>
-        </span>
-      </div>
-
-      <div className="modal-footer">
+      <div className="modal-footer lead-form-footer">
         <Button
           variant="outline"
           type="button"
@@ -469,15 +589,17 @@ export function NewQuoteForm({
         >
           <Sparkles size={14} /> Customize in Trip Builder
         </Button>
-        <Button variant="outline" type="button" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button variant="secondary" type="button" onClick={() => submitQuote("Draft")}>
-          Save Draft
-        </Button>
-        <Button className="button-hero" type="submit">
-          <Send size={14} /> Send Quote
-        </Button>
+        <div className="lead-footer-actions">
+          <Button variant="outline" type="button" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant="secondary" type="button" onClick={() => submitQuote("Draft")}>
+            Save Draft
+          </Button>
+          <Button className="button-hero" type="submit">
+            <Send size={14} /> Send Quote
+          </Button>
+        </div>
       </div>
     </form>
   );
