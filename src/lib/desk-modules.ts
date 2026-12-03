@@ -10,7 +10,8 @@ export type Section =
   | "Quotes"
   | "Vendors"
   | "Finance"
-  | "Reports";
+  | "Reports"
+  | "Users";
 
 export type DeskModuleSlug =
   | "overview"
@@ -24,7 +25,8 @@ export type DeskModuleSlug =
   | "destinations"
   | "vendors"
   | "finance"
-  | "reports";
+  | "reports"
+  | "users";
 
 export type DeskRoutePath =
   | "/"
@@ -38,7 +40,8 @@ export type DeskRoutePath =
   | "/destinations"
   | "/vendors"
   | "/finance"
-  | "/reports";
+  | "/reports"
+  | "/users";
 
 export type DeskModuleMeta = {
   section: Section;
@@ -46,7 +49,7 @@ export type DeskModuleMeta = {
   path: DeskRoutePath;
   apiPath: `/${DeskModuleSlug}`;
   shortLabel: string;
-  group: "Desk" | "Tools";
+  group: "Desk" | "Tools" | "Admin";
   title: string;
   description: string;
 };
@@ -173,7 +176,53 @@ export const DESK_MODULES: readonly DeskModuleMeta[] = [
     title: "Reports · SHIV Travel Desk",
     description: "Revenue, margin, conversion, and supplier performance reporting.",
   },
+  {
+    section: "Users",
+    slug: "users",
+    path: "/users",
+    apiPath: "/users",
+    shortLabel: "Users",
+    group: "Admin",
+    title: "Users & Access · SHIV Travel Desk",
+    description: "Create staff accounts, configure visible modules, and manage team permissions.",
+  },
 ] as const;
+
+export const ASSIGNABLE_DESK_MODULES: readonly DeskModuleMeta[] = DESK_MODULES.filter(
+  (mod) => mod.section !== "Users",
+);
+
+export const MODULE_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  modules: Section[];
+}> = [
+  {
+    id: "sales_agent",
+    label: "Sales Agent",
+    modules: ["Overview", "Leads", "Quotes", "Customers", "Bookings"],
+  },
+  {
+    id: "lead_exec",
+    label: "Lead Executive",
+    modules: ["Overview", "Leads", "Travel Packages", "Destinations"],
+  },
+  {
+    id: "operations",
+    label: "Operations & DMC",
+    modules: ["Overview", "Bookings", "Strangers Trips", "Vendors", "Travel Packages", "Destinations"],
+  },
+  {
+    id: "finance_desk",
+    label: "Finance & Reports",
+    modules: ["Overview", "Bookings", "Finance", "Reports"],
+  },
+  {
+    id: "full_access",
+    label: "All Modules",
+    modules: ASSIGNABLE_DESK_MODULES.map((mod) => mod.section),
+  },
+];
 
 const MODULE_BY_SECTION = new Map<Section, DeskModuleMeta>(
   DESK_MODULES.map((mod) => [mod.section, mod]),

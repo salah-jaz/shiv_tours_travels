@@ -10,13 +10,16 @@ import {
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { ClientSelectField } from "@/components/ClientSelectField";
 import { Button } from "@/components/ui/button";
+import { normalizePhoneDigits } from "@/lib/customer-documents";
 import type { Customer, Lead, QuoteStatus, TravelPackage } from "@/lib/travel-data";
 import { formatCurrency, packagePriceMultiplier, packageUnitCost } from "@/lib/travel-finance";
 
 export type NewPackageQuotePayload = {
   packageId?: string;
   leadId?: string;
+  customerId?: string;
   customerName: string;
   email: string;
   phone: string;
@@ -32,6 +35,7 @@ export type NewPackageQuotePayload = {
 
 export type TripBuilderPrefill = {
   leadId?: string;
+  customerId?: string;
   packageId?: string;
   customerName?: string;
   email?: string;
@@ -51,8 +55,16 @@ type NewQuoteFormProps = {
   defaultTravelDate: string;
   initialPackageId?: string | undefined;
   initialLeadId?: string | undefined;
+  initialCustomer?: {
+    id?: string | undefined;
+    name: string;
+    email?: string | undefined;
+    phone?: string | undefined;
+  } | undefined;
   initialTravelDate?: string | undefined;
+  moveLeadOnSend?: boolean | undefined;
   onSaveQuote: (payload: NewPackageQuotePayload) => void;
+  onCreateCustomer: (customer: Customer) => void;
   onOpenTripBuilder: (prefill?: TripBuilderPrefill) => void;
   onNotify: (message: string) => void;
   onCancel: () => void;
@@ -67,8 +79,11 @@ export function NewQuoteForm({
   defaultTravelDate,
   initialPackageId,
   initialLeadId,
+  initialCustomer,
   initialTravelDate,
+  moveLeadOnSend = false,
   onSaveQuote,
+  onCreateCustomer,
   onOpenTripBuilder,
   onNotify,
   onCancel,
@@ -91,9 +106,14 @@ export function NewQuoteForm({
 
   const [packageId, setPackageId] = useState(initialPackage?.id ?? "");
   const [leadId, setLeadId] = useState(initialLead?.id ?? "");
-  const [customerName, setCustomerName] = useState(initialLead?.name ?? "");
-  const [email, setEmail] = useState(initialLead?.email ?? "");
-  const [phone, setPhone] = useState(initialLead?.phone ?? "");
+  const [customerId, setCustomerId] = useState(
+    initialLead?.customerId ?? initialCustomer?.id ?? "",
+  );
+  const [customerName, setCustomerName] = useState(
+    initialLead?.name ?? initialCustomer?.name ?? "",
+  );
+  const [email, setEmail] = useState(initialLead?.email ?? initialCustomer?.email ?? "");
+  const [phone, setPhone] = useState(initialLead?.phone ?? initialCustomer?.phone ?? "");
   const [destination, setDestination] = useState(
     initialPackage?.country ?? initialLead?.destination ?? "",
   );
@@ -114,7 +134,10 @@ export function NewQuoteForm({
   );
   const [notes, setNotes] = useState(initialLead?.notes ?? "");
   const [showContactFields, setShowContactFields] = useState(() =>
-    Boolean(initialLead && (initialLead.email?.trim() || initialLead.phone?.trim())),
+    Boolean(
+      (initialLead && (initialLead.email?.trim() || initialLead.phone?.trim())) ||
+        (initialCustomer && (initialCustomer.email?.trim() || initialCustomer.phone?.trim())),
+    ),
   );
 
   const activePackage = packageId ? packages.find((item) => item.id === packageId) : undefined;
@@ -125,10 +148,6 @@ export function NewQuoteForm({
   const marginPct = numericSell > 0 ? Math.round((estimatedMargin / numericSell) * 100) : 0;
   const costSharePct =
     numericSell > 0 ? Math.max(0, Math.min(100, Math.round((numericCost / numericSell) * 100))) : 0;
-
-  const openLeads = leads.filter(
-    (lead) => lead.status !== "Won" && lead.status !== "Lost" && !lead.quoteId,
-  );
 
   const selectPackage = (pkg: TravelPackage) => {
     const multiplier = packagePriceMultiplier(pkg.pricingBasis, paxCount);
@@ -150,40 +169,51 @@ export function NewQuoteForm({
     setCostTotal(String(unitCost * multiplier));
   };
 
+  const findOpenLeadsForClient = (params: {
+    id?: string;
+    name?: string;
+    phone?: string;
+    email?: string;
+  }) => {
+    const cleanName = (params.name ?? "").trim().toLowerCase();
+    const cleanEmail = (params.email ?? "").trim().toLowerCase();
+    const phoneDigits = normalizePhoneDigits(params.phone);
+    return leads.filter((lead) => {
+      if (lead.status === "Won" || lead.status === "Lost") return false;
+      if (params.id && lead.customerId === params.id) return true;
+      const leadPhone = normalizePhoneDigits(lead.phone);
+      if (phoneDigits.length >= 7 && leadPhone === phoneDigits) return true;
+      if (cleanEmail && lead.email.trim().toLowerCase() === cleanEmail) return true;
+      if (cleanName && lead.name.trim().toLowerCase() === cleanName) return true;
+      return false;
+    });
+  };
+
+  const clientOpenLeads = findOpenLeadsForClient({
+    ...(customerId ? { id: customerId } : {}),
+    name: customerName,
+    phone,
+    email,
+  });
+
   const selectCustomer = (customer: Customer) => {
+    setCustomerId(customer.id);
     setCustomerName(customer.name);
     setEmail(customer.email);
     setPhone(customer.phone);
-    setLeadId("");
-  };
-
-  const selectOpenLead = (lead: Lead) => {
-    setLeadId(lead.id);
-    setCustomerName(lead.name);
-    setEmail(lead.email);
-    setPhone(lead.phone);
-    setTravellers(String(Math.max(1, lead.travellers || 1)));
-    if (lead.packageId) {
-      const linkedPkg = packages.find((item) => item.id === lead.packageId);
-      if (linkedPkg) {
-        const multiplier = packagePriceMultiplier(
-          linkedPkg.pricingBasis,
-          Math.max(1, lead.travellers || 1),
-        );
-        setPackageId(linkedPkg.id);
-        setDestination(linkedPkg.country);
-        setTripTitle(linkedPkg.title);
-        setSellingPrice(String(linkedPkg.price * multiplier));
-        setCostTotal(String(packageUnitCost(linkedPkg) * multiplier));
-        return;
-      }
+    if (customer.email.trim() || customer.phone.trim()) {
+      setShowContactFields(true);
     }
-    if (!packageId && lead.destination) {
-      setDestination(lead.destination);
-      if (!tripTitle) setTripTitle(`Trip to ${lead.destination}`);
-    }
-    if (!sellingPrice && lead.budget > 0) {
-      setSellingPrice(String(lead.budget));
+    const matchingOpenLeads = findOpenLeadsForClient({
+      id: customer.id,
+      name: customer.name,
+      phone: customer.phone,
+      email: customer.email,
+    });
+    if (matchingOpenLeads.length > 0) {
+      setLeadId(matchingOpenLeads[0]!.id);
+    } else {
+      setLeadId("");
     }
   };
 
@@ -197,6 +227,7 @@ export function NewQuoteForm({
     onSaveQuote({
       ...(packageId ? { packageId } : {}),
       ...(leadId ? { leadId } : {}),
+      ...(customerId ? { customerId } : {}),
       customerName: cleanName,
       email: email.trim(),
       phone: phone.trim(),
@@ -218,6 +249,7 @@ export function NewQuoteForm({
 
   const buildTripBuilderPrefill = (): TripBuilderPrefill => ({
     ...(leadId ? { leadId } : {}),
+    ...(customerId ? { customerId } : {}),
     ...(packageId ? { packageId } : {}),
     ...(customerName.trim() ? { customerName: customerName.trim() } : {}),
     ...(email.trim() ? { email: email.trim() } : {}),
@@ -271,7 +303,11 @@ export function NewQuoteForm({
               {initialLead.id} · {initialLead.name}
             </strong>
           </span>
-          <span>Lead moves to In progress after quote creation</span>
+          <span>
+            {moveLeadOnSend
+              ? "Lead moves to Proposal sent after quote creation"
+              : `Linked to ${initialLead.id} · Lead stays ${initialLead.status}`}
+          </span>
         </div>
       )}
 
@@ -368,7 +404,7 @@ export function NewQuoteForm({
                   <span className="lead-section-eyebrow">
                     <User size={13} /> Client &amp; Trip Details
                   </span>
-                  <p className="lead-section-sub">Quick pick client or fill trip details</p>
+                  <p className="lead-section-sub">Select an existing client or add a new one</p>
                 </div>
               </div>
               <button
@@ -382,50 +418,22 @@ export function NewQuoteForm({
               </button>
             </div>
 
-            {(customers.length > 0 || openLeads.length > 0) && (
-              <div className="lead-subpanel">
-                <span className="lead-subpanel-label">Quick Pick Client or Open Lead</span>
-                <div className="quick-clients">
-                  {customers.slice(0, 5).map((customer) => (
-                    <button
-                      key={customer.id}
-                      type="button"
-                      className="quick-client-chip"
-                      data-active={customerName === customer.name && !leadId}
-                      onClick={() => selectCustomer(customer)}
-                    >
-                      {customer.name}
-                    </button>
-                  ))}
-                  {openLeads.slice(0, 4).map((lead) => (
-                    <button
-                      key={lead.id}
-                      type="button"
-                      className="quick-client-chip"
-                      data-active={leadId === lead.id}
-                      onClick={() => selectOpenLead(lead)}
-                    >
-                      {lead.id} · {lead.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             <div className="lead-grid-2">
-              <label className="field-label">
-                Client Name
-                <input
-                  className="field-control"
-                  required
-                  value={customerName}
-                  onChange={(event) => {
-                    setCustomerName(event.target.value);
-                    if (leadId && !initialLeadId) setLeadId("");
-                  }}
-                  placeholder="e.g. Mohamed"
-                />
-              </label>
+              <ClientSelectField
+                label="Client Name"
+                value={customerName}
+                onChangeValue={(nextName) => {
+                  setCustomerName(nextName);
+                  if (!initialCustomer) setCustomerId("");
+                  if (leadId && !initialLeadId) setLeadId("");
+                }}
+                onSelectCustomer={selectCustomer}
+                customers={customers}
+                onCreateCustomer={onCreateCustomer}
+                onNotify={onNotify}
+                placeholder="Search or select client..."
+                required
+              />
               <label className="field-label">
                 Destination
                 <input
@@ -478,6 +486,27 @@ export function NewQuoteForm({
                 </label>
               </div>
             </div>
+
+            {clientOpenLeads.length > 0 && (
+              <div className="lead-subpanel">
+                <label className="field-label">
+                  Trip Batch / Enquiry
+                  <select
+                    className="field-control"
+                    value={leadId}
+                    onChange={(event) => setLeadId(event.target.value)}
+                  >
+                    {clientOpenLeads.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.id} · {item.destination}
+                        {item.travelDate ? ` (${item.travelDate})` : ""} · {item.status}
+                      </option>
+                    ))}
+                    <option value="">+ Start new trip enquiry (new batch)</option>
+                  </select>
+                </label>
+              </div>
+            )}
 
             {showContactFields && (
               <div className="lead-subpanel lead-grid-2">

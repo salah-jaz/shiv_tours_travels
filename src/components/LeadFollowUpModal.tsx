@@ -18,6 +18,7 @@ import {
   buildTelUrl,
   buildWhatsAppFollowUpUrl,
   getFollowUpUrgency,
+  getPipelineColumn,
 } from "@/lib/lead-utils";
 import type {
   Lead,
@@ -257,10 +258,8 @@ export function LeadFollowUpModal({
               onChange={(event) => {
                 const val = event.target.value as LeadFollowUpOutcome;
                 setOutcome(val);
-                if (val === "Quote Shared" && nextStatus !== "Won" && nextStatus !== "Lost") {
+                if (val === "Quote Shared" && getPipelineColumn(nextStatus) === "Proposal sent") {
                   setNextStatus("Proposal sent");
-                } else if (val === "Interested" && (nextStatus === "New" || nextStatus === "Contacted")) {
-                  setNextStatus("Qualified");
                 } else if (val === "Confirmed / Ready to Book") {
                   setNextStatus("Won");
                   setNextDate("");

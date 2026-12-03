@@ -1,3 +1,6 @@
+import type { ExpenseBreakdown } from "@/lib/travel-finance";
+import type { ItineraryDay } from "@/lib/travel-itinerary";
+
 export type Destination = {
   country: string;
   city: string;
@@ -68,6 +71,7 @@ export type TravelPackage = {
   customExpenses?: PackageCustomExpense[];
   costTotal?: number;
   notes?: string;
+  itinerary?: ItineraryDay[];
 };
 
 export type BookingStatus =
@@ -155,6 +159,7 @@ export type Booking = {
   memberIds?: string[];
   requiredDocs?: string[];
   closedAt?: string;
+  createdByUserId?: string;
 };
 
 export type Vendor = {
@@ -269,6 +274,8 @@ export type Lead = {
   source: LeadSource;
   priority?: LeadPriority;
   assignedTo?: string;
+  assignedUserId?: string;
+  createdByUserId?: string;
   status: LeadStatus;
   lostReason?: string;
   notes: string;
@@ -282,7 +289,7 @@ export type Lead = {
   customerId?: string;
 };
 
-export type QuoteStatus = "Draft" | "Sent" | "Accepted" | "Declined";
+export type QuoteStatus = "Draft" | "Sent" | "Interested" | "Accepted" | "Declined";
 
 export type Quote = {
   id: string;
@@ -300,6 +307,11 @@ export type Quote = {
   notes: string;
   createdAt: string;
   bookingId?: string;
+  vendorId?: string;
+  serviceCharge?: number;
+  expenseBreakdown?: ExpenseBreakdown;
+  itinerary?: ItineraryDay[];
+  createdByUserId?: string;
 };
 
 export type PaymentMethod = "UPI" | "Bank transfer" | "Card" | "Cash";

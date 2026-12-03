@@ -764,4 +764,213 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(screen.getByText("Mohamed")).toBeInTheDocument();
     expect(screen.getByText("Asiq")).toBeInTheDocument();
   }, 15000);
+
+  it("removes Quick Pick Client/Open Lead from New Quote and supports searchable client dropdown + quick add client in both Quote and Trip Builder", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // 1. Open Quotes -> New Quote
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
+
+    const newQuotePage = screen.getByRole("region", { name: "New Quote" });
+    expect(
+      within(newQuotePage).queryByText(/Quick Pick Client or Open Lead/i),
+    ).not.toBeInTheDocument();
+
+    // Focus Client Name to open searchable dropdown showing existing clients
+    const quoteClientInput = within(newQuotePage).getByLabelText("Client Name");
+    fireEvent.focus(quoteClientInput);
+    const quoteListbox = within(newQuotePage).getByRole("listbox", {
+      name: "Existing clients",
+    });
+    expect(within(quoteListbox).getByRole("option", { name: /Asiq Rahman/i })).toBeInTheDocument();
+
+    // Search filters client list and selecting fills email & phone
+    fireEvent.change(quoteClientInput, { target: { value: "Asiq" } });
+    fireEvent.click(within(quoteListbox).getByRole("option", { name: /Asiq Rahman/i }));
+    expect(quoteClientInput).toHaveValue("Asiq Rahman");
+    expect(within(newQuotePage).getByLabelText("Client Email")).toHaveValue("asiq@example.com");
+    expect(within(newQuotePage).getByLabelText("Client Phone")).toHaveValue("+91 98765 43210");
+
+    // Click "+" to open Quick Add Client popup and create a new client
+    fireEvent.click(within(newQuotePage).getByRole("button", { name: "Quick add client" }));
+    const quickAddModal = screen.getByRole("dialog", { name: "Quick Add Client" });
+    fireEvent.change(within(quickAddModal).getByLabelText("Client Name"), {
+      target: { value: "Nadia Kapoor" },
+    });
+    fireEvent.change(within(quickAddModal).getByLabelText("Client Phone"), {
+      target: { value: "+91 91111 22222" },
+    });
+    fireEvent.change(within(quickAddModal).getByLabelText("Client Email"), {
+      target: { value: "nadia@example.com" },
+    });
+    fireEvent.click(within(quickAddModal).getByRole("button", { name: /^Add Client$/i }));
+
+    expect(screen.queryByRole("dialog", { name: "Quick Add Client" })).not.toBeInTheDocument();
+    expect(quoteClientInput).toHaveValue("Nadia Kapoor");
+    expect(within(newQuotePage).getByLabelText("Client Email")).toHaveValue("nadia@example.com");
+    expect(within(newQuotePage).getByLabelText("Client Phone")).toHaveValue("+91 91111 22222");
+
+    // 2. Switch to Custom Trip Builder and verify the Name field works identically
+    fireEvent.click(within(newQuotePage).getByRole("button", { name: /Custom Trip Builder/i }));
+
+    const builderNameInput = screen.getByLabelText("Name");
+    fireEvent.focus(builderNameInput);
+    const builderListbox = screen.getByRole("listbox", { name: "Existing clients" });
+    expect(within(builderListbox).getByRole("option", { name: /Asiq Rahman/i })).toBeInTheDocument();
+    expect(within(builderListbox).getByRole("option", { name: /Nadia Kapoor/i })).toBeInTheDocument();
+
+    // Search and select Nadia Kapoor
+    fireEvent.change(builderNameInput, { target: { value: "Nadia" } });
+    expect(
+      within(builderListbox).queryByRole("option", { name: /Asiq Rahman/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(builderListbox).getByRole("option", { name: /Nadia Kapoor/i }));
+    expect(builderNameInput).toHaveValue("Nadia Kapoor");
+    expect(screen.getByLabelText("Client Email")).toHaveValue("nadia@example.com");
+    expect(screen.getByLabelText("Client Phone")).toHaveValue("+91 91111 22222");
+
+    // Quick add another client directly inside Trip Builder
+    fireEvent.click(screen.getByRole("button", { name: "Quick add client" }));
+    const builderQuickAdd = screen.getByRole("dialog", { name: "Quick Add Client" });
+    fireEvent.change(within(builderQuickAdd).getByLabelText("Client Name"), {
+      target: { value: "Vikram Rao" },
+    });
+    fireEvent.change(within(builderQuickAdd).getByLabelText("Client Phone"), {
+      target: { value: "+91 93333 44444" },
+    });
+    fireEvent.change(within(builderQuickAdd).getByLabelText("Client Email"), {
+      target: { value: "vikram@example.com" },
+    });
+    fireEvent.click(within(builderQuickAdd).getByRole("button", { name: /^Add Client$/i }));
+
+    expect(builderNameInput).toHaveValue("Vikram Rao");
+    expect(screen.getByLabelText("Client Email")).toHaveValue("vikram@example.com");
+    expect(screen.getByLabelText("Client Phone")).toHaveValue("+91 93333 44444");
+
+    // Both quick-added clients appear in Clients module
+    fireEvent.click(within(nav).getByRole("button", { name: "Clients" }));
+    expect(screen.getByText("Nadia Kapoor")).toBeInTheDocument();
+    expect(screen.getByText("Vikram Rao")).toBeInTheDocument();
+  }, 15000);
+
+  it("supports Day-by-Day Itinerary when adding, viewing, editing, and quoting a package", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Packages" }));
+
+    // 1. Add a new package with Day-by-Day Itinerary
+    fireEvent.click(screen.getByRole("button", { name: /Create Package/i }));
+    const pkgFormPage = screen.getByRole("region", { name: "Create Turnkey Program" });
+
+    fireEvent.change(within(pkgFormPage).getByLabelText("Title"), {
+      target: { value: "Goa Coastal Escape" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Destination"), {
+      target: { value: "Goa" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Days"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Nights"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Base Rate (₹)"), {
+      target: { value: "28000" },
+    });
+
+    expect(within(pkgFormPage).getByText("Day-by-Day Itinerary")).toBeInTheDocument();
+    expect(within(pkgFormPage).getByText("0 scheduled days")).toBeInTheDocument();
+
+    // Add 2 days
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Add day/i }));
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Add day/i }));
+    expect(within(pkgFormPage).getByText("2 scheduled days")).toBeInTheDocument();
+    expect(within(pkgFormPage).getByText("Day 01")).toBeInTheDocument();
+    expect(within(pkgFormPage).getByText("Day 02")).toBeInTheDocument();
+
+    // Edit Day 01 title, local experience, and slots (add + sort + remove)
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 title"), {
+      target: { value: "Arrival & Beach" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 details"), {
+      target: { value: "Airport pickup and sunset shack dinner" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 10:00 AM activity"), {
+      target: { value: "Airport pickup" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 12:00 PM activity"), {
+      target: { value: "Resort check-in" },
+    });
+
+    const addTimeButtons = within(pkgFormPage).getAllByRole("button", { name: /Add time/i });
+    fireEvent.click(addTimeButtons[0]!);
+    const day01Times = within(pkgFormPage).getAllByLabelText("Day 01 time");
+    expect(day01Times).toHaveLength(3);
+    fireEvent.change(day01Times[2]!, { target: { value: "08:30" } });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 8:30 AM activity"), {
+      target: { value: "Early flight arrival" },
+    });
+
+    // Unsorted slots trigger Sort by time
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Sort by time/i }));
+    expect(
+      within(pkgFormPage).getAllByLabelText("Day 01 time").map((el) => (el as HTMLInputElement).value),
+    ).toEqual(["08:30", "10:00", "12:00"]);
+
+    // Edit Day 02 title & remove one slot
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 02 title"), {
+      target: { value: "Old Goa Heritage" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Day 02 10:00 AM activity"), {
+      target: { value: "Fort Aguada & Basilica tour" },
+    });
+
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Save as Active Program/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Create Turnkey Program" })).not.toBeInTheDocument();
+    });
+
+    // 2. View package -> Day-by-Day Itinerary is rendered
+    fireEvent.click(screen.getByRole("button", { name: "View package Goa Coastal Escape" }));
+    const viewPage = screen.getByRole("region", { name: "Record Details" });
+    expect(within(viewPage).getByText("Day-by-Day Itinerary")).toBeInTheDocument();
+    expect(within(viewPage).getByText("2 scheduled days")).toBeInTheDocument();
+    expect(within(viewPage).getByText(/Arrival & Beach — Airport pickup and sunset shack dinner/)).toBeInTheDocument();
+    expect(within(viewPage).getByText("Early flight arrival")).toBeInTheDocument();
+    expect(within(viewPage).getByText("Fort Aguada & Basilica tour")).toBeInTheDocument();
+
+    // 3. Edit package from Packages -> Day-by-Day Itinerary loads and edits persist
+    fireEvent.click(within(viewPage).getByRole("button", { name: "Back to Packages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit package Goa Coastal Escape" }));
+    const editPage = screen.getByRole("region", { name: "Edit Program Details" });
+    expect(within(editPage).getByText("2 scheduled days")).toBeInTheDocument();
+    expect(within(editPage).getByLabelText("Day 01 title")).toHaveValue("Arrival & Beach");
+
+    // Remove Day 01 -> Day 02 renumbers to Day 01
+    fireEvent.click(within(editPage).getByRole("button", { name: "Remove Day 01" }));
+    expect(within(editPage).getByText("1 scheduled day")).toBeInTheDocument();
+    expect(within(editPage).getByLabelText("Day 01 title")).toHaveValue("Old Goa Heritage");
+
+    fireEvent.click(within(editPage).getByRole("button", { name: /Save Changes/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Edit Program Details" })).not.toBeInTheDocument();
+    });
+
+    // Verify updated itinerary in View
+    fireEvent.click(screen.getByRole("button", { name: "View package Goa Coastal Escape" }));
+    const updatedViewPage = screen.getByRole("region", { name: "Record Details" });
+    expect(within(updatedViewPage).getByText("1 scheduled day")).toBeInTheDocument();
+    expect(within(updatedViewPage).getByText(/Old Goa Heritage/)).toBeInTheDocument();
+    expect(within(updatedViewPage).queryByText("Early flight arrival")).not.toBeInTheDocument();
+  }, 25000);
 });

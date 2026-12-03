@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -10,14 +11,27 @@ import {
   Sparkles,
   Sun,
   User,
+  UserPlus,
   WalletCards,
 } from "lucide-react";
-import { useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+} from "react";
 
+import { ClientSelectField } from "@/components/ClientSelectField";
 import { Button } from "@/components/ui/button";
+import type { DeskUser } from "@/lib/auth-users";
+import { normalizePhoneDigits } from "@/lib/customer-documents";
 import { addDaysToIsoDate } from "@/lib/lead-utils";
 import { formatCurrency } from "@/lib/travel-finance";
 import type {
+  Customer,
   Lead,
   LeadFollowUpChannel,
   LeadPriority,
@@ -27,6 +41,7 @@ import type {
 } from "@/lib/travel-data";
 
 export type LeadFormState = {
+  customerId: string;
   name: string;
   email: string;
   phone: string;
@@ -113,6 +128,7 @@ export const LEAD_PRIORITIES: LeadPriority[] = ["Hot", "Warm", "Cold"];
 export function createEmptyLeadForm(): LeadFormState {
   const todayIso = new Date().toISOString().slice(0, 10);
   return {
+    customerId: "",
     name: "",
     email: "",
     phone: "",
@@ -151,21 +167,39 @@ export function LeadForm({
   form,
   setForm,
   editingLead,
+  hasLinkedQuote = false,
+  hasLinkedBooking = false,
+  customers = [],
+  onCreateCustomer,
+  onNotify,
   packages,
   destinationSuggestions,
   statusOptions,
+  assignableUsers = [],
+  isAdmin = true,
+  currentUserName = "",
   onSubmit,
   onCancel,
 }: {
   form: LeadFormState;
   setForm: Dispatch<SetStateAction<LeadFormState>>;
   editingLead: Lead | null;
+  hasLinkedQuote?: boolean;
+  hasLinkedBooking?: boolean;
+  customers?: Customer[];
+  onCreateCustomer?: (customer: Customer) => void;
+  onNotify?: (message: string) => void;
   packages: TravelPackage[];
   destinationSuggestions: string[];
   statusOptions: LeadStatus[];
+  assignableUsers?: DeskUser[];
+  isAdmin?: boolean;
+  currentUserName?: string;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
+  const phoneInputId = useId();
+  const phoneAutoFilledCustomerIdRef = useRef<string | null>(null);
   const [showContactExtras, setShowContactExtras] = useState(() =>
     Boolean(
       editingLead &&
@@ -174,6 +208,107 @@ export function LeadForm({
   );
   const [showTripExtras, setShowTripExtras] = useState(false);
   const [showDealExtras, setShowDealExtras] = useState(false);
+
+  const normalizedTypedPhone = normalizePhoneDigits(form.phone);
+  const phoneMatchedCustomer = useMemo(() => {
+    if (normalizedTypedPhone.length < 7) return undefined;
+    return customers.find(
+      (customer) => normalizePhoneDigits(customer.phone) === normalizedTypedPhone,
+    );
+  }, [customers, normalizedTypedPhone]);
+
+  const linkedCustomer = useMemo(
+    () => (form.customerId ? customers.find((item) => item.id === form.customerId) : undefined),
+    [customers, form.customerId],
+  );
+
+  const applyMatchedCustomer = (customer: Customer, overridePhone?: string) => {
+    phoneAutoFilledCustomerIdRef.current = customer.id;
+    setForm((current) => ({
+      ...current,
+      customerId: customer.id,
+      name: customer.name,
+      phone: overridePhone ?? (customer.phone || current.phone),
+      email: customer.email || current.email,
+      city: customer.city ?? current.city,
+    }));
+  };
+
+  const handleSelectCustomer = (customer: Customer) => {
+    phoneAutoFilledCustomerIdRef.current = null;
+    setForm((current) => ({
+      ...current,
+      customerId: customer.id,
+      name: customer.name,
+      phone: customer.phone || current.phone,
+      email: customer.email || current.email,
+      city: customer.city ?? current.city,
+    }));
+  };
+
+  const handlePhoneChange = (nextPhone: string) => {
+    const nextDigits = normalizePhoneDigits(nextPhone);
+    const matched =
+      nextDigits.length >= 7
+        ? customers.find((customer) => normalizePhoneDigits(customer.phone) === nextDigits)
+        : undefined;
+
+    if (matched && !editingLead) {
+      const canAutoFill =
+        !form.name.trim() || phoneAutoFilledCustomerIdRef.current !== null;
+      if (canAutoFill) {
+        applyMatchedCustomer(matched, nextPhone);
+        return;
+      }
+    }
+
+    setForm((current) => {
+      const wasPhoneAutoFilled = phoneAutoFilledCustomerIdRef.current !== null;
+      const existingLinked = current.customerId
+        ? customers.find((item) => item.id === current.customerId)
+        : undefined;
+      const stillMatchesLinked = existingLinked
+        ? normalizePhoneDigits(existingLinked.phone) === nextDigits
+        : false;
+
+      if (wasPhoneAutoFilled && !stillMatchesLinked) {
+        phoneAutoFilledCustomerIdRef.current = null;
+        return {
+          ...current,
+          customerId: "",
+          name: "",
+          email: "",
+          city: "",
+          phone: nextPhone,
+        };
+      }
+
+      return {
+        ...current,
+        ...(current.customerId && !stillMatchesLinked && nextDigits.length >= 7
+          ? { customerId: "" }
+          : {}),
+        phone: nextPhone,
+      };
+    });
+  };
+
+  const visibleTopStatusOptions = statusOptions.filter((status) => status !== "Qualified");
+  const needsQuoteForProposalSent = Boolean(
+    editingLead &&
+    !hasLinkedQuote &&
+    (editingLead.status === "New" ||
+      editingLead.status === "Contacted" ||
+      editingLead.status === "Lost") &&
+    (form.status === "Proposal sent" || form.status === "Qualified"),
+  );
+  const needsBookingForWon = Boolean(
+    editingLead &&
+    !hasLinkedBooking &&
+    editingLead.status !== "Won" &&
+    editingLead.status !== "Lost" &&
+    form.status === "Won",
+  );
 
   const totalPax = Math.max(
     1,
@@ -215,28 +350,64 @@ export function LeadForm({
   return (
     <form className="modal-form-grid lead-adv-form" onSubmit={onSubmit}>
       <div className="lead-form-summary" aria-label="Lead inquiry preview">
-        <div className="lead-form-summary-main">
-          <span className="lead-summary-kicker">
-            {editingLead ? `Updating ${editingLead.id}` : "New Inquiry Brief"}
-          </span>
-          <strong className="lead-summary-title">
-            {form.name.trim() || "Unnamed Client"} · {form.destination.trim() || "Destination TBD"}
-          </strong>
-          <span className="lead-summary-meta">
-            {form.tripType} · {form.nights || "4"}N · {totalPax} traveller
-            {totalPax === 1 ? "" : "s"}
-            {form.departureCity.trim() ? ` · From ${form.departureCity.trim()}` : ""}
-          </span>
-        </div>
-        <div className="lead-form-summary-badges">
-          <span className="lead-priority-pill" data-priority={form.priority}>
-            {form.priority}
-          </span>
-          <div className="lead-summary-budget">
-            <span>{form.budgetType}</span>
-            <strong>{budgetNumeric > 0 ? formatCurrency(budgetNumeric) : "Budget TBD"}</strong>
+        <div className="lead-form-summary-top">
+          <div className="lead-form-summary-main">
+            <div className="lead-summary-kicker-row">
+              <span className="lead-summary-kicker">
+                {editingLead ? `Updating ${editingLead.id}` : "New Inquiry Brief"}
+              </span>
+              <span className="lead-priority-pill" data-priority={form.priority}>
+                {form.priority}
+              </span>
+            </div>
+            <strong className="lead-summary-title">
+              {form.name.trim() || "Unnamed Client"} · {form.destination.trim() || "Destination TBD"}
+            </strong>
+            <span className="lead-summary-meta">
+              {form.tripType} · {form.nights || "4"}N · {totalPax} traveller
+              {totalPax === 1 ? "" : "s"}
+              {form.departureCity.trim() ? ` · From ${form.departureCity.trim()}` : ""}
+            </span>
+          </div>
+          <div className="lead-form-summary-badges">
+            <div className="lead-summary-budget">
+              <span>{form.budgetType}</span>
+              <strong>{budgetNumeric > 0 ? formatCurrency(budgetNumeric) : "Budget TBD"}</strong>
+            </div>
           </div>
         </div>
+        {editingLead && (
+          <div className="lead-summary-status-picker" role="group" aria-label="Lead status">
+            <span className="lead-summary-status-label">Status</span>
+            <div className="lead-summary-status-pills">
+              {visibleTopStatusOptions.map((status) => {
+                const isWonDisabled =
+                  status === "Won" &&
+                  (editingLead.status === "New" ||
+                    editingLead.status === "Contacted" ||
+                    editingLead.status === "Lost");
+                const isBackFromWonDisabled =
+                  editingLead.status === "Won" && status !== "Won" && status !== "Lost";
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    className="lead-summary-status-btn"
+                    data-status={status}
+                    data-active={form.status === status}
+                    disabled={isWonDisabled || isBackFromWonDisabled}
+                    onClick={() =>
+                      setForm((current) => ({ ...current, status }))
+                    }
+                  >
+                    <span className="lead-status-dot" aria-hidden="true" />
+                    <span>{status}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="lead-form-layout">
@@ -265,31 +436,68 @@ export function LeadForm({
               </button>
             </div>
             <div className="lead-grid-3">
-              <label className="field-label">
-                Full name
+              <div className="field-label">
+                <div className="field-label-head">
+                  <label htmlFor={phoneInputId}>Phone</label>
+                  <span className="field-required-mark" aria-hidden="true">
+                    *
+                  </span>
+                </div>
                 <input
-                  className="field-control"
-                  required
-                  value={form.name}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, name: event.target.value }))
-                  }
-                  placeholder="Client or couple name"
-                />
-              </label>
-              <label className="field-label">
-                Phone
-                <input
+                  id={phoneInputId}
                   className="field-control"
                   type="tel"
                   required
                   value={form.phone}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, phone: event.target.value }))
-                  }
+                  onChange={(event) => handlePhoneChange(event.target.value)}
                   placeholder="+91 98..."
                 />
-              </label>
+              </div>
+              {onCreateCustomer ? (
+                <ClientSelectField
+                  label="Full name"
+                  value={form.name}
+                  onChangeValue={(nextName) => {
+                    phoneAutoFilledCustomerIdRef.current = null;
+                    setForm((current) => ({
+                      ...current,
+                      name: nextName,
+                      customerId:
+                        linkedCustomer &&
+                        linkedCustomer.name.trim().toLowerCase() === nextName.trim().toLowerCase()
+                          ? current.customerId
+                          : "",
+                    }));
+                  }}
+                  onSelectCustomer={handleSelectCustomer}
+                  customers={customers}
+                  onCreateCustomer={onCreateCustomer}
+                  {...(onNotify ? { onNotify } : {})}
+                  placeholder="Search or enter client name..."
+                  required
+                  showRequiredMark
+                  requireQuickAddPhone
+                  quickAddPrefill={{
+                    name: form.name,
+                    phone: form.phone,
+                    email: form.email,
+                    city: form.city,
+                  }}
+                />
+              ) : (
+                <label className="field-label">
+                  Full name
+                  <input
+                    className="field-control"
+                    required
+                    value={form.name}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, name: event.target.value }))
+                    }
+                    placeholder="Client or couple name"
+                  />
+                </label>
+              )}
               <label className="field-label">
                 Client city
                 <input
@@ -302,6 +510,42 @@ export function LeadForm({
                 />
               </label>
             </div>
+            {phoneMatchedCustomer ? (
+              <div className="lead-client-match-banner is-matched" role="status">
+                <div className="lead-client-match-copy">
+                  <CheckCircle2 size={14} />
+                  <span>
+                    Existing client matched: <strong>{phoneMatchedCustomer.name}</strong> (
+                    {phoneMatchedCustomer.id})
+                    {phoneMatchedCustomer.city ? ` · ${phoneMatchedCustomer.city}` : ""}
+                    {phoneMatchedCustomer.email ? ` · ${phoneMatchedCustomer.email}` : ""}
+                  </span>
+                </div>
+                {form.name.trim().toLowerCase() !==
+                  phoneMatchedCustomer.name.trim().toLowerCase() && (
+                  <button
+                    type="button"
+                    className="lead-inline-link"
+                    onClick={() => applyMatchedCustomer(phoneMatchedCustomer, form.phone)}
+                  >
+                    Use {phoneMatchedCustomer.name}
+                  </button>
+                )}
+              </div>
+            ) : (
+              !editingLead &&
+              normalizedTypedPhone.length >= 7 &&
+              !linkedCustomer && (
+                <div className="lead-client-match-banner is-new" role="status">
+                  <div className="lead-client-match-copy">
+                    <UserPlus size={14} />
+                    <span>
+                      No matching client for this phone — new client will be saved to Clients DB.
+                    </span>
+                  </div>
+                </div>
+              )
+            )}
             {showContactExtras && (
               <div className="lead-subpanel lead-grid-3">
                 <label className="field-label">
@@ -635,7 +879,6 @@ export function LeadForm({
                   className="field-control"
                   type="number"
                   min={0}
-                  required
                   value={form.budget}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, budget: event.target.value }))
@@ -645,14 +888,46 @@ export function LeadForm({
               </label>
               <label className="field-label">
                 Assigned agent
-                <input
-                  className="field-control"
-                  value={form.assignedTo}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, assignedTo: event.target.value }))
-                  }
-                  placeholder="e.g. Irfan / Sales Desk"
-                />
+                {!isAdmin && currentUserName ? (
+                  <input
+                    className="field-control"
+                    readOnly
+                    value={form.assignedTo || currentUserName}
+                    title="Leads you create are assigned to your account"
+                  />
+                ) : assignableUsers.length > 0 ? (
+                  <select
+                    className="field-control"
+                    value={form.assignedTo}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, assignedTo: event.target.value }))
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {assignableUsers
+                      .filter((u) => u.status === "Active")
+                      .map((user) => (
+                        <option key={user.id} value={user.name}>
+                          {user.name} ({user.role === "admin" ? "Admin" : `@${user.username}`})
+                        </option>
+                      ))}
+                    {form.assignedTo.trim() &&
+                      !assignableUsers.some(
+                        (u) =>
+                          u.status === "Active" &&
+                          u.name.trim().toLowerCase() === form.assignedTo.trim().toLowerCase(),
+                      ) && <option value={form.assignedTo}>{form.assignedTo}</option>}
+                  </select>
+                ) : (
+                  <input
+                    className="field-control"
+                    value={form.assignedTo}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, assignedTo: event.target.value }))
+                    }
+                    placeholder="e.g. Irfan / Sales Desk"
+                  />
+                )}
               </label>
             </div>
 
@@ -737,7 +1012,7 @@ export function LeadForm({
                   {statusOptions.map((status) => {
                     const isWonDisabled =
                       status === "Won" &&
-                      (editingLead.status === "New" || editingLead.status === "Lost");
+                      editingLead.status === "Lost";
                     const isBackFromWonDisabled =
                       editingLead.status === "Won" && status !== "Won" && status !== "Lost";
                     return (
@@ -766,6 +1041,21 @@ export function LeadForm({
                   placeholder="e.g. Budget mismatch, Booked elsewhere, Trip postponed..."
                 />
               </label>
+            )}
+
+            {needsQuoteForProposalSent && (
+              <div className="lead-client-match-banner is-new" role="status">
+                <span>0 quotes linked — saving opens the quote form before moving to Proposal sent.</span>
+              </div>
+            )}
+
+            {needsBookingForWon && (
+              <div className="lead-client-match-banner is-new" role="status">
+                <span>
+                  0 bookings linked — convert a quotation using &ldquo;Convert to Trip&rdquo; in
+                  Quotes before moving to Won.
+                </span>
+              </div>
             )}
           </section>
 
@@ -911,9 +1201,13 @@ export function LeadForm({
         <span className="lead-footer-hint">
           <Sparkles size={13} />
           <span>
-            {editingLead
-              ? "Changes sync cleanly with the Kanban pipeline and Quotes."
-              : "Creates a pipeline card in New stage with callback reminder."}
+            {needsQuoteForProposalSent
+              ? "0 quotes linked — Update Lead opens the quote form before moving to Proposal sent."
+              : needsBookingForWon
+                ? "0 bookings linked — convert a quotation in Quotes using Convert to Trip first."
+                : editingLead
+                  ? "Changes sync cleanly with the Kanban pipeline and Quotes."
+                  : "Creates a pipeline card in New stage with callback reminder."}
           </span>
         </span>
         <div className="lead-footer-actions">

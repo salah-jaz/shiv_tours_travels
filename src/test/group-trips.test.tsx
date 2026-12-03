@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createEmptyGroupTripForm, GroupTripFormModal } from "@/components/GroupTripFormModal";
 import type { DeskSnapshot } from "@/lib/desk-api";
 import {
   buildGroupTripAnnouncement,
@@ -8,7 +10,7 @@ import {
   deriveGroupTripStatus,
   exportGroupTripManifestCsv,
 } from "@/lib/group-trips";
-import type { GroupTrip } from "@/lib/travel-data";
+import type { GroupTrip, TravelPackage } from "@/lib/travel-data";
 
 const makeSnapshot = (): DeskSnapshot => ({
   packages: [
@@ -259,4 +261,101 @@ describe("Strangers Trips Module UI", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
     expect(screen.getByText("Ananya Rao")).toBeInTheDocument();
   }, 30000);
+
+  it("refills all package details when switching from one linked package to another", () => {
+    const samplePackages: TravelPackage[] = [
+      {
+        id: "PK-101",
+        country: "Hogenakkal",
+        title: "Hogenakkal Weekend",
+        nights: 3,
+        days: 3,
+        price: 194220,
+        bookings: 2,
+        status: "Published",
+        image: "/hogenakkal.webp",
+        departureCity: "Delhi",
+        inclusions: ["flight", "room stays"],
+      },
+      {
+        id: "PK-204",
+        country: "Dubai",
+        title: "The city, after hours",
+        nights: 4,
+        days: 5,
+        price: 68500,
+        bookings: 5,
+        status: "Published",
+        image: "/dubai.webp",
+        departureCity: "Chennai",
+        inclusions: ["Flights", "4-star stay", "Desert Safari"],
+      },
+      {
+        id: "PK-305",
+        country: "Bali",
+        title: "Island Escape",
+        nights: 5,
+        days: 6,
+        price: 52000,
+        bookings: 1,
+        status: "Published",
+        image: "/bali.webp",
+        inclusions: [],
+      },
+    ];
+
+    function Wrapper() {
+      const [form, setForm] = useState(() => createEmptyGroupTripForm("2026-12-02"));
+      return (
+        <GroupTripFormModal
+          form={form}
+          setForm={setForm}
+          editingTrip={null}
+          packages={samplePackages}
+          destinationSuggestions={["Hogenakkal", "Dubai", "Bali"]}
+          onSubmit={(e) => e.preventDefault()}
+          onCancel={() => {}}
+        />
+      );
+    }
+
+    render(<Wrapper />);
+
+    // Open "+ Package, Highlights & Copy" drawer
+    fireEvent.click(screen.getByRole("button", { name: /\+ Package, Highlights & Copy/i }));
+
+    const packageSelect = screen.getByLabelText(/Link Package \(Optional\)/i);
+
+    // Select first package
+    fireEvent.change(packageSelect, { target: { value: "PK-101" } });
+    expect(screen.getByLabelText("Batch Title")).toHaveValue("Hogenakkal Strangers Trip");
+    expect(screen.getByLabelText("Destination")).toHaveValue("Hogenakkal");
+    expect(screen.getByLabelText("Departure City")).toHaveValue("Delhi");
+    expect(screen.getByLabelText("Nights")).toHaveValue(3);
+    expect(screen.getByLabelText("Days")).toHaveValue(3);
+    expect(screen.getByLabelText(/Price Per Seat/i)).toHaveValue(194220);
+    expect(screen.getByLabelText(/Trip Highlights/i)).toHaveValue("flight, room stays");
+
+    // Switch to second package — all details should update
+    fireEvent.change(packageSelect, { target: { value: "PK-204" } });
+    expect(screen.getByLabelText("Batch Title")).toHaveValue("Dubai Strangers Trip");
+    expect(screen.getByLabelText("Destination")).toHaveValue("Dubai");
+    expect(screen.getByLabelText("Departure City")).toHaveValue("Chennai");
+    expect(screen.getByLabelText("Nights")).toHaveValue(4);
+    expect(screen.getByLabelText("Days")).toHaveValue(5);
+    expect(screen.getByLabelText(/Price Per Seat/i)).toHaveValue(68500);
+    expect(screen.getByLabelText(/Trip Highlights/i)).toHaveValue(
+      "Flights, 4-star stay, Desert Safari",
+    );
+
+    // Switch to third package without departureCity/inclusions — old values should clear
+    fireEvent.change(packageSelect, { target: { value: "PK-305" } });
+    expect(screen.getByLabelText("Batch Title")).toHaveValue("Bali Strangers Trip");
+    expect(screen.getByLabelText("Destination")).toHaveValue("Bali");
+    expect(screen.getByLabelText("Departure City")).toHaveValue("");
+    expect(screen.getByLabelText("Nights")).toHaveValue(5);
+    expect(screen.getByLabelText("Days")).toHaveValue(6);
+    expect(screen.getByLabelText(/Price Per Seat/i)).toHaveValue(52000);
+    expect(screen.getByLabelText(/Trip Highlights/i)).toHaveValue("");
+  });
 });

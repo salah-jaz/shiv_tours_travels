@@ -430,16 +430,20 @@ export function OverviewDashboard({
   const salesFunnelTiers = useMemo(() => {
     const groups = {
       New: leads.filter((lead) => getPipelineColumn(lead.status) === "New"),
-      "In Progress": leads.filter((lead) => getPipelineColumn(lead.status) === "In progress"),
+      Contacted: leads.filter((lead) => getPipelineColumn(lead.status) === "Contacted"),
+      "Proposal Sent": leads.filter(
+        (lead) => getPipelineColumn(lead.status) === "Proposal sent",
+      ),
       Won: leads.filter((lead) => getPipelineColumn(lead.status) === "Won"),
       Lost: leads.filter((lead) => getPipelineColumn(lead.status) === "Lost"),
     };
 
     const specs = [
       { key: "New", filter: "New", tone: "blue", widthPct: 100 },
-      { key: "In Progress", filter: "All leads", tone: "teal", widthPct: 84 },
-      { key: "Won", filter: "Won", tone: "amber", widthPct: 68 },
-      { key: "Lost", filter: "Lost", tone: "coral", widthPct: 54 },
+      { key: "Contacted", filter: "Contacted", tone: "indigo", widthPct: 86 },
+      { key: "Proposal Sent", filter: "Proposal sent", tone: "teal", widthPct: 72 },
+      { key: "Won", filter: "Won", tone: "amber", widthPct: 58 },
+      { key: "Lost", filter: "Lost", tone: "coral", widthPct: 44 },
     ] as const;
 
     return specs.map((spec) => {

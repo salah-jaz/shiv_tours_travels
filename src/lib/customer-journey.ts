@@ -1,4 +1,5 @@
 import { normalizePhoneDigits } from "@/lib/customer-documents";
+import { parseDeskDate } from "@/lib/lead-utils";
 import type {
   Booking,
   Customer,
@@ -15,6 +16,32 @@ export type JourneyAnchor =
   | { kind: "customer"; id: string }
   | { kind: "booking"; id: string };
 
+export type TripBatchStatus =
+  | "Active Enquiry"
+  | "Quotes Sent"
+  | "Booked"
+  | "Trip Completed"
+  | "Lost";
+
+export type TripBatch = {
+  id: string;
+  batchNumber: number;
+  title: string;
+  destination: string;
+  travelDate: string;
+  status: TripBatchStatus;
+  lead: Lead | null;
+  quotes: Quote[];
+  acceptedQuote: Quote | null;
+  bookings: Booking[];
+  payments: Payment[];
+  totalQuotedValue: number;
+  totalBookedValue: number;
+  totalPaid: number;
+  totalBalance: number;
+  isEnded: boolean;
+};
+
 export type CustomerJourneyData = {
   anchor: JourneyAnchor;
   customerName: string;
@@ -26,6 +53,7 @@ export type CustomerJourneyData = {
   quotes: Quote[];
   bookings: Booking[];
   payments: Payment[];
+  batches: TripBatch[];
   totalQuotedValue: number;
   totalBookedValue: number;
   totalPaid: number;
@@ -111,6 +139,291 @@ function seedFromBooking(bag: JourneySeedBag, booking: Booking) {
   if (booking.leadId) bag.leadIds.add(booking.leadId);
   if (booking.quoteId) bag.quoteIds.add(booking.quoteId);
   addName(bag, booking.customer);
+}
+
+function extractNumericId(id?: string): number {
+  const match = /(\d+)$/.exec((id ?? "").trim());
+  return match ? Number(match[1]) : 0;
+}
+
+function getBatchTimestamp(createdAt?: string, travelDate?: string): number | null {
+  const created = parseDeskDate(createdAt);
+  if (created) return created.getTime();
+  const travel = parseDeskDate(travelDate);
+  if (travel) return travel.getTime();
+  return null;
+}
+
+export function deriveTripBatchStatus(
+  lead: Lead | null,
+  quotes: Quote[],
+  bookings: Booking[],
+): TripBatchStatus {
+  if (bookings.length > 0) {
+    const allClosed = bookings.every((booking) => booking.status === "Closed");
+    return allClosed ? "Trip Completed" : "Booked";
+  }
+  if (lead?.status === "Won") return "Booked";
+  if (lead?.status === "Lost") return "Lost";
+  if (
+    quotes.length > 0 ||
+    lead?.status === "Proposal sent" ||
+    lead?.status === "Qualified"
+  ) {
+    return "Quotes Sent";
+  }
+  return "Active Enquiry";
+}
+
+export function buildTripBatches(collections: {
+  leads: Lead[];
+  quotes: Quote[];
+  bookings: Booking[];
+  payments: Payment[];
+}): TripBatch[] {
+  const { leads, quotes, bookings, payments } = collections;
+  const assignedQuoteIds = new Set<string>();
+  const assignedBookingIds = new Set<string>();
+
+  type DraftBatch = {
+    id: string;
+    lead: Lead | null;
+    quotes: Quote[];
+    bookings: Booking[];
+    createdAt?: string | undefined;
+    travelDate?: string | undefined;
+    sortOrder: number;
+  };
+
+  const drafts: DraftBatch[] = [];
+
+  leads.forEach((lead, index) => {
+    const batchQuotes = quotes.filter(
+      (quote) => quote.leadId === lead.id || (Boolean(lead.quoteId) && quote.id === lead.quoteId),
+    );
+    const batchQuoteIdSet = new Set(batchQuotes.map((item) => item.id));
+    batchQuotes.forEach((quote) => assignedQuoteIds.add(quote.id));
+
+    const batchBookings = bookings.filter(
+      (booking) =>
+        booking.leadId === lead.id ||
+        (Boolean(lead.bookingId) && booking.id === lead.bookingId) ||
+        Boolean(booking.quoteId && batchQuoteIdSet.has(booking.quoteId)),
+    );
+    batchBookings.forEach((booking) => assignedBookingIds.add(booking.id));
+
+    drafts.push({
+      id: lead.id,
+      lead,
+      quotes: batchQuotes,
+      bookings: batchBookings,
+      ...(lead.createdAt ? { createdAt: lead.createdAt } : {}),
+      ...(lead.travelDate || batchQuotes[0]?.travelDate || batchBookings[0]?.travelDate
+        ? {
+            travelDate:
+              lead.travelDate || batchQuotes[0]?.travelDate || batchBookings[0]?.travelDate,
+          }
+        : {}),
+      sortOrder: leads.length - index,
+    });
+  });
+
+  const orphanQuotes = quotes.filter((quote) => !assignedQuoteIds.has(quote.id));
+  const orphanQuotesByLeadKey = new Map<string, Quote[]>();
+  for (const quote of orphanQuotes) {
+    const key = quote.leadId?.trim() || `quote-${quote.id}`;
+    const list = orphanQuotesByLeadKey.get(key) ?? [];
+    list.push(quote);
+    orphanQuotesByLeadKey.set(key, list);
+  }
+
+  for (const [key, groupQuotes] of orphanQuotesByLeadKey.entries()) {
+    const groupQuoteIds = new Set(groupQuotes.map((item) => item.id));
+    const groupBookings = bookings.filter(
+      (booking) =>
+        !assignedBookingIds.has(booking.id) &&
+        ((booking.leadId && booking.leadId === key) ||
+          Boolean(booking.quoteId && groupQuoteIds.has(booking.quoteId))),
+    );
+    groupBookings.forEach((booking) => assignedBookingIds.add(booking.id));
+    const firstQuote = groupQuotes[0]!;
+    drafts.push({
+      id: key,
+      lead: null,
+      quotes: groupQuotes,
+      bookings: groupBookings,
+      createdAt: firstQuote.createdAt,
+      travelDate: firstQuote.travelDate,
+      sortOrder: 0,
+    });
+  }
+
+  const directBookings = bookings.filter((booking) => !assignedBookingIds.has(booking.id));
+  for (const booking of directBookings) {
+    drafts.push({
+      id: `direct-${booking.id}`,
+      lead: null,
+      quotes: [],
+      bookings: [booking],
+      travelDate: booking.travelDate,
+      sortOrder: 0,
+    });
+  }
+
+  const chronological = [...drafts].sort((a, b) => {
+    const timeA = getBatchTimestamp(a.createdAt, a.travelDate);
+    const timeB = getBatchTimestamp(b.createdAt, b.travelDate);
+    if (timeA !== null && timeB !== null && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    const numA = extractNumericId(a.lead?.id ?? a.quotes[0]?.id ?? a.bookings[0]?.id);
+    const numB = extractNumericId(b.lead?.id ?? b.quotes[0]?.id ?? b.bookings[0]?.id);
+    if (numA !== numB) return numA - numB;
+    return a.sortOrder - b.sortOrder;
+  });
+
+  const numbered: TripBatch[] = chronological.map((draft, idx) => {
+    const batchBookingIdSet = new Set(draft.bookings.map((item) => item.id));
+    const batchPayments = payments.filter((payment) => batchBookingIdSet.has(payment.bookingId));
+    const acceptedQuote =
+      draft.quotes.find((quote) => quote.status === "Accepted") ??
+      (draft.bookings[0]?.quoteId
+        ? draft.quotes.find((quote) => quote.id === draft.bookings[0]!.quoteId)
+        : undefined) ??
+      null;
+    const status = deriveTripBatchStatus(draft.lead, draft.quotes, draft.bookings);
+    const destination =
+      draft.lead?.destination ||
+      acceptedQuote?.destination ||
+      draft.quotes[0]?.destination ||
+      draft.bookings[0]?.destination ||
+      "Custom Trip";
+    const travelDate =
+      draft.lead?.travelDate ||
+      acceptedQuote?.travelDate ||
+      draft.quotes[0]?.travelDate ||
+      draft.bookings[0]?.travelDate ||
+      "TBD";
+    const title = [destination, travelDate !== "TBD" ? travelDate : ""]
+      .filter(Boolean)
+      .join(" · ");
+    const totalQuotedValue = draft.quotes.reduce(
+      (sum, quote) => sum + (quote.sellingPrice || 0),
+      0,
+    );
+    const totalBookedValue = draft.bookings.reduce(
+      (sum, booking) => sum + (booking.amount || 0),
+      0,
+    );
+    const totalPaid = draft.bookings.reduce((sum, booking) => sum + (booking.paid || 0), 0);
+    const totalBalance = draft.bookings.reduce(
+      (sum, booking) =>
+        booking.status === "Closed"
+          ? sum
+          : sum + Math.max((booking.amount || 0) - (booking.paid || 0), 0),
+      0,
+    );
+
+    return {
+      id: draft.id,
+      batchNumber: idx + 1,
+      title,
+      destination,
+      travelDate,
+      status,
+      lead: draft.lead,
+      quotes: draft.quotes,
+      acceptedQuote,
+      bookings: draft.bookings,
+      payments: batchPayments,
+      totalQuotedValue,
+      totalBookedValue,
+      totalPaid,
+      totalBalance,
+      isEnded: status === "Trip Completed" || status === "Lost",
+    };
+  });
+
+  // Display active/latest batches first while preserving chronological Batch #1, #2, ... labels.
+  return numbered.sort((a, b) => {
+    if (a.isEnded !== b.isEnded) return a.isEnded ? 1 : -1;
+    return b.batchNumber - a.batchNumber;
+  });
+}
+
+export type QuoteBatchLookupItem = {
+  batch: TripBatch;
+  clientTotalBatches: number;
+  clientName: string;
+};
+
+export function buildQuoteBatchLookup(collections: {
+  leads: Lead[];
+  quotes: Quote[];
+  bookings: Booking[];
+  payments: Payment[];
+}): Map<string, QuoteBatchLookupItem> {
+  const { leads, quotes, bookings, payments } = collections;
+  const result = new Map<string, QuoteBatchLookupItem>();
+  const batches = buildTripBatches({ leads, quotes, bookings, payments });
+
+  const clientKeyForBatch = (batch: TripBatch): string => {
+    const customerId =
+      batch.lead?.customerId || batch.bookings[0]?.customerId || "";
+    if (customerId) return `cu:${customerId}`;
+    const phoneDigits = normalizePhoneDigits(
+      batch.lead?.phone || batch.quotes[0]?.phone || "",
+    );
+    if (phoneDigits.length >= 7) return `ph:${phoneDigits}`;
+    const email = (batch.lead?.email || batch.quotes[0]?.email || "")
+      .trim()
+      .toLowerCase();
+    if (email) return `em:${email}`;
+    const name = (
+      batch.lead?.name ||
+      batch.quotes[0]?.customerName ||
+      batch.bookings[0]?.customer ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+    return name ? `nm:${name}` : `batch:${batch.id}`;
+  };
+
+  const batchesByClient = new Map<string, TripBatch[]>();
+  for (const batch of batches) {
+    const key = clientKeyForBatch(batch);
+    const list = batchesByClient.get(key) ?? [];
+    list.push(batch);
+    batchesByClient.set(key, list);
+  }
+
+  for (const clientBatches of batchesByClient.values()) {
+    const chronological = [...clientBatches].sort(
+      (a, b) => a.batchNumber - b.batchNumber,
+    );
+    const total = chronological.length;
+    chronological.forEach((batch, idx) => {
+      const normalizedBatch: TripBatch = {
+        ...batch,
+        batchNumber: idx + 1,
+      };
+      const clientName =
+        batch.lead?.name ||
+        batch.quotes[0]?.customerName ||
+        batch.bookings[0]?.customer ||
+        "Client";
+      for (const quote of batch.quotes) {
+        result.set(quote.id, {
+          batch: normalizedBatch,
+          clientTotalBatches: total,
+          clientName,
+        });
+      }
+    });
+  }
+
+  return result;
 }
 
 export function resolveCustomerJourney(
@@ -264,6 +577,13 @@ export function resolveCustomerJourney(
     0,
   );
 
+  const batches = buildTripBatches({
+    leads: matchedLeads,
+    quotes: matchedQuotes,
+    bookings: matchedBookings,
+    payments: matchedPayments,
+  });
+
   return {
     anchor,
     customerName,
@@ -275,6 +595,7 @@ export function resolveCustomerJourney(
     quotes: matchedQuotes,
     bookings: matchedBookings,
     payments: matchedPayments,
+    batches,
     totalQuotedValue,
     totalBookedValue,
     totalPaid,

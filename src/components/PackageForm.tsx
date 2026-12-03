@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { DayByDayItinerarySection } from "@/components/DayByDayItinerarySection";
 import { Button } from "@/components/ui/button";
 import type {
   PackageChargeKey,
@@ -25,6 +26,7 @@ import {
   PACKAGE_CHARGE_FIELDS,
   PACKAGE_EXPENSE_FIELDS,
 } from "@/lib/travel-finance";
+import type { ItineraryDay } from "@/lib/travel-itinerary";
 
 export type PackageCustomExpenseDraft = {
   id: string;
@@ -52,6 +54,7 @@ export type PackageFormState = {
   inclusions: string;
   exclusions: string;
   notes: string;
+  itinerary: ItineraryDay[];
 };
 
 const PACKAGE_CATEGORIES = [
@@ -153,6 +156,7 @@ export function createEmptyPackageForm(): PackageFormState {
     inclusions: "",
     exclusions: "",
     notes: "",
+    itinerary: [],
   };
 }
 
@@ -195,6 +199,10 @@ export function packageToFormState(pkg: TravelPackage): PackageFormState {
     inclusions: pkg.inclusions.join(", "),
     exclusions: (pkg.exclusions ?? []).join(", "),
     notes: pkg.notes ?? "",
+    itinerary: (pkg.itinerary ?? []).map((day) => ({
+      ...day,
+      slots: day.slots.map((slot) => ({ ...slot })),
+    })),
   };
 }
 
@@ -682,6 +690,17 @@ export function PackageForm({
             </div>
           </section>
 
+          <DayByDayItinerarySection
+            step={3}
+            itinerary={form.itinerary}
+            onUpdate={(updater) =>
+              setForm((current) => ({
+                ...current,
+                itinerary: updater(current.itinerary),
+              }))
+            }
+          />
+
           <section className="lead-form-section">
             <div className="lead-section-head">
               <div className="lead-section-title">
@@ -742,7 +761,7 @@ export function PackageForm({
             <div className="lead-section-head">
               <div className="lead-section-title">
                 <span className="lead-step-badge" aria-hidden="true">
-                  3
+                  5
                 </span>
                 <div>
                   <span className="lead-section-eyebrow">
