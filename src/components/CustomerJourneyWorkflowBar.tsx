@@ -1,6 +1,7 @@
+import type { CSSProperties } from "react";
 import {
   CalendarDays,
-  ChevronRight,
+  Check,
   ClipboardList,
   Target,
   Users,
@@ -44,7 +45,6 @@ export function CustomerJourneyWorkflowBar(props: CustomerJourneyWorkflowBarProp
 
   const steps: {
     key: JourneyStep;
-    stepNum: number;
     label: string;
     badge: string;
     icon: typeof Target;
@@ -53,28 +53,24 @@ export function CustomerJourneyWorkflowBar(props: CustomerJourneyWorkflowBarProp
       ? [
           {
             key: "lead",
-            stepNum: 1,
             label: "Leads",
             badge: String(props.counts.leads),
             icon: Target,
           },
           {
             key: "quote",
-            stepNum: 2,
             label: "Quote",
             badge: String(props.counts.quotes),
             icon: ClipboardList,
           },
           {
             key: "client",
-            stepNum: 3,
             label: "Client Details",
             badge: props.counts.hasClient ? props.counts.clientId || "Linked" : "Pending",
             icon: Users,
           },
           {
             key: "booking",
-            stepNum: 4,
             label: "Booking",
             badge: String(props.counts.bookings),
             icon: CalendarDays,
@@ -83,33 +79,39 @@ export function CustomerJourneyWorkflowBar(props: CustomerJourneyWorkflowBarProp
       : [
           {
             key: "lead",
-            stepNum: 1,
             label: "Leads",
             badge: String(props.counts.leads),
             icon: Target,
           },
           {
             key: "quote",
-            stepNum: 2,
             label: "Quote",
             badge: String(props.counts.quotes),
             icon: ClipboardList,
           },
           {
             key: "client",
-            stepNum: 3,
             label: "Client Details",
             badge: String(props.counts.clients),
             icon: Users,
           },
           {
             key: "booking",
-            stepNum: 4,
             label: "Booking",
             badge: String(props.counts.bookings),
             icon: CalendarDays,
           },
         ];
+
+  const activeIndex = Math.max(
+    0,
+    steps.findIndex((step) => step.key === activeStep),
+  );
+
+  const trackVars = {
+    "--active-step-index": activeIndex,
+    "--step-count": steps.length,
+  } as CSSProperties;
 
   return (
     <section
@@ -135,34 +137,42 @@ export function CustomerJourneyWorkflowBar(props: CustomerJourneyWorkflowBarProp
 
       <nav
         className="journey-workflow-steps"
+        style={trackVars}
         aria-label={props.mode === "customer" ? "Customer journey steps" : "Module workflow steps"}
       >
+        <span className="journey-step-glider" aria-hidden="true" />
+
         {steps.map((step, index) => {
           const Icon = step.icon;
           const isActive = activeStep === step.key;
+          const isCompleted = index < activeIndex;
+          const stepState = isActive ? "active" : isCompleted ? "completed" : "upcoming";
+
           return (
-            <div className="journey-step-item" key={step.key}>
+            <div
+              className="journey-step-item"
+              key={step.key}
+              data-state={stepState}
+            >
               <button
                 type="button"
                 className="journey-step-btn"
                 data-active={isActive}
+                data-state={stepState}
                 aria-current={isActive ? "step" : undefined}
                 onClick={() => onSelectStep(step.key)}
               >
-                <span className="journey-step-num" aria-hidden="true">
-                  {step.stepNum}
+                <span className="journey-step-icon" aria-hidden="true">
+                  <Icon size={15} />
+                  {isCompleted && (
+                    <span className="journey-step-done-mark">
+                      <Check size={9} strokeWidth={3} />
+                    </span>
+                  )}
                 </span>
-                <Icon size={15} aria-hidden="true" />
                 <span className="journey-step-label">{step.label}</span>
                 <span className="journey-step-badge">{step.badge}</span>
               </button>
-              {index < steps.length - 1 && (
-                <ChevronRight
-                  size={15}
-                  className="journey-step-arrow"
-                  aria-hidden="true"
-                />
-              )}
             </div>
           );
         })}

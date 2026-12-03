@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
+import type { DeskUser } from "@/lib/auth-users";
 import { Button } from "@/components/ui/button";
 import {
   buildMailtoUrl,
@@ -79,6 +80,9 @@ type LeadsModuleProps = {
   onRefreshReminders: () => void;
   onNotify?: (message: string) => void;
   renderStatusPill: (status: string) => ReactNode;
+  assignableUsers?: DeskUser[];
+  isAdmin?: boolean;
+  currentUserName?: string;
 };
 
 const PIPELINE_COLUMNS: {
@@ -89,16 +93,23 @@ const PIPELINE_COLUMNS: {
 }[] = [
   { key: "New", label: "New", emptyText: "Drop inquiries here", quickStatus: "New" },
   {
-    key: "In progress",
-    label: "In progress",
+    key: "Contacted",
+    label: "Contacted",
     emptyText: "Drop inquiries here",
     quickStatus: "Contacted",
+  },
+  {
+    key: "Proposal sent",
+    label: "Proposal sent",
+    emptyText: "Drop inquiries here",
+    quickStatus: null,
   },
   { key: "Won", label: "Won", emptyText: "Drop inquiries here", quickStatus: null },
   { key: "Lost", label: "Lost", emptyText: "Drop inquiries here", quickStatus: "Lost" },
 ];
 
-const IN_PROGRESS_STATUSES: LeadStatus[] = ["Contacted", "Qualified", "Proposal sent"];
+const PROPOSAL_SENT_STATUSES: LeadStatus[] = ["Qualified", "Proposal sent"];
+const KANBAN_INITIAL_LIMIT = 3;
 
 function formatCompactINR(value: number) {
   if (value >= 10000000) return `₹${(value / 10000000).toFixed(1)}Cr`;
@@ -158,6 +169,9 @@ export function LeadsModule({
   onRefreshReminders,
   onNotify,
   renderStatusPill,
+  assignableUsers = [],
+  isAdmin = true,
+  currentUserName = "",
 }: LeadsModuleProps) {
   const [subTab, setSubTab] = useState<LeadsSubTab>("pipeline");
   const [viewMode, setViewMode] = useState<LeadsViewMode>("board");
@@ -177,14 +191,22 @@ export function LeadsModule({
 
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<PipelineColumnKey | null>(null);
+  const [expandedColumns, setExpandedColumns] = useState<Partial<Record<PipelineColumnKey, boolean>>>(
+    {},
+  );
 
   const ownerOptions = useMemo(() => {
     const names = new Set<string>();
+    for (const user of assignableUsers) {
+      if (user.status === "Active" && user.name.trim()) {
+        names.add(user.name.trim());
+      }
+    }
     for (const lead of leads) {
       if (lead.assignedTo?.trim()) names.add(lead.assignedTo.trim());
     }
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [leads]);
+  }, [assignableUsers, leads]);
 
   const sourceBreakdown = useMemo(() => {
     const counts = new Map<string, number>();
@@ -204,13 +226,15 @@ export function LeadsModule({
   const pipelineSummary = useMemo(() => {
     const colCounts: Record<PipelineColumnKey, number> = {
       New: 0,
-      "In progress": 0,
+      Contacted: 0,
+      "Proposal sent": 0,
       Won: 0,
       Lost: 0,
     };
     const colBudgets: Record<PipelineColumnKey, number> = {
       New: 0,
-      "In progress": 0,
+      Contacted: 0,
+      "Proposal sent": 0,
       Won: 0,
       Lost: 0,
     };
@@ -354,7 +378,8 @@ export function LeadsModule({
   const leadsByColumn = useMemo(() => {
     const grouped: Record<PipelineColumnKey, Lead[]> = {
       New: [],
-      "In progress": [],
+      Contacted: [],
+      "Proposal sent": [],
       Won: [],
       Lost: [],
     };
@@ -394,7 +419,7 @@ export function LeadsModule({
 
   const handleStageTabClick = (col: "All" | PipelineColumnKey) => {
     setColumnQuickFilter(col);
-    if (col === "All" || col === "In progress") {
+    if (col === "All" || col === "Proposal sent") {
       onLeadFilterChange("All leads");
     } else {
       onLeadFilterChange(col);
@@ -404,10 +429,13 @@ export function LeadsModule({
   const activeStageTab: "All" | PipelineColumnKey =
     columnQuickFilter !== "All"
       ? columnQuickFilter
-      : leadFilter === "New" || leadFilter === "Won" || leadFilter === "Lost"
+      : leadFilter === "New" ||
+          leadFilter === "Contacted" ||
+          leadFilter === "Won" ||
+          leadFilter === "Lost"
         ? leadFilter
-        : IN_PROGRESS_STATUSES.includes(leadFilter as LeadStatus)
-          ? "In progress"
+        : PROPOSAL_SENT_STATUSES.includes(leadFilter as LeadStatus)
+          ? "Proposal sent"
           : "All";
 
   const selectedSet = useMemo(() => new Set(selectedLeadIds), [selectedLeadIds]);
@@ -460,6 +488,11 @@ export function LeadsModule({
               <span className="leads-hero-count-pill">
                 {leads.length} · {formatCompactINR(pipelineSummary.totalValue)}
               </span>
+              {!isAdmin && currentUserName && (
+                <span className="leads-hero-count-pill" title="Showing leads assigned to you">
+                  Assigned to {currentUserName}
+                </span>
+              )}
             </div>
           </div>
 
@@ -551,7 +584,8 @@ export function LeadsModule({
             <div className="dash-kpi-foot">
               <span className="dash-pill warning">{leads.length} leads</span>
               <span className="dash-kpi-hint">
-                {pipelineSummary.colCounts.New} new · {pipelineSummary.colCounts["In progress"]}{" "}
+                {pipelineSummary.colCounts.New} new ·{" "}
+                {pipelineSummary.colCounts.Contacted + pipelineSummary.colCounts["Proposal sent"]}{" "}
                 active
               </span>
             </div>
@@ -576,10 +610,10 @@ export function LeadsModule({
             </div>
             <div className="dash-kpi-foot">
               <span className="dash-pill purple">
-                {pipelineSummary.colCounts["In progress"]} in progress
+                {pipelineSummary.colCounts["Proposal sent"]} proposal sent
               </span>
               <span className="dash-kpi-hint">
-                {formatCompactINR(pipelineSummary.colBudgets["In progress"])} active value
+                {formatCompactINR(pipelineSummary.colBudgets["Proposal sent"])} quoted value
               </span>
             </div>
           </button>
@@ -663,9 +697,14 @@ export function LeadsModule({
                   { key: "All", label: "All", count: leads.length },
                   { key: "New", label: "New", count: pipelineSummary.colCounts.New },
                   {
-                    key: "In progress",
-                    label: "In Progress",
-                    count: pipelineSummary.colCounts["In progress"],
+                    key: "Contacted",
+                    label: "Contacted",
+                    count: pipelineSummary.colCounts.Contacted,
+                  },
+                  {
+                    key: "Proposal sent",
+                    label: "Proposal Sent",
+                    count: pipelineSummary.colCounts["Proposal sent"],
                   },
                   { key: "Won", label: "Won", count: pipelineSummary.colCounts.Won },
                   { key: "Lost", label: "Lost", count: pipelineSummary.colCounts.Lost },
@@ -869,6 +908,13 @@ export function LeadsModule({
                 const items = leadsByColumn[column.key];
                 const columnBudget = items.reduce((sum, item) => sum + (item.budget || 0), 0);
                 const isDropActive = dragOverColumn === column.key;
+                const isColumnExpanded = Boolean(expandedColumns[column.key]);
+                const hasMoreCards = items.length > KANBAN_INITIAL_LIMIT;
+                const visibleItems =
+                  hasMoreCards && !isColumnExpanded
+                    ? items.slice(0, KANBAN_INITIAL_LIMIT)
+                    : items;
+                const hiddenCount = Math.max(0, items.length - KANBAN_INITIAL_LIMIT);
 
                 return (
                   <section
@@ -912,7 +958,7 @@ export function LeadsModule({
                       {items.length === 0 ? (
                         <div className="leads-kanban-empty">{column.emptyText}</div>
                       ) : (
-                        items.map((lead) => {
+                        visibleItems.map((lead) => {
                           const callbackInfo = getLeadCallbackInfo(lead);
                           const followUpCount = lead.followUps?.length ?? 0;
                           const lastLog =
@@ -1059,7 +1105,7 @@ export function LeadsModule({
                                       Score {score}%
                                     </span>
                                   </div>
-                                  {column.key === "In progress" && (
+                                  {column.key === "Proposal sent" && (
                                     <select
                                       aria-label={`Stage for ${lead.name}`}
                                       className="leads-card-stage-select"
@@ -1071,7 +1117,7 @@ export function LeadsModule({
                                         )
                                       }
                                     >
-                                      {IN_PROGRESS_STATUSES.map((st) => (
+                                      {PROPOSAL_SENT_STATUSES.map((st) => (
                                         <option key={st} value={st}>
                                           {st}
                                         </option>
@@ -1171,8 +1217,8 @@ export function LeadsModule({
                                       type="button"
                                       className="leads-card-action-btn"
                                       aria-label={`Quote and reopen lead ${lead.name}`}
-                                      onClick={() => onMoveLeadColumn(lead.id, "In progress")}
-                                      title="Create quotation & move to In progress"
+                                      onClick={() => onMoveLeadColumn(lead.id, "Proposal sent")}
+                                      title="Create quotation & move to Proposal sent"
                                     >
                                       <RefreshCw size={12} />
                                       <span>Quote &amp; Reopen</span>
@@ -1183,6 +1229,36 @@ export function LeadsModule({
                             </article>
                           );
                         })
+                      )}
+                      {hasMoreCards && (
+                        <button
+                          type="button"
+                          className="leads-col-view-more"
+                          aria-expanded={isColumnExpanded}
+                          aria-label={
+                            isColumnExpanded
+                              ? `Show less in ${column.label}`
+                              : `View more in ${column.label}`
+                          }
+                          onClick={() =>
+                            setExpandedColumns((prev) => ({
+                              ...prev,
+                              [column.key]: !prev[column.key],
+                            }))
+                          }
+                        >
+                          {isColumnExpanded ? (
+                            <>
+                              <ChevronUp size={13} />
+                              <span>Show less</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown size={13} />
+                              <span>View more ({hiddenCount})</span>
+                            </>
+                          )}
+                        </button>
                       )}
                     </div>
 
@@ -1214,29 +1290,46 @@ export function LeadsModule({
                   <div className="leads-bulk-controls">
                     {onBulkUpdateLeads && (
                       <>
-                        <div className="leads-bulk-owner">
-                          <input
-                            type="text"
-                            aria-label="Bulk assign owner"
-                            placeholder="Assign owner..."
-                            value={bulkOwnerValue}
-                            onChange={(event) => setBulkOwnerValue(event.target.value)}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!bulkOwnerValue.trim()}
-                            onClick={() => {
-                              onBulkUpdateLeads(selectedLeadIds, {
-                                assignedTo: bulkOwnerValue.trim(),
-                              });
-                              setBulkOwnerValue("");
-                            }}
-                          >
-                            Assign
-                          </Button>
-                        </div>
+                        {isAdmin && (
+                          <div className="leads-bulk-owner">
+                            <input
+                              type="text"
+                              list="leads-bulk-owner-options"
+                              aria-label="Bulk assign owner"
+                              placeholder="Assign owner..."
+                              value={bulkOwnerValue}
+                              onChange={(event) => setBulkOwnerValue(event.target.value)}
+                            />
+                            <datalist id="leads-bulk-owner-options">
+                              {assignableUsers
+                                .filter((u) => u.status === "Active")
+                                .map((u) => (
+                                  <option key={u.id} value={u.name} />
+                                ))}
+                            </datalist>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!bulkOwnerValue.trim()}
+                              onClick={() => {
+                                const trimmed = bulkOwnerValue.trim();
+                                const matchedUser = assignableUsers.find(
+                                  (u) =>
+                                    u.name.trim().toLowerCase() === trimmed.toLowerCase() ||
+                                    u.username.trim().toLowerCase() === trimmed.toLowerCase(),
+                                );
+                                onBulkUpdateLeads(selectedLeadIds, {
+                                  assignedTo: matchedUser ? matchedUser.name : trimmed,
+                                  ...(matchedUser ? { assignedUserId: matchedUser.id } : {}),
+                                });
+                                setBulkOwnerValue("");
+                              }}
+                            >
+                              Assign
+                            </Button>
+                          </div>
+                        )}
                         {(["Hot", "Warm", "Cold"] as LeadPriority[]).map((prio) => (
                           <Button
                             key={prio}
@@ -1562,8 +1655,8 @@ export function LeadsModule({
                                         className="row-action"
                                         variant="ghost"
                                         size="sm"
-                                        onClick={() => onMoveLeadColumn(lead.id, "In progress")}
-                                        title="Create quotation and move lead to In progress"
+                                        onClick={() => onMoveLeadColumn(lead.id, "Proposal sent")}
+                                        title="Create quotation and move lead to Proposal sent"
                                       >
                                         <RefreshCw size={13} /> Quote &amp; Reopen
                                       </Button>

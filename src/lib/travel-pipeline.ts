@@ -62,7 +62,7 @@ export function computePipelineCounts(
   quotes: Quote[],
   bookings: Booking[],
 ): PipelineCounts {
-  const openQuoteStatuses: QuoteStatus[] = ["Draft", "Sent"];
+  const openQuoteStatuses: QuoteStatus[] = ["Draft", "Sent", "Interested"];
   const collected = bookings.reduce((total, booking) => total + booking.paid, 0);
   const outstanding = bookings.reduce(
     (total, booking) =>

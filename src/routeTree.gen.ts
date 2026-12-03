@@ -22,6 +22,7 @@ import { Route as QuotesRouteImport } from './routes/quotes'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as StrangersTripsRouteImport } from './routes/strangers-trips'
 import { Route as TripBuilderRouteImport } from './routes/trip-builder'
+import { Route as UsersRouteImport } from './routes/users'
 import { Route as VendorsRouteImport } from './routes/vendors'
 
 const IndexRoute = IndexRouteImport.update({
@@ -89,6 +90,11 @@ const TripBuilderRoute = TripBuilderRouteImport.update({
   path: '/trip-builder',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UsersRoute = UsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VendorsRoute = VendorsRouteImport.update({
   id: '/vendors',
   path: '/vendors',
@@ -109,6 +115,7 @@ export interface FileRoutesByFullPath {
   '/reports': typeof ReportsRoute
   '/strangers-trips': typeof StrangersTripsRoute
   '/trip-builder': typeof TripBuilderRoute
+  '/users': typeof UsersRoute
   '/vendors': typeof VendorsRoute
 }
 export interface FileRoutesByTo {
@@ -125,6 +132,7 @@ export interface FileRoutesByTo {
   '/reports': typeof ReportsRoute
   '/strangers-trips': typeof StrangersTripsRoute
   '/trip-builder': typeof TripBuilderRoute
+  '/users': typeof UsersRoute
   '/vendors': typeof VendorsRoute
 }
 export interface FileRoutesById {
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/reports': typeof ReportsRoute
   '/strangers-trips': typeof StrangersTripsRoute
   '/trip-builder': typeof TripBuilderRoute
+  '/users': typeof UsersRoute
   '/vendors': typeof VendorsRoute
 }
 export interface FileRouteTypes {
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/strangers-trips'
     | '/trip-builder'
+    | '/users'
     | '/vendors'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -176,6 +186,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/strangers-trips'
     | '/trip-builder'
+    | '/users'
     | '/vendors'
   id:
     | '__root__'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/strangers-trips'
     | '/trip-builder'
+    | '/users'
     | '/vendors'
   fileRoutesById: FileRoutesById
 }
@@ -209,6 +221,7 @@ export interface RootRouteChildren {
   ReportsRoute: typeof ReportsRoute
   StrangersTripsRoute: typeof StrangersTripsRoute
   TripBuilderRoute: typeof TripBuilderRoute
+  UsersRoute: typeof UsersRoute
   VendorsRoute: typeof VendorsRoute
 }
 
@@ -305,6 +318,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TripBuilderRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/users': {
+      id: '/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof UsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vendors': {
       id: '/vendors'
       path: '/vendors'
@@ -329,6 +349,7 @@ const rootRouteChildren: RootRouteChildren = {
   ReportsRoute: ReportsRoute,
   StrangersTripsRoute: StrangersTripsRoute,
   TripBuilderRoute: TripBuilderRoute,
+  UsersRoute: UsersRoute,
   VendorsRoute: VendorsRoute,
 }
 export const routeTree = rootRouteImport

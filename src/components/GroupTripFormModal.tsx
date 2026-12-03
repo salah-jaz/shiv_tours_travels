@@ -129,13 +129,13 @@ export function GroupTripFormModal({
       return {
         ...current,
         packageId,
-        destination: current.destination.trim() || selectedPkg.country,
-        departureCity: current.departureCity.trim() || selectedPkg.departureCity || "",
+        destination: selectedPkg.country,
+        departureCity: selectedPkg.departureCity || "",
         nights: String(selectedPkg.nights),
         days: String(selectedPkg.days),
-        pricePerPerson: current.pricePerPerson.trim() || String(Math.round(selectedPkg.price)),
-        highlights: current.highlights.trim() || selectedPkg.inclusions.join(", "),
-        title: current.title.trim() || `${selectedPkg.country} Strangers Trip`,
+        pricePerPerson: String(Math.round(selectedPkg.price)),
+        highlights: selectedPkg.inclusions.join(", "),
+        title: `${selectedPkg.country} Strangers Trip`,
       };
     });
   };

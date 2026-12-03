@@ -1,29 +1,47 @@
 import {
+  BadgeCheck,
   CalendarClock,
+  CalendarDays,
   Check,
+  ChevronDown,
+  ChevronUp,
   Eye,
+  FileCheck2,
   FileText,
+  Globe2,
+  Layers,
+  Mail,
+  MapPin,
   HandCoins,
   Pencil,
   Plane,
   Plus,
+  Phone,
+  Printer,
+  RotateCw,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   UserPlus,
+  Users,
+  Wallet,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
+import { LeadDetailCard } from "@/components/RecordDetailCards";
 import { Button } from "@/components/ui/button";
 import {
   countCustomerDocuments,
   getBookingDocsProgress,
 } from "@/lib/customer-documents";
-import type { CustomerJourneyData, JourneyStep } from "@/lib/customer-journey";
+import type { CustomerJourneyData, JourneyStep, TripBatch } from "@/lib/customer-journey";
 import type {
   Booking,
   Customer,
   Lead,
   Payment,
   Quote,
+  QuoteStatus,
   TravelPackage,
   TravellerDocument,
 } from "@/lib/travel-data";
@@ -42,13 +60,17 @@ type CustomerJourneyPanelProps = {
   onOpenLeadInTripBuilder: (lead: Lead) => void;
   onBookLead: (lead: Lead) => void;
   onEditQuote: (quote: Quote) => void;
-  onOpenQuoteInTripBuilder: (quote: Quote) => void;
+  onPrintQuote?: (quote: Quote) => void;
   onAcceptQuote: (quote: Quote) => void;
+  onChangeQuoteStatus: (quote: Quote, status: QuoteStatus) => void;
+  onDeleteQuote: (quote: Quote) => void;
   onNewQuoteForCustomer: (journey: CustomerJourneyData) => void;
+  onAddQuoteToBatch?: (lead: Lead) => void;
   onEditCustomerVault: (customer: Customer) => void;
   onCreateCustomerVault: (journey: CustomerJourneyData) => void;
   onBookForCustomer: (journey: CustomerJourneyData) => void;
   onEditBooking: (booking: Booking) => void;
+  onDeleteBooking: (booking: Booking) => void;
   onOpenBookingVault: (booking: Booking) => void;
   onOpenPayment: (booking: Booking, payment?: Payment) => void;
   onPreviewDocument: (doc: TravellerDocument, memberName: string) => void;
@@ -66,17 +88,80 @@ export function CustomerJourneyPanel({
   onOpenLeadInTripBuilder,
   onBookLead,
   onEditQuote,
-  onOpenQuoteInTripBuilder,
+  onPrintQuote,
   onAcceptQuote,
+  onChangeQuoteStatus,
+  onDeleteQuote,
   onNewQuoteForCustomer,
+  onAddQuoteToBatch,
   onEditCustomerVault,
   onCreateCustomerVault,
   onBookForCustomer,
   onEditBooking,
+  onDeleteBooking,
   onOpenBookingVault,
   onOpenPayment,
   onPreviewDocument,
 }: CustomerJourneyPanelProps) {
+  const [flippedCardIds, setFlippedCardIds] = useState<Record<string, boolean>>({});
+  const [frontPinnedCardIds, setFrontPinnedCardIds] = useState<Record<string, boolean>>({});
+  const [selectedBatchFilter, setSelectedBatchFilter] = useState<string>("all");
+  const [batchExpandOverrides, setBatchExpandOverrides] = useState<Record<string, boolean>>({});
+
+  const batchContainsAnchor = (batch: TripBatch): boolean => {
+    const { anchor } = journey;
+    if (anchor.kind === "lead") return batch.lead?.id === anchor.id;
+    if (anchor.kind === "quote") return batch.quotes.some((q) => q.id === anchor.id);
+    if (anchor.kind === "booking") return batch.bookings.some((b) => b.id === anchor.id);
+    return false;
+  };
+
+  const isBatchExpanded = (batch: TripBatch, totalBatches: number): boolean => {
+    if (totalBatches <= 1 || selectedBatchFilter === batch.id) return true;
+    const override = batchExpandOverrides[batch.id];
+    if (override !== undefined) return override;
+    if (batchContainsAnchor(batch)) return true;
+    if (batch.isEnded) return false;
+    // Collapse older already-booked batches when a newer open enquiry exists
+    const hasOpenBatch = journey.batches.some(
+      (item) => item.id !== batch.id && !item.isEnded && item.bookings.length === 0,
+    );
+    if (hasOpenBatch && batch.bookings.length > 0) return false;
+    return true;
+  };
+
+  const toggleBatchExpand = (batch: TripBatch, totalBatches: number) => {
+    const currentlyExpanded = isBatchExpanded(batch, totalBatches);
+    setBatchExpandOverrides((current) => ({
+      ...current,
+      [batch.id]: !currentlyExpanded,
+    }));
+  };
+
+  const batchByLeadId = new Map<string, TripBatch>();
+  const batchByBookingId = new Map<string, TripBatch>();
+  for (const batch of journey.batches) {
+    if (batch.lead) batchByLeadId.set(batch.lead.id, batch);
+    for (const booking of batch.bookings) {
+      batchByBookingId.set(booking.id, batch);
+    }
+  }
+
+  const flipCardToBack = (cardKey: string) => {
+    setFrontPinnedCardIds((current) => ({ ...current, [cardKey]: false }));
+    setFlippedCardIds((current) => ({ ...current, [cardKey]: !current[cardKey] }));
+  };
+
+  const flipCardToFront = (cardKey: string) => {
+    setFlippedCardIds((current) => ({ ...current, [cardKey]: false }));
+    setFrontPinnedCardIds((current) => ({ ...current, [cardKey]: true }));
+  };
+
+  const clearCardFrontPin = (cardKey: string) => {
+    if (frontPinnedCardIds[cardKey]) {
+      setFrontPinnedCardIds((current) => ({ ...current, [cardKey]: false }));
+    }
+  };
   if (step === "lead") {
     return (
       <div className="journey-panel" aria-label={`Leads for ${journey.customerName}`}>
@@ -112,183 +197,77 @@ export function CustomerJourneyPanel({
         ) : (
           <div className="journey-records-list">
             {journey.leads.map((lead) => {
-              const followUpHistory = [...(lead.followUps ?? [])].reverse();
               const linkedPkg = lead.packageId
                 ? packages.find((pkg) => pkg.id === lead.packageId)
                 : undefined;
-              const paxDetail =
-                lead.adults !== undefined
-                  ? `${lead.adults} Adults${lead.children ? `, ${lead.children} Children` : ""}${lead.infants ? `, ${lead.infants} Infants` : ""}`
-                  : `${lead.travellers} pax`;
+              const batch = batchByLeadId.get(lead.id);
 
               return (
-                <article className="journey-record-card" key={lead.id}>
-                  <div className="journey-record-head">
-                    <div className="journey-record-title">
-                      <span className="booking-code">{lead.id}</span>
-                      <strong>
-                        {lead.destination}
-                        {lead.nights ? ` · ${lead.nights}N` : ""}
-                      </strong>
-                      {renderStatusPill(lead.status)}
-                      {lead.priority && (
-                        <span className="lead-priority-pill" data-priority={lead.priority}>
-                          {lead.priority}
-                        </span>
-                      )}
-                    </div>
-                    <div className="journey-record-actions">
-                      {lead.status !== "Won" && lead.status !== "Lost" && (
-                        <>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onOpenFollowUp(lead)}
-                          >
-                            <CalendarClock size={14} /> Log Follow-up
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onOpenLeadInTripBuilder(lead)}
-                          >
-                            <Sparkles size={14} /> Trip Builder
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onBookLead(lead)}
-                          >
-                            <Plane size={14} /> Book now
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        type="button"
-                        className="button-hero"
-                        size="sm"
-                        onClick={() => onEditLead(lead)}
+                <div key={lead.id} className="journey-lead-batch-wrap">
+                  {batch && journey.batches.length > 1 && (
+                    <div className="journey-lead-batch-strip">
+                      <span className="journey-batch-pill">
+                        <Layers size={12} /> Batch #{batch.batchNumber}
+                      </span>
+                      <span className="journey-batch-strip-meta">
+                        {batch.quotes.length} quote{batch.quotes.length === 1 ? "" : "s"} ·{" "}
+                        {batch.bookings.length} booking{batch.bookings.length === 1 ? "" : "s"}
+                        {batch.acceptedQuote ? ` · Final: ${batch.acceptedQuote.id}` : ""}
+                      </span>
+                      <span
+                        className="journey-batch-status"
+                        data-status={batch.status}
                       >
-                        <Pencil size={14} /> Edit Lead
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="view-detail-grid">
-                    <div className="view-detail-item">
-                      <span className="price-caption">Client</span>
-                      <strong>
-                        {lead.name}
-                        {lead.company ? ` (${lead.company})` : ""}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Contact</span>
-                      <strong>
-                        {[
-                          lead.phone,
-                          lead.whatsapp && lead.whatsapp !== lead.phone
-                            ? `WA: ${lead.whatsapp}`
-                            : "",
-                          lead.email,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "—"}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Client City &amp; Departure</span>
-                      <strong>
-                        {[lead.city, lead.departureCity ? `From ${lead.departureCity}` : ""]
-                          .filter(Boolean)
-                          .join(" · ") || "—"}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Travel Dates</span>
-                      <strong>
-                        {lead.travelDate || "Flexible"}
-                        {lead.returnDate ? ` → ${lead.returnDate}` : ""}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Travellers</span>
-                      <strong>{paxDetail}</strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Budget</span>
-                      <strong>
-                        {formatCurrency(lead.budget)}
-                        {lead.budgetType ? ` (${lead.budgetType})` : ""}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Stay &amp; Services</span>
-                      <strong>
-                        {[
-                          lead.hotelCategory,
-                          lead.mealPlan,
-                          lead.flightRequired ? `Flights: ${lead.flightRequired}` : "",
-                          lead.visaRequired ? `Visa: ${lead.visaRequired}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "—"}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Source &amp; Owner</span>
-                      <strong>
-                        {lead.source}
-                        {lead.assignedTo ? ` · ${lead.assignedTo}` : ""} · Next:{" "}
-                        {lead.followUp}
-                      </strong>
-                    </div>
-                  </div>
-
-                  {linkedPkg && (
-                    <div className="view-detail-section">
-                      <span className="eyebrow">Interested Package</span>
-                      <p className="muted-copy">
-                        {linkedPkg.id} · {linkedPkg.title} ({linkedPkg.nights}N/
-                        {linkedPkg.days}D · {formatCurrency(linkedPkg.price)})
-                      </p>
+                        {batch.status}
+                      </span>
                     </div>
                   )}
-
-                  {lead.notes && (
-                    <div className="view-detail-section">
-                      <span className="eyebrow">Notes</span>
-                      <p className="muted-copy">{lead.notes}</p>
-                    </div>
-                  )}
-
-                  <div className="view-detail-section">
-                    <span className="eyebrow">
-                      Follow-up History ({followUpHistory.length})
-                    </span>
-                    {followUpHistory.length === 0 ? (
-                      <p className="muted-copy">No follow-ups logged yet.</p>
-                    ) : (
-                      <div className="followup-timeline">
-                        {followUpHistory.map((item) => (
-                          <div key={item.id} className="followup-timeline-item">
-                            <div className="followup-timeline-top">
-                              <div className="followup-timeline-badges">
-                                <span className="vault-relation-pill">{item.channel}</span>
-                                <span className="followup-outcome-pill">{item.outcome}</span>
-                              </div>
-                              <span className="muted-copy">{item.date}</span>
-                            </div>
-                            <p className="followup-timeline-note">{item.note}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </article>
+                  <LeadDetailCard
+                    lead={lead}
+                    linkedPackage={linkedPkg}
+                    renderStatusPill={renderStatusPill}
+                    actions={
+                      <>
+                        {lead.status !== "Won" && lead.status !== "Lost" && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => onOpenFollowUp(lead)}
+                            >
+                              <CalendarClock size={14} /> Log Follow-up
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => onOpenLeadInTripBuilder(lead)}
+                            >
+                              <Sparkles size={14} /> Trip Builder
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => onBookLead(lead)}
+                            >
+                              <Plane size={14} /> Book now
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          type="button"
+                          className="button-hero"
+                          size="sm"
+                          onClick={() => onEditLead(lead)}
+                        >
+                          <Pencil size={14} /> Edit Lead
+                        </Button>
+                      </>
+                    }
+                  />
+                </div>
               );
             })}
           </div>
@@ -302,6 +281,281 @@ export function CustomerJourneyPanel({
       (sum, q) => sum + ((q.sellingPrice || 0) - (q.costTotal || 0)),
       0,
     );
+    const selectableQuoteStatuses: QuoteStatus[] = ["Draft", "Sent", "Interested", "Declined"];
+    const quoteBatches = journey.batches.filter((batch) => batch.quotes.length > 0);
+    const visibleBatches =
+      selectedBatchFilter === "all"
+        ? quoteBatches
+        : quoteBatches.filter((batch) => batch.id === selectedBatchFilter);
+    const hasOpenLead = journey.leads.some(
+      (item) => item.status !== "Won" && item.status !== "Lost",
+    );
+
+    const renderQuoteCard = (
+      quote: Quote,
+      index: number,
+      batchQuotesLength: number,
+      batch: TripBatch,
+    ) => {
+      const margin = quote.sellingPrice - quote.costTotal;
+      const marginPct =
+        quote.sellingPrice > 0 ? Math.round((margin / quote.sellingPrice) * 100) : 0;
+      const cardKey = `quote-${quote.id}`;
+      const isFlipped = Boolean(flippedCardIds[cardKey]);
+      const isFrontPinned = Boolean(frontPinnedCardIds[cardKey]);
+      const isUnchosenAfterBooking = Boolean(
+        batch.acceptedQuote &&
+          quote.id !== batch.acceptedQuote.id &&
+          quote.status !== "Accepted" &&
+          quote.status !== "Declined",
+      );
+      const canConvert =
+        quote.status !== "Accepted" && quote.status !== "Declined" && !batch.isEnded;
+
+      return (
+        <article
+          className={`quote-flip-card${isFlipped ? " is-flipped" : ""}${isFrontPinned ? " is-front-pinned" : ""}${isUnchosenAfterBooking ? " is-batch-alt" : ""}`}
+          key={quote.id}
+          aria-label={`Quote ${quote.id}`}
+          onMouseLeave={() => clearCardFrontPin(cardKey)}
+        >
+          <div className="quote-flip-inner">
+            <div className="quote-flip-face quote-flip-front">
+              <div className="quote-card-top">
+                <div className="quote-card-badges">
+                  <span className="quote-card-index">
+                    #{index + 1} of {batchQuotesLength}
+                  </span>
+                  <span className="booking-code">{quote.id}</span>
+                  {renderStatusPill(quote.status)}
+                  {isUnchosenAfterBooking && (
+                    <span className="quote-alt-pill">
+                      {batch.isEnded ? "Not selected" : "Alt option"}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="quote-flip-toggle"
+                  aria-label={`Flip quote ${quote.id}`}
+                  title="Flip card for breakdown"
+                  onClick={() => flipCardToBack(cardKey)}
+                >
+                  <RotateCw size={13} />
+                  <span>Flip</span>
+                </button>
+              </div>
+
+              <div className="quote-card-hero">
+                <h3 className="quote-card-title">{quote.tripTitle}</h3>
+                <div className="quote-card-meta-chips">
+                  <span>
+                    <MapPin size={12} /> {quote.destination}
+                  </span>
+                  <span>
+                    <CalendarDays size={12} /> {quote.travelDate}
+                  </span>
+                  <span>
+                    <Users size={12} /> {quote.travellers} pax
+                  </span>
+                </div>
+              </div>
+
+              <div className="quote-card-price-panel">
+                <div>
+                  <span className="price-caption">Selling Price</span>
+                  <strong className="quote-card-price">
+                    {formatCurrency(quote.sellingPrice)}
+                  </strong>
+                </div>
+                <div className="quote-card-margin-box">
+                  <span className="price-caption">Cost / Margin</span>
+                  <strong>
+                    {formatCurrency(quote.costTotal)} ·{" "}
+                    <span className={margin < 0 ? "is-negative" : "is-positive"}>
+                      {formatCurrency(margin)} ({marginPct}%)
+                    </span>
+                  </strong>
+                </div>
+              </div>
+
+              <div className="quote-card-footer">
+                <div className="quote-card-actions">
+                  {canConvert ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="convert-trip-btn"
+                      onClick={() => onAcceptQuote(quote)}
+                    >
+                      <span>Convert to Trip</span>
+                      <span className="convert-trip-arrows" aria-hidden="true">
+                        <span>&gt;</span>
+                        <span>&gt;</span>
+                        <span>&gt;</span>
+                      </span>
+                    </Button>
+                  ) : quote.status === "Accepted" ? (
+                    <span className="quote-converted-pill">
+                      <Check size={13} />{" "}
+                      {quote.bookingId ? `Trip ${quote.bookingId}` : "Converted"}
+                    </span>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onEditQuote(quote)}
+                  >
+                    <Pencil size={13} /> Edit Quote
+                  </Button>
+                  {onPrintQuote && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={`Print quote ${quote.id}`}
+                      title={`Print quote ${quote.id}`}
+                      onClick={() => onPrintQuote(quote)}
+                    >
+                      <Printer size={13} /> Print
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="icon-action-btn icon-action-delete"
+                    aria-label={`Delete quote ${quote.id}`}
+                    title={`Delete quote ${quote.id}`}
+                    onClick={() => onDeleteQuote(quote)}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </div>
+                <span className="quote-flip-hint">Hover to flip details</span>
+              </div>
+            </div>
+
+            <div className="quote-flip-face quote-flip-back">
+              <div className="quote-card-top">
+                <div className="quote-card-badges">
+                  <span className="eyebrow">Proposal Breakdown · {quote.id}</span>
+                  {renderStatusPill(quote.status)}
+                </div>
+                <button
+                  type="button"
+                  className="quote-flip-toggle"
+                  aria-label={`Show front of quote ${quote.id}`}
+                  title="Flip to front"
+                  onClick={() => flipCardToFront(cardKey)}
+                >
+                  <RotateCw size={13} />
+                  <span>Front</span>
+                </button>
+              </div>
+
+              <div className="quote-back-details">
+                <div className="quote-back-item">
+                  <span className="price-caption">Client</span>
+                  <strong>
+                    {quote.customerName} · {quote.phone || quote.email || "—"}
+                  </strong>
+                </div>
+                <div className="quote-back-item">
+                  <span className="price-caption">Created / Lead</span>
+                  <strong>
+                    {quote.createdAt} · {quote.leadId || "—"}
+                  </strong>
+                </div>
+                <div className="quote-back-item quote-back-notes">
+                  <span className="price-caption">Notes</span>
+                  <p className="muted-copy">
+                    {quote.notes || "No proposal remarks added."}
+                  </p>
+                </div>
+              </div>
+
+              {quote.status !== "Accepted" && (
+                <div
+                  className="quote-back-status-row"
+                  role="group"
+                  aria-label={`Status for ${quote.id}`}
+                >
+                  <span className="price-caption">Quote Status</span>
+                  <div className="quote-back-status-pills">
+                    {selectableQuoteStatuses.map((statusOption) => (
+                      <button
+                        key={statusOption}
+                        type="button"
+                        className="quote-status-chip-btn"
+                        data-status={statusOption}
+                        data-active={quote.status === statusOption}
+                        onClick={() => onChangeQuoteStatus(quote, statusOption)}
+                      >
+                        {statusOption}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="quote-card-footer">
+                <div className="quote-card-actions">
+                  {canConvert && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="convert-trip-btn"
+                      onClick={() => onAcceptQuote(quote)}
+                    >
+                      <span>Convert to Trip</span>
+                      <span className="convert-trip-arrows" aria-hidden="true">
+                        <span>&gt;</span>
+                        <span>&gt;</span>
+                        <span>&gt;</span>
+                      </span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onEditQuote(quote)}
+                  >
+                    <Pencil size={13} /> Edit
+                  </Button>
+                  {onPrintQuote && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={`Print quote ${quote.id} from details`}
+                      title={`Print quote ${quote.id}`}
+                      onClick={() => onPrintQuote(quote)}
+                    >
+                      <Printer size={13} /> Print
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="icon-action-btn icon-action-delete"
+                    aria-label={`Delete quote ${quote.id} from details`}
+                    title={`Delete quote ${quote.id}`}
+                    onClick={() => onDeleteQuote(quote)}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+      );
+    };
+
     return (
       <div className="journey-panel" aria-label={`Quotes for ${journey.customerName}`}>
         <div className="journey-panel-head">
@@ -316,12 +570,18 @@ export function CustomerJourneyPanel({
             className="button-hero"
             onClick={() => onNewQuoteForCustomer(journey)}
           >
-            <Sparkles size={14} /> New Quote in Trip Builder
+            <Plus size={14} /> {hasOpenLead || journey.leads.length === 0 ? "New Quote" : "New Trip Quote"}
           </Button>
         </div>
 
         {journey.quotes.length > 0 && (
           <div className="metric-strip metric-strip-quiet">
+            <div className="metric-item">
+              <span className="metric-label">Trip Batches</span>
+              <strong className="metric-value">
+                {String(quoteBatches.length).padStart(2, "0")}
+              </strong>
+            </div>
             <div className="metric-item">
               <span className="metric-label">Total Quotes</span>
               <strong className="metric-value">
@@ -341,6 +601,35 @@ export function CustomerJourneyPanel({
           </div>
         )}
 
+        {quoteBatches.length > 1 && (
+          <div className="journey-batch-filter-bar" role="group" aria-label="Filter trip batches">
+            <button
+              type="button"
+              className="journey-batch-filter-pill"
+              data-active={selectedBatchFilter === "all"}
+              onClick={() => setSelectedBatchFilter("all")}
+            >
+              <span>All Batches</span>
+              <b>{quoteBatches.length}</b>
+            </button>
+            {quoteBatches.map((batch) => (
+              <button
+                key={batch.id}
+                type="button"
+                className="journey-batch-filter-pill"
+                data-active={selectedBatchFilter === batch.id}
+                data-ended={batch.isEnded}
+                onClick={() => setSelectedBatchFilter(batch.id)}
+              >
+                <span>
+                  Batch #{batch.batchNumber} · {batch.destination}
+                </span>
+                <b>{batch.quotes.length}</b>
+              </button>
+            ))}
+          </div>
+        )}
+
         {journey.quotes.length === 0 ? (
           <div className="journey-empty-card">
             <p className="muted-copy">
@@ -351,91 +640,90 @@ export function CustomerJourneyPanel({
               className="button-hero"
               onClick={() => onNewQuoteForCustomer(journey)}
             >
-              <Sparkles size={14} /> Build Quote for {journey.customerName}
+              <Plus size={14} /> Create Quote for {journey.customerName}
             </Button>
           </div>
         ) : (
-          <div className="journey-records-list">
-            {journey.quotes.map((quote) => {
-              const margin = quote.sellingPrice - quote.costTotal;
+          <div className="journey-batches-stack">
+            {visibleBatches.map((batch) => {
+              const expanded = isBatchExpanded(batch, quoteBatches.length);
+              const finalizedBooking = batch.bookings[0];
+
               return (
-                <article className="journey-record-card" key={quote.id}>
-                  <div className="journey-record-head">
-                    <div className="journey-record-title">
-                      <span className="booking-code">{quote.id}</span>
-                      <strong>{quote.tripTitle}</strong>
-                      {renderStatusPill(quote.status)}
+                <section
+                  key={batch.id}
+                  className="journey-batch-card"
+                  data-ended={batch.isEnded}
+                  aria-label={`Trip Batch #${batch.batchNumber} · ${batch.destination}`}
+                >
+                  <header className="journey-batch-head">
+                    <div className="journey-batch-title-wrap">
+                      <div className="journey-batch-badges">
+                        <span className="journey-batch-pill">
+                          <Layers size={12} /> Batch #{batch.batchNumber}
+                        </span>
+                        {batch.lead && <span className="booking-code">{batch.lead.id}</span>}
+                        <span className="journey-batch-status" data-status={batch.status}>
+                          {batch.status}
+                        </span>
+                      </div>
+                      <div className="journey-batch-heading">
+                        <strong>{batch.title}</strong>
+                        <span className="muted-copy">
+                          {batch.quotes.length} quote{batch.quotes.length === 1 ? "" : "s"}
+                          {batch.acceptedQuote
+                            ? ` · Final: ${batch.acceptedQuote.id}${
+                                finalizedBooking ? ` → ${finalizedBooking.id}` : ""
+                              }`
+                            : " · Pending selection"}
+                        </span>
+                      </div>
                     </div>
-                    <div className="journey-record-actions">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onOpenQuoteInTripBuilder(quote)}
-                      >
-                        <Sparkles size={14} /> Trip Builder
-                      </Button>
-                      {(quote.status === "Draft" || quote.status === "Sent") && (
+
+                    <div className="journey-batch-actions">
+                      {batch.lead &&
+                        batch.lead.status !== "Won" &&
+                        batch.lead.status !== "Lost" &&
+                        onAddQuoteToBatch && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onAddQuoteToBatch(batch.lead!)}
+                          >
+                            <Plus size={12} /> Add Quote
+                          </Button>
+                        )}
+                      {quoteBatches.length > 1 && (
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
-                          onClick={() => onAcceptQuote(quote)}
+                          aria-expanded={expanded}
+                          onClick={() => toggleBatchExpand(batch, quoteBatches.length)}
                         >
-                          <Check size={14} /> Accept &amp; Book
+                          {expanded ? (
+                            <>
+                              Hide <ChevronUp size={14} />
+                            </>
+                          ) : (
+                            <>
+                              Show {batch.quotes.length} <ChevronDown size={14} />
+                            </>
+                          )}
                         </Button>
                       )}
-                      <Button
-                        type="button"
-                        className="button-hero"
-                        size="sm"
-                        onClick={() => onEditQuote(quote)}
-                      >
-                        <Pencil size={14} /> Edit Quote
-                      </Button>
                     </div>
-                  </div>
+                  </header>
 
-                  <div className="view-detail-grid">
-                    <div className="view-detail-item">
-                      <span className="price-caption">Client</span>
-                      <strong>
-                        {quote.customerName} · {quote.phone || quote.email || "—"}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Destination &amp; Date</span>
-                      <strong>
-                        {quote.destination} · {quote.travelDate} ({quote.travellers} pax)
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Selling Price</span>
-                      <strong>{formatCurrency(quote.sellingPrice)}</strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Cost / Margin</span>
-                      <strong>
-                        {formatCurrency(quote.costTotal)} / {formatCurrency(margin)}
-                      </strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Created</span>
-                      <strong>{quote.createdAt}</strong>
-                    </div>
-                    <div className="view-detail-item">
-                      <span className="price-caption">Linked Lead</span>
-                      <strong>{quote.leadId || "—"}</strong>
-                    </div>
-                  </div>
-
-                  {quote.notes && (
-                    <div className="view-detail-section">
-                      <span className="eyebrow">Notes</span>
-                      <p className="muted-copy">{quote.notes}</p>
+                  {expanded && (
+                    <div className="journey-quote-cards-grid">
+                      {batch.quotes.map((quote, index) =>
+                        renderQuoteCard(quote, index, batch.quotes.length, batch),
+                      )}
                     </div>
                   )}
-                </article>
+                </section>
               );
             })}
           </div>
@@ -447,6 +735,22 @@ export function CustomerJourneyPanel({
   if (step === "client") {
     const customer = journey.customer;
     const stats = customer ? countCustomerDocuments(customer) : { memberCount: 0, docCount: 0 };
+    const fallbackInitials = journey.customerName
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "CL";
+    const requiredDocs = customer?.requiredDocs ?? [];
+    const members = customer?.members ?? [];
+    const uploadedDocLabels = new Set(
+      members.flatMap((member) => [
+        ...member.documents.map((doc) => (doc.label || doc.type).trim().toLowerCase()),
+        ...(member.passportNumber ? ["passport"] : []),
+        ...(member.aadharNumber ? ["aadhar"] : []),
+        ...(member.panNumber ? ["pan", "pan card"] : []),
+      ]),
+    );
 
     return (
       <div className="journey-panel" aria-label={`Client details for ${journey.customerName}`}>
@@ -487,14 +791,35 @@ export function CustomerJourneyPanel({
         </div>
 
         {!customer ? (
-          <div className="journey-record-card">
-            <div className="journey-empty-banner">
-              <div>
-                <strong>Client profile not saved in Vault yet</strong>
-                <p className="muted-copy">
-                  Showing contact details captured from the enquiry. Create the client profile to
-                  store family members, passport/ID documents, and reuse across bookings.
-                </p>
+          <div className="client-hero-card client-hero-unlinked">
+            <div className="client-hero-top">
+              <div className="client-hero-identity">
+                <div className="client-hero-avatar" aria-hidden="true">
+                  {fallbackInitials}
+                </div>
+                <div className="client-hero-copy">
+                  <div className="client-hero-title-row">
+                    <h3>{journey.customerName}</h3>
+                    <span className="client-status-pill is-pending">Vault Pending</span>
+                  </div>
+                  <div className="client-hero-pills">
+                    {journey.phone && (
+                      <span className="client-info-chip">
+                        <Phone size={12} /> {journey.phone}
+                      </span>
+                    )}
+                    {journey.email && (
+                      <span className="client-info-chip">
+                        <Mail size={12} /> {journey.email}
+                      </span>
+                    )}
+                    {journey.city && (
+                      <span className="client-info-chip">
+                        <MapPin size={12} /> {journey.city}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
               <Button
                 type="button"
@@ -504,131 +829,228 @@ export function CustomerJourneyPanel({
                 <UserPlus size={14} /> Create Client Profile
               </Button>
             </div>
-            <div className="view-detail-grid">
-              <div className="view-detail-item">
-                <span className="price-caption">Name</span>
-                <strong>{journey.customerName}</strong>
-              </div>
-              <div className="view-detail-item">
-                <span className="price-caption">Phone</span>
-                <strong>{journey.phone || "—"}</strong>
-              </div>
-              <div className="view-detail-item">
-                <span className="price-caption">Email</span>
-                <strong>{journey.email || "—"}</strong>
-              </div>
-              <div className="view-detail-item">
-                <span className="price-caption">City</span>
-                <strong>{journey.city || "—"}</strong>
-              </div>
-            </div>
+            <p className="muted-copy client-unlinked-note">
+              Contact details are synced from the enquiry. Save the profile to store family
+              members, passport/ID documents, and reuse across bookings.
+            </p>
           </div>
         ) : (
-          <div className="journey-records-list">
-            <article className="journey-record-card">
-              <div className="view-detail-grid">
-                <div className="view-detail-item">
-                  <span className="price-caption">Customer ID</span>
-                  <strong>{customer.id}</strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">Name</span>
-                  <strong>{customer.name}</strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">Phone</span>
-                  <strong>{customer.phone || "—"}</strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">Email</span>
-                  <strong>{customer.email || "—"}</strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">City / Nationality</span>
-                  <strong>
-                    {[customer.city, customer.nationality].filter(Boolean).join(" · ") || "—"}
-                  </strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">Date of Birth / Emergency</span>
-                  <strong>
-                    {[customer.dob, customer.emergencyContact].filter(Boolean).join(" · ") || "—"}
-                  </strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">Lifetime Value</span>
-                  <strong>
-                    {customer.trips} trips · {formatCurrency(customer.spent)}
-                  </strong>
-                </div>
-                <div className="view-detail-item">
-                  <span className="price-caption">Next Departure / Vault</span>
-                  <strong>
-                    {customer.nextTrip} · {stats.memberCount} members · {stats.docCount} docs
-                  </strong>
+          <div className="client-vault-layout">
+            <article className="client-hero-card">
+              <div className="client-hero-top">
+                <div className="client-hero-identity">
+                  <div className="client-hero-avatar" aria-hidden="true">
+                    {customer.initials || fallbackInitials}
+                  </div>
+                  <div className="client-hero-copy">
+                    <div className="client-hero-title-row">
+                      <h3>{customer.name}</h3>
+                      <span className="booking-code">{customer.id}</span>
+                      {customer.nationality && (
+                        <span className="client-status-pill">
+                          <Globe2 size={11} /> {customer.nationality}
+                        </span>
+                      )}
+                    </div>
+                    <div className="client-hero-pills">
+                      <span className="client-info-chip">
+                        <Phone size={12} /> {customer.phone || "No phone"}
+                      </span>
+                      {customer.email && (
+                        <span className="client-info-chip">
+                          <Mail size={12} /> {customer.email}
+                        </span>
+                      )}
+                      {customer.city && (
+                        <span className="client-info-chip">
+                          <MapPin size={12} /> {customer.city}
+                        </span>
+                      )}
+                      {customer.dob && (
+                        <span className="client-info-chip">
+                          <CalendarDays size={12} /> DOB: {customer.dob}
+                        </span>
+                      )}
+                      {customer.emergencyContact && (
+                        <span className="client-info-chip">
+                          <ShieldCheck size={12} /> Emergency: {customer.emergencyContact}
+                        </span>
+                      )}
+                      {customer.address && (
+                        <span className="client-info-chip">
+                          <MapPin size={12} /> {customer.address}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {customer.address && (
-                <div className="view-detail-section">
-                  <span className="eyebrow">Address</span>
-                  <p className="muted-copy">{customer.address}</p>
-                </div>
-              )}
-
-              {(customer.requiredDocs ?? []).length > 0 && (
-                <div className="view-detail-section">
-                  <span className="eyebrow">Required Documents Checklist</span>
-                  <div className="quote-inclusions">
-                    {(customer.requiredDocs ?? []).map((docName) => (
-                      <span key={docName}>
-                        <Check size={13} /> {docName}
-                      </span>
-                    ))}
+              <div className="client-hero-kpis">
+                <div className="client-kpi-tile">
+                  <span className="client-kpi-icon" data-tone="indigo" aria-hidden="true">
+                    <Plane size={15} />
+                  </span>
+                  <div>
+                    <span className="price-caption">Trips Completed</span>
+                    <strong>{customer.trips} trips</strong>
                   </div>
                 </div>
-              )}
-
-              <div className="view-detail-section">
-                <span className="eyebrow">
-                  Traveller Members ({(customer.members ?? []).length})
-                </span>
-                {(customer.members ?? []).length === 0 ? (
-                  <p className="muted-copy">No traveller members added yet.</p>
-                ) : (
-                  <div className="view-detail-list">
-                    {(customer.members ?? []).map((member) => (
-                      <div className="journey-member-card" key={member.id}>
-                        <div className="view-detail-row">
-                          <span>
-                            <strong>{member.name}</strong> ({member.relation})
-                            {member.passportNumber ? ` · Passport: ${member.passportNumber}` : ""}
-                            {member.aadharNumber ? ` · Aadhar: ${member.aadharNumber}` : ""}
-                            {member.panNumber ? ` · PAN: ${member.panNumber}` : ""}
-                          </span>
-                          <span className="muted-copy">{member.documents.length} docs</span>
-                        </div>
-                        {member.documents.length > 0 && (
-                          <div className="journey-doc-chips">
-                            {member.documents.map((doc) => (
-                              <button
-                                key={doc.id}
-                                type="button"
-                                className="doc-count-chip"
-                                onClick={() => onPreviewDocument(doc, member.name)}
-                              >
-                                <Eye size={12} /> {doc.label || doc.type}
-                                {doc.number ? ` · ${doc.number}` : ""}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                <div className="client-kpi-tile">
+                  <span className="client-kpi-icon" data-tone="emerald" aria-hidden="true">
+                    <Wallet size={15} />
+                  </span>
+                  <div>
+                    <span className="price-caption">Lifetime Value</span>
+                    <strong>{formatCurrency(customer.spent)}</strong>
                   </div>
-                )}
+                </div>
+                <div className="client-kpi-tile">
+                  <span className="client-kpi-icon" data-tone="amber" aria-hidden="true">
+                    <CalendarClock size={15} />
+                  </span>
+                  <div>
+                    <span className="price-caption">Next Departure</span>
+                    <strong>{customer.nextTrip || "—"}</strong>
+                  </div>
+                </div>
+                <div className="client-kpi-tile">
+                  <span className="client-kpi-icon" data-tone="sky" aria-hidden="true">
+                    <BadgeCheck size={15} />
+                  </span>
+                  <div>
+                    <span className="price-caption">Vault Ready</span>
+                    <strong>
+                      {stats.memberCount} members · {stats.docCount} docs
+                    </strong>
+                  </div>
+                </div>
               </div>
             </article>
+
+            <div className="client-bento-grid">
+              <section className="client-section-card" aria-label="Required documents">
+                <div className="client-section-head">
+                  <div className="client-section-title">
+                    <span className="client-section-icon" aria-hidden="true">
+                      <FileCheck2 size={15} />
+                    </span>
+                    <div>
+                      <h4>Required Documents</h4>
+                      <p className="muted-copy">Checklist for visa &amp; booking readiness</p>
+                    </div>
+                  </div>
+                  <span className="leads-kanban-col-count">{requiredDocs.length}</span>
+                </div>
+
+                {requiredDocs.length === 0 ? (
+                  <p className="muted-copy">No required documents configured yet.</p>
+                ) : (
+                  <div className="client-req-docs-list">
+                    {requiredDocs.map((docName) => {
+                      const isReady = uploadedDocLabels.has(docName.trim().toLowerCase());
+                      return (
+                        <div
+                          key={docName}
+                          className="client-req-doc-chip"
+                          data-ready={isReady}
+                        >
+                          <span className="client-req-doc-check" aria-hidden="true">
+                            <Check size={12} />
+                          </span>
+                          <span>{docName}</span>
+                          <span className="client-req-doc-state">
+                            {isReady ? "On file" : "Required"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="client-section-card" aria-label="Traveller members">
+                <div className="client-section-head">
+                  <div className="client-section-title">
+                    <span className="client-section-icon" aria-hidden="true">
+                      <Users size={15} />
+                    </span>
+                    <div>
+                      <h4>Traveller Members</h4>
+                      <p className="muted-copy">Passengers &amp; uploaded identity cards</p>
+                    </div>
+                  </div>
+                  <span className="leads-kanban-col-count">{members.length}</span>
+                </div>
+
+                {members.length === 0 ? (
+                  <p className="muted-copy">No traveller members added yet.</p>
+                ) : (
+                  <div className="client-members-grid">
+                    {members.map((member) => {
+                      const memberInitials = member.name
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((part) => part[0]?.toUpperCase() ?? "")
+                        .join("") || "TM";
+                      return (
+                        <div className="client-member-card" key={member.id}>
+                          <div className="client-member-top">
+                            <div className="client-member-ident">
+                              <span className="client-member-avatar" aria-hidden="true">
+                                {memberInitials}
+                              </span>
+                              <div>
+                                <strong>{member.name}</strong>
+                                <span className="client-member-relation">{member.relation}</span>
+                              </div>
+                            </div>
+                            <span className="client-member-doc-badge">
+                              {member.documents.length} docs
+                            </span>
+                          </div>
+
+                          {(member.passportNumber || member.aadharNumber || member.panNumber) && (
+                            <div className="client-member-id-pills">
+                              {member.passportNumber && (
+                                <span className="client-id-pill">
+                                  Passport: {member.passportNumber}
+                                </span>
+                              )}
+                              {member.aadharNumber && (
+                                <span className="client-id-pill">
+                                  Aadhar: {member.aadharNumber}
+                                </span>
+                              )}
+                              {member.panNumber && (
+                                <span className="client-id-pill">PAN: {member.panNumber}</span>
+                              )}
+                            </div>
+                          )}
+
+                          {member.documents.length > 0 && (
+                            <div className="journey-doc-chips">
+                              {member.documents.map((doc) => (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  className="doc-count-chip"
+                                  onClick={() => onPreviewDocument(doc, member.name)}
+                                >
+                                  <Eye size={12} /> {doc.label || doc.type}
+                                  {doc.number ? ` · ${doc.number}` : ""}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
           </div>
         )}
       </div>
@@ -693,123 +1115,254 @@ export function CustomerJourneyPanel({
           </Button>
         </div>
       ) : (
-        <div className="journey-records-list">
-          {journey.bookings.map((booking) => {
+        <div className="journey-quote-cards-grid">
+          {journey.bookings.map((booking, index) => {
+            const cardKey = `booking-${booking.id}`;
             const remaining = Math.max(booking.amount - booking.paid, 0);
             const bookingPayments = paymentsForBooking(journey.payments, booking.id);
             const docsProgress = getBookingDocsProgress(
               booking,
               journey.customer ?? undefined,
             );
+            const linkedQuote = booking.quoteId
+              ? journey.quotes.find((q) => q.id === booking.quoteId)
+              : undefined;
+            const isFlipped = Boolean(flippedCardIds[cardKey]);
+            const isFrontPinned = Boolean(frontPinnedCardIds[cardKey]);
+            const canRecordPay = booking.status !== "Closed" && remaining > 0;
 
             return (
-              <article className="journey-record-card" key={booking.id}>
-                <div className="journey-record-head">
-                  <div className="journey-record-title">
-                    <span className="booking-code">{booking.id}</span>
-                    <strong>{booking.destination}</strong>
-                    {renderStatusPill(booking.status)}
-                  </div>
-                  <div className="journey-record-actions">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onOpenBookingVault(booking)}
-                    >
-                      <FileText size={14} /> Docs &amp; Pax
-                    </Button>
-                    {booking.status !== "Closed" && remaining > 0 && (
-                      <Button
+              <article
+                className={`quote-flip-card booking-flip-card${isFlipped ? " is-flipped" : ""}${isFrontPinned ? " is-front-pinned" : ""}`}
+                key={booking.id}
+                aria-label={`Booking ${booking.id}`}
+                onMouseLeave={() => clearCardFrontPin(cardKey)}
+              >
+                <div className="quote-flip-inner">
+                  <div className="quote-flip-face quote-flip-front">
+                    <div className="quote-card-top">
+                      <div className="quote-card-badges">
+                        <span className="quote-card-index">
+                          #{index + 1} of {journey.bookings.length}
+                        </span>
+                        <span className="booking-code">{booking.id}</span>
+                        {renderStatusPill(booking.status)}
+                        {(() => {
+                          const bookingBatch = batchByBookingId.get(booking.id);
+                          if (!bookingBatch || journey.batches.length <= 1) return null;
+                          return (
+                            <span className="journey-batch-pill">
+                              Batch #{bookingBatch.batchNumber}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                      <button
                         type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onOpenPayment(booking)}
+                        className="quote-flip-toggle"
+                        aria-label={`Flip booking ${booking.id}`}
+                        title="Flip card for breakdown"
+                        onClick={() => flipCardToBack(cardKey)}
                       >
-                        <HandCoins size={14} /> Record Pay
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      className="button-hero"
-                      size="sm"
-                      onClick={() => onEditBooking(booking)}
-                    >
-                      <Pencil size={14} /> Edit Booking
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="view-detail-grid">
-                  <div className="view-detail-item">
-                    <span className="price-caption">Customer</span>
-                    <strong>{booking.customer}</strong>
-                  </div>
-                  <div className="view-detail-item">
-                    <span className="price-caption">Travel Date</span>
-                    <strong>{booking.travelDate}</strong>
-                  </div>
-                  <div className="view-detail-item">
-                    <span className="price-caption">Travellers &amp; Docs</span>
-                    <strong>
-                      {booking.travellers} pax · Docs {docsProgress.readyMembers}/
-                      {docsProgress.expectedTravellers}
-                    </strong>
-                  </div>
-                  <div className="view-detail-item">
-                    <span className="price-caption">Contract Value</span>
-                    <strong>{formatCurrency(booking.amount)}</strong>
-                  </div>
-                  <div className="view-detail-item">
-                    <span className="price-caption">Paid / Balance</span>
-                    <strong>
-                      {formatCurrency(booking.paid)} / {formatCurrency(remaining)}
-                    </strong>
-                  </div>
-                  <div className="view-detail-item">
-                    <span className="price-caption">Linked Records</span>
-                    <strong>
-                      {[booking.leadId, booking.quoteId].filter(Boolean).join(" · ") ||
-                        "Direct booking"}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="view-detail-section">
-                  <span className="eyebrow">
-                    Recorded Payments ({bookingPayments.length})
-                  </span>
-                  {bookingPayments.length === 0 ? (
-                    <p className="muted-copy">No payments recorded yet.</p>
-                  ) : (
-                    <div className="view-detail-list">
-                      {bookingPayments.map((payment) => (
-                        <div className="view-detail-row" key={payment.id}>
-                          <span>
-                            <strong>{payment.id}</strong> · {payment.paidAt} · {payment.method} ·{" "}
-                            {payment.accountId
-                              ? (accountNameById[payment.accountId] ?? "Account")
-                              : "Unlinked"}
-                            {payment.note ? ` · ${payment.note}` : ""}
-                          </span>
-                          <span className="journey-payment-right">
-                            <strong>{formatCurrency(payment.amount)}</strong>
-                            {booking.status !== "Closed" && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="row-action"
-                                onClick={() => onOpenPayment(booking, payment)}
-                              >
-                                <Pencil size={13} /> Edit
-                              </Button>
-                            )}
-                          </span>
-                        </div>
-                      ))}
+                        <RotateCw size={13} />
+                        <span>Flip</span>
+                      </button>
                     </div>
-                  )}
+
+                    <div className="quote-card-hero">
+                      <h3 className="quote-card-title">
+                        {linkedQuote?.tripTitle || booking.destination}
+                      </h3>
+                      <div className="quote-card-meta-chips">
+                        <span>
+                          <MapPin size={12} /> {booking.destination}
+                        </span>
+                        <span>
+                          <CalendarDays size={12} /> {booking.travelDate}
+                        </span>
+                        <span>
+                          <Users size={12} /> {booking.travellers} pax
+                        </span>
+                        <span>
+                          <FileText size={12} /> Docs {docsProgress.readyMembers}/
+                          {docsProgress.expectedTravellers}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="quote-card-price-panel">
+                      <div>
+                        <span className="price-caption">Contract Value</span>
+                        <strong className="quote-card-price">
+                          {formatCurrency(booking.amount)}
+                        </strong>
+                      </div>
+                      <div className="quote-card-margin-box">
+                        <span className="price-caption">Paid / Balance</span>
+                        <strong>
+                          {formatCurrency(booking.paid)} ·{" "}
+                          <span className={remaining > 0 ? "is-negative" : "is-positive"}>
+                            {remaining > 0 ? `${formatCurrency(remaining)} due` : "Settled"}
+                          </span>
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="quote-card-footer">
+                      <div className="quote-card-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onOpenBookingVault(booking)}
+                        >
+                          <FileText size={13} /> Docs &amp; Pax
+                        </Button>
+                        {canRecordPay && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onOpenPayment(booking)}
+                          >
+                            <HandCoins size={13} /> Record Pay
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          className="button-hero"
+                          size="sm"
+                          onClick={() => onEditBooking(booking)}
+                        >
+                          <Pencil size={13} /> Edit Booking
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="icon-action-btn icon-action-delete"
+                          aria-label={`Delete booking ${booking.id}`}
+                          title={`Delete booking ${booking.id}`}
+                          onClick={() => onDeleteBooking(booking)}
+                        >
+                          <Trash2 size={14} />
+                        </Button>
+                      </div>
+                      <span className="quote-flip-hint">Hover to flip details</span>
+                    </div>
+                  </div>
+
+                  <div className="quote-flip-face quote-flip-back">
+                    <div className="quote-card-top">
+                      <div className="quote-card-badges">
+                        <span className="eyebrow">Booking Details · {booking.id}</span>
+                        {renderStatusPill(booking.status)}
+                      </div>
+                      <button
+                        type="button"
+                        className="quote-flip-toggle"
+                        aria-label={`Show front of booking ${booking.id}`}
+                        title="Flip to front"
+                        onClick={() => flipCardToFront(cardKey)}
+                      >
+                        <RotateCw size={13} />
+                        <span>Front</span>
+                      </button>
+                    </div>
+
+                    <div className="quote-back-details">
+                      <div className="quote-back-item">
+                        <span className="price-caption">Customer</span>
+                        <strong>{booking.customer}</strong>
+                      </div>
+                      <div className="quote-back-item">
+                        <span className="price-caption">Linked Records</span>
+                        <strong>
+                          {[booking.leadId, booking.quoteId].filter(Boolean).join(" · ") ||
+                            "Direct booking"}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="booking-back-payments">
+                      <span className="price-caption">
+                        Recorded Payments ({bookingPayments.length})
+                      </span>
+                      {bookingPayments.length === 0 ? (
+                        <p className="muted-copy booking-back-empty">No payments recorded yet.</p>
+                      ) : (
+                        <div className="booking-back-payments-list">
+                          {bookingPayments.map((payment) => (
+                            <div className="booking-back-payment-row" key={payment.id}>
+                              <span className="booking-back-payment-meta">
+                                <strong>{payment.id}</strong> · {payment.paidAt} · {payment.method} ·{" "}
+                                {payment.accountId
+                                  ? (accountNameById[payment.accountId] ?? "Account")
+                                  : "Unlinked"}
+                                {payment.note ? ` · ${payment.note}` : ""}
+                              </span>
+                              <span className="journey-payment-right">
+                                <strong>{formatCurrency(payment.amount)}</strong>
+                                {booking.status !== "Closed" && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="row-action"
+                                    onClick={() => onOpenPayment(booking, payment)}
+                                  >
+                                    <Pencil size={12} /> Edit
+                                  </Button>
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="quote-card-footer">
+                      <div className="quote-card-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onOpenBookingVault(booking)}
+                        >
+                          <FileText size={13} /> Docs &amp; Pax
+                        </Button>
+                        {canRecordPay && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onOpenPayment(booking)}
+                          >
+                            <HandCoins size={13} /> Record Pay
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onEditBooking(booking)}
+                        >
+                          <Pencil size={13} /> Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="icon-action-btn icon-action-delete"
+                          aria-label={`Delete booking ${booking.id} from details`}
+                          title={`Delete booking ${booking.id}`}
+                          onClick={() => onDeleteBooking(booking)}
+                        >
+                          <Trash2 size={14} />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </article>
             );

@@ -16,15 +16,16 @@ const MONTHS: Record<string, number> = {
   dec: 11,
 };
 
-export type PipelineColumnKey = "New" | "In progress" | "Won" | "Lost";
+export type PipelineColumnKey = "New" | "Contacted" | "Proposal sent" | "Won" | "Lost";
 
 export type CallbackRangeKey = "overdue" | "today" | "this_week" | "next_30_days" | "all_open";
 
 export function getPipelineColumn(status: LeadStatus): PipelineColumnKey {
   if (status === "New") return "New";
+  if (status === "Contacted") return "Contacted";
   if (status === "Won") return "Won";
   if (status === "Lost") return "Lost";
-  return "In progress";
+  return "Proposal sent";
 }
 
 export function getLeadInitials(name: string): string {

@@ -59,7 +59,19 @@ const makeSnapshot = (): DeskSnapshot => ({
       rating: "4.8",
     },
   ],
-  customers: [],
+  customers: [
+    {
+      id: "CU-201",
+      name: "Ravi Shankar",
+      initials: "RS",
+      email: "ravi@example.com",
+      phone: "+91 98400 77777",
+      city: "Chennai",
+      trips: 1,
+      spent: 95000,
+      nextTrip: "Bali",
+    },
+  ],
   leads: [
     {
       id: "LD-201",
@@ -174,11 +186,11 @@ beforeEach(() => {
 });
 
 describe("lead-utils pipeline & callback helpers", () => {
-  it("maps statuses to 4 pipeline columns", () => {
+  it("maps statuses to 5 pipeline columns", () => {
     expect(getPipelineColumn("New")).toBe("New");
-    expect(getPipelineColumn("Contacted")).toBe("In progress");
-    expect(getPipelineColumn("Qualified")).toBe("In progress");
-    expect(getPipelineColumn("Proposal sent")).toBe("In progress");
+    expect(getPipelineColumn("Contacted")).toBe("Contacted");
+    expect(getPipelineColumn("Qualified")).toBe("Proposal sent");
+    expect(getPipelineColumn("Proposal sent")).toBe("Proposal sent");
     expect(getPipelineColumn("Won")).toBe("Won");
     expect(getPipelineColumn("Lost")).toBe("Lost");
   });
@@ -257,7 +269,7 @@ describe("lead-utils pipeline & callback helpers", () => {
 });
 
 describe("Leads Pipeline & Callbacks Workflow", () => {
-  it("renders 4-column Kanban pipeline, switches to Callbacks reminders, and converts lead to Won booking", async () => {
+  it("renders 5-column Kanban pipeline, switches to Callbacks reminders, and converts lead to Won booking", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
@@ -266,14 +278,16 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
 
-    // 4-column Kanban board matching reference image
+    // 5-column Kanban board: New, Contacted, Proposal sent, Won, Lost
     const newCol = screen.getByRole("region", { name: "New column" });
-    const inProgressCol = screen.getByRole("region", { name: "In progress column" });
+    const contactedCol = screen.getByRole("region", { name: "Contacted column" });
+    const proposalSentCol = screen.getByRole("region", { name: "Proposal sent column" });
     const wonCol = screen.getByRole("region", { name: "Won column" });
     const lostCol = screen.getByRole("region", { name: "Lost column" });
 
     expect(within(newCol).getByText("Arjun Kapoor")).toBeInTheDocument();
-    expect(within(inProgressCol).getByText("Meena Sundaram")).toBeInTheDocument();
+    expect(within(contactedCol).getByText("Drop inquiries here")).toBeInTheDocument();
+    expect(within(proposalSentCol).getByText("Meena Sundaram")).toBeInTheDocument();
     expect(within(wonCol).getByText("Harish Menon")).toBeInTheDocument();
     expect(within(lostCol).getByText("Drop inquiries here")).toBeInTheDocument();
 
@@ -283,13 +297,15 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       within(screen.getByRole("tab", { name: /Callbacks/i })).getByText("2"),
     ).toBeInTheDocument();
 
-    // Log a follow-up on Arjun Kapoor -> moves from New to In progress
+    // Log 1 follow-up on Arjun Kapoor (New) -> automatically moves to Contacted (not Proposal sent)
     fireEvent.click(screen.getByRole("button", { name: "Follow up lead Arjun Kapoor" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const followUpPage = screen.getByRole("region", { name: "Follow-up & Activity Log" });
+    expect(within(followUpPage).getByLabelText("Update lead stage")).toHaveValue("Contacted");
     fireEvent.change(within(followUpPage).getByLabelText("Outcome"), {
       target: { value: "Quote Shared" },
     });
+    expect(within(followUpPage).getByLabelText("Update lead stage")).toHaveValue("Contacted");
     fireEvent.change(within(followUpPage).getByLabelText("Discussion summary"), {
       target: { value: "Sent Bali 5N villa quote on WhatsApp" },
     });
@@ -300,8 +316,12 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
         screen.queryByRole("region", { name: "Follow-up & Activity Log" }),
       ).not.toBeInTheDocument();
     });
-    const updatedInProgressCol = screen.getByRole("region", { name: "In progress column" });
-    expect(within(updatedInProgressCol).getByText("Arjun Kapoor")).toBeInTheDocument();
+    const updatedNewCol = screen.getByRole("region", { name: "New column" });
+    const updatedContactedCol = screen.getByRole("region", { name: "Contacted column" });
+    const updatedProposalSentCol = screen.getByRole("region", { name: "Proposal sent column" });
+    expect(within(updatedNewCol).queryByText("Arjun Kapoor")).not.toBeInTheDocument();
+    expect(within(updatedContactedCol).getByText("Arjun Kapoor")).toBeInTheDocument();
+    expect(within(updatedProposalSentCol).queryByText("Arjun Kapoor")).not.toBeInTheDocument();
 
     // Switch to Callbacks tab (Reference Image 2)
     fireEvent.click(screen.getByRole("tab", { name: /Callbacks/i }));
@@ -333,7 +353,7 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     const updatedWonCol = screen.getByRole("region", { name: "Won column" });
     expect(within(updatedWonCol).getByText("Meena Sundaram")).toBeInTheDocument();
     expect(screen.getAllByText("Meena Sundaram")).toHaveLength(1);
-  }, 20000);
+  }, 35000);
 
   it("supports importing CSV leads via the Import page", async () => {
     render(<App />);
@@ -359,9 +379,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     const newCol = screen.getByRole("region", { name: "New column" });
     expect(within(newCol).getByText("Rohan Verma")).toBeInTheDocument();
     expect(within(newCol).getByText("Meera Krishnan")).toBeInTheDocument();
-  }, 15000);
+  }, 25000);
 
-  it("enforces lead lifecycle rules: New -> In progress (quote), In progress -> Won (auto booking), Lost reversal, and Lost -> In progress -> Won", async () => {
+  it("enforces lead lifecycle rules: New -> Contacted, Proposal sent (quote), Proposal sent -> Won (auto booking), Lost reversal, and Lost -> Proposal sent -> Won", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
@@ -423,18 +443,34 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
     ).not.toBeInTheDocument();
 
-    // 3. New -> In progress opens quotation form; canceling keeps it in New
-    dragCardToColumn("Kaja Moideen", "New column", "In progress column");
+    // 3. New -> Contacted moves directly without opening quotation form
+    dragCardToColumn("Kaja Moideen", "New column", "Contacted column");
+    expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+
+    // 4. Contacted -> Won directly must be blocked
+    dragCardToColumn("Kaja Moideen", "Contacted column", "Won column");
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
+    ).not.toBeInTheDocument();
+
+    // 5. Contacted -> Proposal sent opens quotation form; canceling keeps it in Contacted
+    dragCardToColumn("Kaja Moideen", "Contacted column", "Proposal sent column");
     const canceledQuotePage = screen.getByRole("region", { name: "New Quote" });
     expect(within(canceledQuotePage).getByLabelText("Client Name")).toHaveValue("Kaja Moideen");
     expect(within(canceledQuotePage).getByLabelText("Destination")).toHaveValue("Maldives");
     fireEvent.click(within(canceledQuotePage).getByRole("button", { name: "Cancel" }));
     expect(
-      within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen"),
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText("Kaja Moideen"),
     ).toBeInTheDocument();
 
-    // 4. New -> In progress: create quotation -> lead lands in In progress
-    dragCardToColumn("Kaja Moideen", "New column", "In progress column");
+    // 6. Contacted -> Proposal sent: create quotation -> lead lands in Proposal sent
+    dragCardToColumn("Kaja Moideen", "Contacted column", "Proposal sent column");
     const quotePage = screen.getByRole("region", { name: "New Quote" });
     fireEvent.change(within(quotePage).getByLabelText("Selling Price (₹)"), {
       target: { value: "95000" },
@@ -444,30 +480,78 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     });
     expect(
-      within(screen.getByRole("region", { name: "In progress column" })).getByText("Kaja Moideen"),
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Kaja Moideen",
+      ),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole("region", { name: "New column" })).queryByText("Kaja Moideen"),
+      within(screen.getByRole("region", { name: "Contacted column" })).queryByText("Kaja Moideen"),
     ).not.toBeInTheDocument();
 
     // Verify quotation exists in Quotes module
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     expect(screen.getByText("Kaja Moideen")).toBeInTheDocument();
 
-    // 5. In progress -> Won automatically creates booking in Bookings module
+    // 7. Proposal sent -> Won with 0 bookings must be blocked and instruct user to Convert to Trip in Quotes
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
-    dragCardToColumn("Kaja Moideen", "In progress column", "Won column");
+    dragCardToColumn("Kaja Moideen", "Proposal sent column", "Won column");
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Kaja Moideen",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/0 bookings found.*Convert to Trip/i)).toBeInTheDocument();
+
+    // Also blocked in Edit Lead when 0 bookings exist
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Kaja Moideen" }));
+    const editProposalLead = screen.getByRole("region", { name: /Edit Lead · Kaja Moideen/i });
+    fireEvent.click(
+      within(within(editProposalLead).getByRole("group", { name: "Lead status" })).getByRole(
+        "button",
+        { name: "Won" },
+      ),
+    );
+    expect(
+      within(editProposalLead).getByText(
+        /0 bookings linked — convert a quotation using .*Convert to Trip.* in Quotes before moving to Won/i,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(editProposalLead).getByRole("button", { name: /Update Lead/i }));
+    expect(screen.getByRole("region", { name: /Edit Lead · Kaja Moideen/i })).toBeInTheDocument();
+    fireEvent.click(within(editProposalLead).getByRole("button", { name: "Cancel" }));
+
+    // 7b. Convert quotation in Quotes tab -> shows confirmation -> confirms -> creates booking and moves lead to Won
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    const kajaQuoteRow = screen.getByText("Kaja Moideen").closest("tr");
+    expect(kajaQuoteRow).not.toBeNull();
+    fireEvent.click(within(kajaQuoteRow!).getByRole("button", { name: /Convert to Trip/i }));
+    const convertDialog1 = screen.getByRole("dialog");
+    expect(within(convertDialog1).getByText(/Convert Maldives trip to booking\?/i)).toBeInTheDocument();
+    fireEvent.click(within(convertDialog1).getByRole("button", { name: /Confirm & Book/i }));
+
+    expect(screen.getByText("Kaja Moideen")).toBeInTheDocument();
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     const wonCol = screen.getByRole("region", { name: "Won column" });
     expect(within(wonCol).getByText("Kaja Moideen")).toBeInTheDocument();
     const wonCard = within(wonCol).getByText("Kaja Moideen").closest("article");
     expect(wonCard).toHaveTextContent(/Booked · SH-\d+/);
 
-    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
-    expect(screen.getByText("Kaja Moideen")).toBeInTheDocument();
-
-    // 6. Won -> Lost deletes quotation AND booking
-    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    // 8. Won -> Lost shows confirmation; Cancel keeps lead in Won; Confirm deletes quotation AND booking
     dragCardToColumn("Kaja Moideen", "Won column", "Lost column");
+    const wonToLostCancelDialog = screen.getByRole("dialog");
+    expect(within(wonToLostCancelDialog).getByText(/Move Won lead to Lost\?/i)).toBeInTheDocument();
+    expect(within(wonToLostCancelDialog).getByText(/will be deleted/i)).toBeInTheDocument();
+    fireEvent.click(within(wonToLostCancelDialog).getByRole("button", { name: "Cancel" }));
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+
+    dragCardToColumn("Kaja Moideen", "Won column", "Lost column");
+    const wonToLostConfirmDialog = screen.getByRole("dialog");
+    fireEvent.click(within(wonToLostConfirmDialog).getByRole("button", { name: /Confirm & Delete/i }));
     expect(
       within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen"),
     ).toBeInTheDocument();
@@ -478,7 +562,7 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
     expect(screen.queryByText("Kaja Moideen")).not.toBeInTheDocument();
 
-    // 7. Lost -> Won directly is NOT allowed
+    // 9. Lost -> Won directly is NOT allowed
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     dragCardToColumn("Kaja Moideen", "Lost column", "Won column");
     expect(
@@ -488,8 +572,12 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
     ).not.toBeInTheDocument();
 
-    // 8. Lost -> In progress opens quote form, creates quote -> moves to In progress
-    dragCardToColumn("Kaja Moideen", "Lost column", "In progress column");
+    // 10. Lost -> New -> Proposal sent opens quote form, creates quote -> moves to Proposal sent
+    dragCardToColumn("Kaja Moideen", "Lost column", "New column");
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen"),
+    ).toBeInTheDocument();
+    dragCardToColumn("Kaja Moideen", "New column", "Proposal sent column");
     const reopenQuotePage = screen.getByRole("region", { name: "New Quote" });
     expect(within(reopenQuotePage).getByLabelText("Client Name")).toHaveValue("Kaja Moideen");
     fireEvent.click(within(reopenQuotePage).getByRole("button", { name: /Send Quote/i }));
@@ -497,18 +585,20 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     });
     expect(
-      within(screen.getByRole("region", { name: "In progress column" })).getByText("Kaja Moideen"),
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Kaja Moideen",
+      ),
     ).toBeInTheDocument();
 
-    // 9. In progress -> Lost deletes quote
-    dragCardToColumn("Kaja Moideen", "In progress column", "Lost column");
+    // 11. Proposal sent -> Lost deletes quote
+    dragCardToColumn("Kaja Moideen", "Proposal sent column", "Lost column");
     expect(
       within(screen.getByRole("region", { name: "Lost column" })).getByText("Kaja Moideen"),
     ).toBeInTheDocument();
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     expect(screen.queryByText("Kaja Moideen")).not.toBeInTheDocument();
 
-    // 10. Reopen Lost -> In progress (create quote) -> Won (creates booking)
+    // 12. Reopen Lost -> Proposal sent (create quote) -> Convert to Trip -> Won (creates booking)
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     fireEvent.click(screen.getByRole("button", { name: "Quote and reopen lead Kaja Moideen" }));
     const secondQuotePage = screen.getByRole("region", { name: "New Quote" });
@@ -516,13 +606,240 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     });
-    dragCardToColumn("Kaja Moideen", "In progress column", "Won column");
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    const reopenedQuoteRow = screen.getByText("Kaja Moideen").closest("tr");
+    expect(reopenedQuoteRow).not.toBeNull();
+    fireEvent.click(within(reopenedQuoteRow!).getByRole("button", { name: /Convert to Trip/i }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Confirm & Book/i }));
+    expect(screen.getByText("Kaja Moideen")).toBeInTheDocument();
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     expect(
       within(screen.getByRole("region", { name: "Won column" })).getByText("Kaja Moideen"),
     ).toBeInTheDocument();
-    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
-    expect(screen.getByText("Kaja Moideen")).toBeInTheDocument();
-  }, 25000);
+  }, 60000);
+
+  it("allows moving Proposal sent -> Won via Kanban drag and Edit Lead when a booking already exists, and prints quotes in Quotes module", async () => {
+    const printSpy = vi.fn();
+    Object.defineProperty(window, "print", {
+      value: printSpy,
+      writable: true,
+      configurable: true,
+    });
+
+    const baseSnapshot = makeSnapshot();
+    mockFetchDeskSnapshot.mockResolvedValueOnce({
+      ...baseSnapshot,
+      leads: [
+        ...baseSnapshot.leads,
+        {
+          id: "LD-204",
+          name: "Mohamed Irfan",
+          email: "irfan@example.com",
+          phone: "+91 98400 10004",
+          destination: "Dubai",
+          nights: 5,
+          budget: 195200,
+          travellers: 2,
+          source: "Website",
+          priority: "Warm",
+          status: "Proposal sent",
+          notes: "Dubai holiday",
+          createdAt: YESTERDAY_LABEL,
+          followUp: TODAY_LABEL,
+          quoteId: "QT-772",
+        },
+        {
+          id: "LD-205",
+          name: "Sneha Rao",
+          email: "sneha@example.com",
+          phone: "+91 98400 10005",
+          destination: "Bali",
+          nights: 4,
+          budget: 140000,
+          travellers: 2,
+          source: "Website",
+          priority: "Hot",
+          status: "Proposal sent",
+          notes: "Has pre-created booking",
+          createdAt: YESTERDAY_LABEL,
+          followUp: TODAY_LABEL,
+          quoteId: "QT-889",
+          bookingId: "SH-8889",
+        },
+      ],
+      quotes: [
+        {
+          id: "QT-772",
+          leadId: "LD-204",
+          customerName: "Mohamed Irfan",
+          email: "irfan@example.com",
+          phone: "+91 98400 10004",
+          destination: "Dubai",
+          travellers: 2,
+          travelDate: TODAY_LABEL,
+          tripTitle: "Dubai 5 Days Package",
+          sellingPrice: 195200,
+          costTotal: 155200,
+          status: "Sent",
+          notes: "Includes Desert Safari",
+          createdAt: YESTERDAY_LABEL,
+        },
+        {
+          id: "QT-888",
+          leadId: "LD-202",
+          customerName: "Meena Sundaram",
+          email: "meena@example.com",
+          phone: "+91 98400 10002",
+          destination: "Dubai",
+          travellers: 4,
+          travelDate: TODAY_LABEL,
+          tripTitle: "Dubai Family Escape",
+          sellingPrice: 185000,
+          costTotal: 150000,
+          status: "Accepted",
+          notes: "",
+          createdAt: YESTERDAY_LABEL,
+          bookingId: "SH-8888",
+        },
+        {
+          id: "QT-889",
+          leadId: "LD-205",
+          customerName: "Sneha Rao",
+          email: "sneha@example.com",
+          phone: "+91 98400 10005",
+          destination: "Bali",
+          travellers: 2,
+          travelDate: TODAY_LABEL,
+          tripTitle: "Bali Escape",
+          sellingPrice: 140000,
+          costTotal: 110000,
+          status: "Accepted",
+          notes: "",
+          createdAt: YESTERDAY_LABEL,
+          bookingId: "SH-8889",
+        },
+      ],
+      bookings: [
+        {
+          id: "SH-8888",
+          customer: "Meena Sundaram",
+          initials: "MS",
+          destination: "Dubai",
+          travelDate: TODAY_LABEL,
+          travellers: 4,
+          amount: 185000,
+          paid: 50000,
+          status: "Confirmed",
+          leadId: "LD-202",
+          quoteId: "QT-888",
+        },
+        {
+          id: "SH-8889",
+          customer: "Sneha Rao",
+          initials: "SR",
+          destination: "Bali",
+          travelDate: TODAY_LABEL,
+          travellers: 2,
+          amount: 140000,
+          paid: 40000,
+          status: "Confirmed",
+          leadId: "LD-205",
+          quoteId: "QT-889",
+        },
+      ],
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    // 1. Proposal sent -> Won via Edit Lead works when a booking exists
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Meena Sundaram" }));
+    const editMeena = screen.getByRole("region", { name: /Edit Lead · Meena Sundaram/i });
+    expect(within(editMeena).queryByText(/0 bookings linked/i)).not.toBeInTheDocument();
+    fireEvent.click(
+      within(within(editMeena).getByRole("group", { name: "Lead status" })).getByRole(
+        "button",
+        { name: "Won" },
+      ),
+    );
+    fireEvent.click(within(editMeena).getByRole("button", { name: /Update Lead/i }));
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).getByText("Meena Sundaram"),
+    ).toBeInTheDocument();
+
+    // 2. Proposal sent -> Won via Kanban drag works when a booking exists
+    const proposalCol = screen.getByRole("region", { name: "Proposal sent column" });
+    const snehaCard = within(proposalCol).getByText("Sneha Rao").closest("article")!;
+    const wonColDrop = screen.getByRole("region", { name: "Won column" });
+    const dt = {
+      data: {} as Record<string, string>,
+      setData(key: string, val: string) {
+        this.data[key] = val;
+      },
+      getData(key: string) {
+        return this.data[key] ?? "";
+      },
+      effectAllowed: "move",
+    };
+    fireEvent.dragStart(snehaCard, { dataTransfer: dt });
+    fireEvent.dragOver(wonColDrop, { dataTransfer: dt });
+    fireEvent.drop(wonColDrop, { dataTransfer: dt });
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).getByText("Sneha Rao"),
+    ).toBeInTheDocument();
+
+    // 3. Print quote in Quotes module
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    const printBtn = screen.getByRole("button", { name: "Print quote QT-772" });
+    fireEvent.click(printBtn);
+    await waitFor(() => {
+      const sheet = screen.getByRole("region", { name: "Printable quotation QT-772" });
+      expect(sheet).toBeInTheDocument();
+      expect(within(sheet).getByText("Dubai 5 Days Package")).toBeInTheDocument();
+      expect(printSpy).toHaveBeenCalled();
+    });
+
+    // 4. Cancel Convert to Trip confirmation keeps quote in Quotes
+    const quotesTable = screen.getByRole("table");
+    const qt772Row = within(quotesTable).getByText("QT-772").closest("tr");
+    expect(qt772Row).not.toBeNull();
+    fireEvent.click(within(qt772Row!).getByRole("button", { name: /Convert to Trip/i }));
+    const convertModal = screen.getByRole("dialog");
+    expect(within(convertModal).getByText(/Convert Dubai trip to booking\?/i)).toBeInTheDocument();
+    fireEvent.click(within(convertModal).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(quotesTable).getByText("QT-772")).toBeInTheDocument();
+
+    // 5. Confirm Convert to Trip creates booking and moves lead to Won, then Won -> Lost confirmation via Edit Lead
+    fireEvent.click(within(qt772Row!).getByRole("button", { name: /Convert to Trip/i }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Confirm & Book/i }));
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).getByText("Mohamed Irfan"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Mohamed Irfan" }));
+    const editWonLead = screen.getByRole("region", { name: /Edit Lead · Mohamed Irfan/i });
+    fireEvent.click(
+      within(within(editWonLead).getByRole("group", { name: "Lead status" })).getByRole(
+        "button",
+        { name: "Lost" },
+      ),
+    );
+    fireEvent.click(within(editWonLead).getByRole("button", { name: /Update Lead/i }));
+    const wonToLostDialog = screen.getByRole("dialog");
+    expect(within(wonToLostDialog).getByText(/Move Won lead to Lost\?/i)).toBeInTheDocument();
+    fireEvent.click(within(wonToLostDialog).getByRole("button", { name: /Confirm & Delete/i }));
+    expect(
+      within(screen.getByRole("region", { name: "Lost column" })).getByText("Mohamed Irfan"),
+    ).toBeInTheDocument();
+  }, 30000);
 
   it("supports Leads Insights drawer, expandable Kanban cards, quick stage filters, and List view bulk updates", async () => {
     render(<App />);
@@ -543,11 +860,11 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand details for Arjun Kapoor" }));
     expect(screen.getByText(/Score \d+%/)).toBeInTheDocument();
 
-    // Filter to In Progress stage pill
+    // Filter to Proposal Sent stage pill
     const stageBar = screen.getByRole("group", { name: "Stage quick filters" });
-    fireEvent.click(within(stageBar).getByRole("button", { name: /In Progress/i }));
+    fireEvent.click(within(stageBar).getByRole("button", { name: /Proposal Sent/i }));
     expect(
-      within(screen.getByRole("region", { name: "In progress column" })).getByText(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
         "Meena Sundaram",
       ),
     ).toBeInTheDocument();
@@ -570,5 +887,458 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     });
     fireEvent.click(within(bulkBar).getByRole("button", { name: "Assign" }));
     expect(screen.getByText("Owner: Riya")).toBeInTheDocument();
+  }, 35000);
+
+  it("allows creating a lead without entering Budget (₹)", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
+    const leadFormPage = screen.getByRole("region", { name: "New lead" });
+
+    const budgetInput = within(leadFormPage).getByLabelText("Budget (₹)");
+    expect(budgetInput).not.toBeRequired();
+    expect(budgetInput).toHaveValue(null);
+
+    fireEvent.change(within(leadFormPage).getByLabelText("Full name"), {
+      target: { value: "Suresh Babu" },
+    });
+    fireEvent.change(within(leadFormPage).getByLabelText("Phone"), {
+      target: { value: "+91 98400 12345" },
+    });
+    fireEvent.change(within(leadFormPage).getByLabelText("Destination interest"), {
+      target: { value: "Singapore" },
+    });
+    fireEvent.click(within(leadFormPage).getByRole("button", { name: /Save Lead/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New lead" })).not.toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Suresh Babu"),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("removes Qualified from top status picker, enforces mandatory name/phone, matches client by phone, supports client dropdown + quick add, and saves unmatched client to DB", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    // 1. Edit existing lead -> Qualified is NOT in top status pills
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Arjun Kapoor" }));
+    const editLeadPage = screen.getByRole("region", { name: /Edit Lead · Arjun Kapoor/i });
+    const statusGroup = within(editLeadPage).getByRole("group", { name: "Lead status" });
+    expect(within(statusGroup).queryByRole("button", { name: "Qualified" })).not.toBeInTheDocument();
+    expect(within(statusGroup).getByRole("button", { name: "Proposal sent" })).toBeInTheDocument();
+    fireEvent.click(within(editLeadPage).getByRole("button", { name: "Cancel" }));
+
+    // 2. Open New lead -> Name & Phone are mandatory, Full name dropdown lists existing clients + Quick Add
+    fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
+    const leadFormPage = screen.getByRole("region", { name: "New lead" });
+
+    const phoneInput = within(leadFormPage).getByLabelText("Phone");
+    const nameInput = within(leadFormPage).getByLabelText("Full name");
+    expect(phoneInput).toBeRequired();
+    expect(nameInput).toBeRequired();
+
+    // Entering an existing client's phone auto-matches and shows client name & details
+    fireEvent.change(phoneInput, { target: { value: "9840077777" } });
+    expect(nameInput).toHaveValue("Ravi Shankar");
+    expect(within(leadFormPage).getByLabelText("Client city")).toHaveValue("Chennai");
+    expect(within(leadFormPage).getByText(/Existing client matched:/i)).toBeInTheDocument();
+
+    // Clearing/changing to an unmatched phone resets auto-filled fields and prepares new client
+    fireEvent.change(phoneInput, { target: { value: "+91 97777 88888" } });
+    expect(nameInput).toHaveValue("");
+    expect(
+      within(leadFormPage).getByText(/new client will be saved to Clients DB/i),
+    ).toBeInTheDocument();
+
+    // Opening Full name dropdown shows existing clients list
+    fireEvent.focus(nameInput);
+    const clientListbox = within(leadFormPage).getByRole("listbox", { name: "Existing clients" });
+    expect(within(clientListbox).getByRole("option", { name: /Ravi Shankar/i })).toBeInTheDocument();
+
+    // Quick add client button opens popup modal with pre-filled phone
+    fireEvent.click(within(leadFormPage).getByRole("button", { name: "Quick add client" }));
+    const quickAddModal = screen.getByRole("dialog", { name: "Quick Add Client" });
+    expect(within(quickAddModal).getByLabelText("Client Phone")).toHaveValue("+91 97777 88888");
+    expect(within(quickAddModal).getByLabelText("Client Phone")).toBeRequired();
+    fireEvent.change(within(quickAddModal).getByLabelText("Client Name"), {
+      target: { value: "Divya Krishnan" },
+    });
+    fireEvent.change(within(quickAddModal).getByLabelText("City"), {
+      target: { value: "Madurai" },
+    });
+    fireEvent.click(within(quickAddModal).getByRole("button", { name: /^Add Client$/i }));
+    expect(nameInput).toHaveValue("Divya Krishnan");
+    fireEvent.click(within(leadFormPage).getByRole("button", { name: "Cancel" }));
+
+    // 3. Create lead with brand-new unmatched phone & name -> auto-adds client into Clients DB
+    fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
+    const secondLeadForm = screen.getByRole("region", { name: "New lead" });
+    fireEvent.change(within(secondLeadForm).getByLabelText("Phone"), {
+      target: { value: "+91 96666 55555" },
+    });
+    fireEvent.change(within(secondLeadForm).getByLabelText("Full name"), {
+      target: { value: "Anand Kumar" },
+    });
+    fireEvent.change(within(secondLeadForm).getByLabelText("Client city"), {
+      target: { value: "Trichy" },
+    });
+    fireEvent.change(within(secondLeadForm).getByLabelText("Destination interest"), {
+      target: { value: "Thailand" },
+    });
+    fireEvent.click(within(secondLeadForm).getByRole("button", { name: /Save Lead/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New lead" })).not.toBeInTheDocument();
+    });
+
+    // Verify both quick-added and auto-created clients exist in Clients module
+    fireEvent.click(within(nav).getByRole("button", { name: "Clients" }));
+    expect(screen.getByText("Divya Krishnan")).toBeInTheDocument();
+    expect(screen.getByText("Anand Kumar")).toBeInTheDocument();
+  }, 20000);
+
+  it("caps Kanban column height to 3 visible cards initially and expands remaining cards on View more", async () => {
+    const baseSnapshot = makeSnapshot();
+    const manyNewLeads: Lead[] = [
+      ...baseSnapshot.leads,
+      {
+        id: "LD-204",
+        name: "Lead Two",
+        email: "",
+        phone: "+91 98400 10004",
+        destination: "Kerala",
+        budget: 45000,
+        travellers: 2,
+        source: "Website",
+        status: "New",
+        notes: "",
+        createdAt: TODAY_LABEL,
+        followUp: TODAY_LABEL,
+      },
+      {
+        id: "LD-205",
+        name: "Lead Three",
+        email: "",
+        phone: "+91 98400 10005",
+        destination: "Goa",
+        budget: 55000,
+        travellers: 2,
+        source: "Website",
+        status: "New",
+        notes: "",
+        createdAt: TODAY_LABEL,
+        followUp: TODAY_LABEL,
+      },
+      {
+        id: "LD-206",
+        name: "Lead Four",
+        email: "",
+        phone: "+91 98400 10006",
+        destination: "Thailand",
+        budget: 75000,
+        travellers: 2,
+        source: "Website",
+        status: "New",
+        notes: "",
+        createdAt: TODAY_LABEL,
+        followUp: TODAY_LABEL,
+      },
+      {
+        id: "LD-207",
+        name: "Lead Five",
+        email: "",
+        phone: "+91 98400 10007",
+        destination: "Vietnam",
+        budget: 85000,
+        travellers: 2,
+        source: "Website",
+        status: "New",
+        notes: "",
+        createdAt: TODAY_LABEL,
+        followUp: TODAY_LABEL,
+      },
+    ];
+    mockFetchDeskSnapshot.mockResolvedValue({ ...baseSnapshot, leads: manyNewLeads });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    const newCol = screen.getByRole("region", { name: "New column" });
+    expect(within(newCol).getByText("Arjun Kapoor")).toBeInTheDocument();
+    expect(within(newCol).getByText("Lead Two")).toBeInTheDocument();
+    expect(within(newCol).getByText("Lead Three")).toBeInTheDocument();
+    expect(within(newCol).queryByText("Lead Four")).not.toBeInTheDocument();
+    expect(within(newCol).queryByText("Lead Five")).not.toBeInTheDocument();
+
+    const viewMoreBtn = within(newCol).getByRole("button", { name: /View more in New/i });
+    expect(viewMoreBtn).toHaveTextContent("View more (2)");
+    fireEvent.click(viewMoreBtn);
+
+    expect(within(newCol).getByText("Lead Four")).toBeInTheDocument();
+    expect(within(newCol).getByText("Lead Five")).toBeInTheDocument();
+
+    fireEvent.click(within(newCol).getByRole("button", { name: /Show less in New/i }));
+    expect(within(newCol).queryByText("Lead Four")).not.toBeInTheDocument();
+  }, 20000);
+
+  it("requires quote creation when moving to Proposal sent with 0 quotes via Edit Lead, and skips quote form when >= 1 quote exists via Edit Lead or Kanban drag", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    const dragCardToColumn = (cardText: string, sourceColName: string, targetColName: string) => {
+      const sourceCol = screen.getByRole("region", { name: sourceColName });
+      const card = within(sourceCol).getByText(cardText).closest("article");
+      expect(card).not.toBeNull();
+      const targetCol = screen.getByRole("region", { name: targetColName });
+      const dataTransfer = {
+        data: {} as Record<string, string>,
+        setData(key: string, val: string) {
+          this.data[key] = val;
+        },
+        getData(key: string) {
+          return this.data[key] ?? "";
+        },
+        effectAllowed: "move",
+      };
+      fireEvent.dragStart(card!, { dataTransfer });
+      fireEvent.dragOver(targetCol, { dataTransfer });
+      fireEvent.drop(targetCol, { dataTransfer });
+    };
+
+    // 1. Edit Lead (Arjun Kapoor has 0 quotes) -> change stage to Proposal sent -> Cancel quote keeps lead in New
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Arjun Kapoor" }));
+    const editLeadPage = screen.getByRole("region", { name: /Edit Lead · Arjun Kapoor/i });
+    const statusGroup = within(editLeadPage).getByRole("group", { name: "Lead status" });
+    fireEvent.click(within(statusGroup).getByRole("button", { name: "Proposal sent" }));
+    expect(
+      within(editLeadPage).getByText(
+        /0 quotes linked — saving opens the quote form before moving to Proposal sent/i,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(editLeadPage).getByRole("button", { name: /Update Lead/i }));
+
+    const quotePage1 = screen.getByRole("region", { name: "New Quote" });
+    expect(within(quotePage1).getByLabelText("Client Name")).toHaveValue("Arjun Kapoor");
+    fireEvent.click(within(quotePage1).getByRole("button", { name: "Cancel" }));
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Arjun Kapoor"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).queryByText(
+        "Arjun Kapoor",
+      ),
+    ).not.toBeInTheDocument();
+
+    // 2. Edit Lead (0 quotes) -> change stage to Proposal sent -> fill & Send Quote -> moves to Proposal sent
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Arjun Kapoor" }));
+    const editLeadPage2 = screen.getByRole("region", { name: /Edit Lead · Arjun Kapoor/i });
+    fireEvent.click(
+      within(within(editLeadPage2).getByRole("group", { name: "Lead status" })).getByRole(
+        "button",
+        { name: "Proposal sent" },
+      ),
+    );
+    fireEvent.click(within(editLeadPage2).getByRole("button", { name: /Update Lead/i }));
+
+    const quotePage2 = screen.getByRole("region", { name: "New Quote" });
+    fireEvent.change(within(quotePage2).getByLabelText("Selling Price (₹)"), {
+      target: { value: "145000" },
+    });
+    fireEvent.click(within(quotePage2).getByRole("button", { name: /Send Quote/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Arjun Kapoor",
+      ),
+    ).toBeInTheDocument();
+
+    // 3. Move Arjun Kapoor back to Contacted while keeping his existing quote
+    dragCardToColumn("Arjun Kapoor", "Proposal sent column", "Contacted column");
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText("Arjun Kapoor"),
+    ).toBeInTheDocument();
+
+    // 4. Edit Lead (>= 1 quote already exists) -> change stage to Proposal sent -> updates directly without opening New Quote
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Arjun Kapoor" }));
+    const editLeadPage3 = screen.getByRole("region", { name: /Edit Lead · Arjun Kapoor/i });
+    expect(
+      within(editLeadPage3).queryByText(/0 quotes linked/i),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      within(within(editLeadPage3).getByRole("group", { name: "Lead status" })).getByRole(
+        "button",
+        { name: "Proposal sent" },
+      ),
+    );
+    fireEvent.click(within(editLeadPage3).getByRole("button", { name: /Update Lead/i }));
+
+    expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Arjun Kapoor",
+      ),
+    ).toBeInTheDocument();
+
+    // 5. Drag Kanban card from Contacted to Proposal sent when >= 1 quote already exists -> moves directly without opening New Quote
+    dragCardToColumn("Arjun Kapoor", "Proposal sent column", "Contacted column");
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText("Arjun Kapoor"),
+    ).toBeInTheDocument();
+
+    dragCardToColumn("Arjun Kapoor", "Contacted column", "Proposal sent column");
+    expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Arjun Kapoor",
+      ),
+    ).toBeInTheDocument();
+  }, 30000);
+
+  it("keeps Won stage when deleting 1 of 2 bookings, and reverts Won -> Proposal sent when deleting the only remaining booking", async () => {
+    const baseSnapshot = makeSnapshot();
+    mockFetchDeskSnapshot.mockResolvedValueOnce({
+      ...baseSnapshot,
+      leads: [
+        {
+          id: "LD-301",
+          name: "Vikram Patel",
+          email: "vikram@example.com",
+          phone: "+91 98400 30001",
+          destination: "Dubai",
+          budget: 160000,
+          travellers: 2,
+          source: "Website",
+          status: "Won",
+          notes: "Two bookings on one lead",
+          createdAt: YESTERDAY_LABEL,
+          followUp: "—",
+          quoteId: "QT-301",
+          bookingId: "SH-3001",
+        },
+      ],
+      quotes: [
+        {
+          id: "QT-301",
+          leadId: "LD-301",
+          customerName: "Vikram Patel",
+          email: "vikram@example.com",
+          phone: "+91 98400 30001",
+          destination: "Dubai",
+          travellers: 2,
+          travelDate: TODAY_LABEL,
+          tripTitle: "Dubai Trip One",
+          sellingPrice: 80000,
+          costTotal: 65000,
+          status: "Accepted",
+          notes: "",
+          createdAt: YESTERDAY_LABEL,
+          bookingId: "SH-3001",
+        },
+        {
+          id: "QT-302",
+          leadId: "LD-301",
+          customerName: "Vikram Patel",
+          email: "vikram@example.com",
+          phone: "+91 98400 30001",
+          destination: "Dubai",
+          travellers: 2,
+          travelDate: TODAY_LABEL,
+          tripTitle: "Dubai Trip Two",
+          sellingPrice: 80000,
+          costTotal: 65000,
+          status: "Accepted",
+          notes: "",
+          createdAt: YESTERDAY_LABEL,
+          bookingId: "SH-3002",
+        },
+      ],
+      bookings: [
+        {
+          id: "SH-3001",
+          customer: "Vikram Patel",
+          initials: "VP",
+          destination: "Dubai",
+          travelDate: TODAY_LABEL,
+          travellers: 2,
+          amount: 80000,
+          paid: 0,
+          status: "Awaiting payment",
+          leadId: "LD-301",
+          quoteId: "QT-301",
+        },
+        {
+          id: "SH-3002",
+          customer: "Vikram Patel",
+          initials: "VP",
+          destination: "Dubai",
+          travelDate: TODAY_LABEL,
+          travellers: 2,
+          amount: 80000,
+          paid: 0,
+          status: "Awaiting payment",
+          leadId: "LD-301",
+          quoteId: "QT-302",
+        },
+      ],
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // 1. Delete 1st of 2 bookings (SH-3001) -> lead stays in Won
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete booking SH-3001" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+    expect(screen.queryByText("SH-3001")).not.toBeInTheDocument();
+    expect(screen.getByText("SH-3002")).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).getByText("Vikram Patel"),
+    ).toBeInTheDocument();
+
+    // 2. Delete the last remaining booking (SH-3002) -> lead automatically moves Won -> Proposal sent
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete booking SH-3002" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+    expect(screen.queryByText("SH-3002")).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText("Vikram Patel"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Won column" })).queryByText("Vikram Patel"),
+    ).not.toBeInTheDocument();
   }, 20000);
 });
