@@ -92,6 +92,12 @@ export function LeadDetailCard({
                 {lead.tripType && (
                   <span className="client-status-pill">{lead.tripType}</span>
                 )}
+                {lead.groupTripId && (
+                  <span className="booking-code">Batch {lead.groupTripId}</span>
+                )}
+                {lead.roomPreference && (
+                  <span className="client-info-chip">{lead.roomPreference}</span>
+                )}
               </div>
               <div className="client-hero-pills">
                 <span className="client-info-chip">

@@ -12,6 +12,7 @@ import {
   Sun,
   User,
   UserPlus,
+  Users,
   WalletCards,
 } from "lucide-react";
 import {
@@ -28,15 +29,23 @@ import { ClientSelectField } from "@/components/ClientSelectField";
 import { Button } from "@/components/ui/button";
 import type { DeskUser } from "@/lib/auth-users";
 import { normalizePhoneDigits } from "@/lib/customer-documents";
+import {
+  computeGroupTripStats,
+  formatGroupDateShort,
+  isOpenGroupTripBatch,
+  ROOM_PREFERENCES,
+} from "@/lib/group-trips";
 import { addDaysToIsoDate } from "@/lib/lead-utils";
 import { formatCurrency } from "@/lib/travel-finance";
 import type {
   Customer,
+  GroupTrip,
   Lead,
   LeadFollowUpChannel,
   LeadPriority,
   LeadSource,
   LeadStatus,
+  RoomPreference,
   TravelPackage,
 } from "@/lib/travel-data";
 
@@ -52,6 +61,8 @@ export type LeadFormState = {
   departureCity: string;
   tripType: string;
   packageId: string;
+  groupTripId: string;
+  roomPreference: RoomPreference;
   travelDate: string;
   returnDate: string;
   nights: string;
@@ -139,6 +150,8 @@ export function createEmptyLeadForm(): LeadFormState {
     departureCity: "",
     tripType: "Leisure",
     packageId: "",
+    groupTripId: "",
+    roomPreference: "Twin Sharing",
     travelDate: "",
     returnDate: "",
     nights: "4",
@@ -173,6 +186,7 @@ export function LeadForm({
   onCreateCustomer,
   onNotify,
   packages,
+  groupTrips = [],
   destinationSuggestions,
   statusOptions,
   assignableUsers = [],
@@ -190,6 +204,7 @@ export function LeadForm({
   onCreateCustomer?: (customer: Customer) => void;
   onNotify?: (message: string) => void;
   packages: TravelPackage[];
+  groupTrips?: GroupTrip[];
   destinationSuggestions: string[];
   statusOptions: LeadStatus[];
   assignableUsers?: DeskUser[];
@@ -315,6 +330,99 @@ export function LeadForm({
     (Number(form.adults) || 0) + (Number(form.children) || 0) + (Number(form.infants) || 0),
   );
 
+  const isGroupMode = Boolean(form.groupTripId) || form.tripType === "Group Tour";
+
+  const selectableBatches = useMemo(
+    () =>
+      groupTrips.filter(
+        (trip) => isOpenGroupTripBatch(trip) || trip.id === form.groupTripId,
+      ),
+    [groupTrips, form.groupTripId],
+  );
+
+  const selectedBatch = useMemo(
+    () =>
+      form.groupTripId
+        ? groupTrips.find((trip) => trip.id === form.groupTripId)
+        : undefined,
+    [groupTrips, form.groupTripId],
+  );
+
+  const handleInquiryModeChange = (mode: "custom" | "group") => {
+    setForm((current) => {
+      if (mode === "group") {
+        return {
+          ...current,
+          tripType: "Group Tour",
+          adults: current.adults && Number(current.adults) > 0 ? current.adults : "1",
+          children: "0",
+          infants: "0",
+          roomPreference: current.roomPreference || "Twin Sharing",
+        };
+      }
+      return {
+        ...current,
+        groupTripId: "",
+        tripType: current.tripType === "Group Tour" ? "Leisure" : current.tripType,
+      };
+    });
+  };
+
+  const handleSelectBatch = (batchId: string) => {
+    const picked = groupTrips.find((trip) => trip.id === batchId);
+    setForm((current) => {
+      if (!picked) {
+        return {
+          ...current,
+          groupTripId: "",
+          tripType: "Group Tour",
+        };
+      }
+      const seats = Math.max(1, Number(current.adults) || 1);
+      const isoStart = /^\d{4}-\d{2}-\d{2}$/.test(picked.departureDate)
+        ? picked.departureDate
+        : current.travelDate;
+      const isoEnd =
+        picked.returnDate && /^\d{4}-\d{2}-\d{2}$/.test(picked.returnDate)
+          ? picked.returnDate
+          : current.returnDate;
+      return {
+        ...current,
+        groupTripId: picked.id,
+        tripType: "Group Tour",
+        destination: picked.destination,
+        departureCity: picked.departureCity ?? current.departureCity,
+        travelDate: isoStart,
+        returnDate: isoEnd,
+        nights: String(picked.nights || current.nights || 4),
+        packageId: picked.packageId ?? current.packageId,
+        adults: String(seats),
+        children: "0",
+        infants: "0",
+        budgetType: "Total Trip",
+        budget: String(Math.round(picked.pricePerPerson * seats)),
+      };
+    });
+  };
+
+  const handleGroupSeatsChange = (nextSeatsRaw: string) => {
+    const seats = Math.max(1, Number(nextSeatsRaw) || 1);
+    setForm((current) => {
+      const batch = current.groupTripId
+        ? groupTrips.find((trip) => trip.id === current.groupTripId)
+        : undefined;
+      return {
+        ...current,
+        adults: nextSeatsRaw,
+        children: "0",
+        infants: "0",
+        ...(batch
+          ? { budget: String(Math.round(batch.pricePerPerson * seats)) }
+          : {}),
+      };
+    });
+  };
+
   const handlePackageSelect = (packageId: string) => {
     const picked = packages.find((pkg) => pkg.id === packageId);
     setForm((current) => {
@@ -359,13 +467,20 @@ export function LeadForm({
               <span className="lead-priority-pill" data-priority={form.priority}>
                 {form.priority}
               </span>
+              {isGroupMode && (
+                <span className="lead-group-badge">
+                  <Users size={11} />
+                  {selectedBatch ? selectedBatch.id : "Group Trip"}
+                </span>
+              )}
             </div>
             <strong className="lead-summary-title">
               {form.name.trim() || "Unnamed Client"} · {form.destination.trim() || "Destination TBD"}
             </strong>
             <span className="lead-summary-meta">
-              {form.tripType} · {form.nights || "4"}N · {totalPax} traveller
-              {totalPax === 1 ? "" : "s"}
+              {isGroupMode
+                ? `${selectedBatch ? selectedBatch.title : "Group Trip"} · ${totalPax} seat${totalPax === 1 ? "" : "s"} · ${form.roomPreference}`
+                : `${form.tripType} · ${form.nights || "4"}N · ${totalPax} traveller${totalPax === 1 ? "" : "s"}`}
               {form.departureCity.trim() ? ` · From ${form.departureCity.trim()}` : ""}
             </span>
           </div>
@@ -613,8 +728,92 @@ export function LeadForm({
                   <p className="lead-section-sub">Destination, travel date &amp; party size</p>
                 </div>
               </div>
-              <span className="lead-pax-pill">Total {totalPax} travellers</span>
+              <span className="lead-pax-pill">
+                {isGroupMode
+                  ? `${totalPax} seat${totalPax === 1 ? "" : "s"}`
+                  : `Total ${totalPax} travellers`}
+              </span>
             </div>
+
+            <div className="lead-mode-switch" role="group" aria-label="Inquiry type">
+              <button
+                type="button"
+                className="lead-mode-btn"
+                data-active={!isGroupMode}
+                onClick={() => handleInquiryModeChange("custom")}
+              >
+                <Compass size={13} />
+                <span>Private / Custom</span>
+              </button>
+              <button
+                type="button"
+                className="lead-mode-btn"
+                data-active={isGroupMode}
+                onClick={() => handleInquiryModeChange("group")}
+              >
+                <Users size={13} />
+                <span>Group / Strangers Trip</span>
+              </button>
+            </div>
+
+            {isGroupMode && (
+              <div className="lead-subpanel lead-group-subpanel">
+                <span className="lead-subpanel-label">Group Departure Batch &amp; Seat Request</span>
+                <div className="lead-grid-3">
+                  <label className="field-label">
+                    Strangers trip batch
+                    <select
+                      aria-label="Strangers trip batch"
+                      className="field-control"
+                      value={form.groupTripId}
+                      onChange={(event) => handleSelectBatch(event.target.value)}
+                    >
+                      <option value="">Any open batch / Flexible</option>
+                      {selectableBatches.map((batch) => {
+                        const stats = computeGroupTripStats(batch);
+                        return (
+                          <option key={batch.id} value={batch.id}>
+                            {batch.id} · {batch.title} ({formatGroupDateShort(batch.departureDate)} ·{" "}
+                            {stats.availableSeats} left · {formatCurrency(batch.pricePerPerson)})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Seats needed
+                    <input
+                      aria-label="Seats needed"
+                      className="field-control"
+                      type="number"
+                      min={1}
+                      value={form.adults}
+                      onChange={(event) => handleGroupSeatsChange(event.target.value)}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Room sharing
+                    <select
+                      aria-label="Room sharing"
+                      className="field-control"
+                      value={form.roomPreference}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          roomPreference: event.target.value as RoomPreference,
+                        }))
+                      }
+                    >
+                      {ROOM_PREFERENCES.map((pref) => (
+                        <option key={pref} value={pref}>
+                          {pref}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            )}
 
             <div className="lead-grid-3">
               <label className="field-label">
@@ -672,30 +871,34 @@ export function LeadForm({
                   }
                 />
               </label>
-              <label className="field-label">
-                Adults (12+ yrs)
-                <input
-                  className="field-control"
-                  type="number"
-                  min={1}
-                  value={form.adults}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, adults: event.target.value }))
-                  }
-                />
-              </label>
-              <label className="field-label">
-                Children
-                <input
-                  className="field-control"
-                  type="number"
-                  min={0}
-                  value={form.children}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, children: event.target.value }))
-                  }
-                />
-              </label>
+              {!isGroupMode && (
+                <>
+                  <label className="field-label">
+                    Adults (12+ yrs)
+                    <input
+                      className="field-control"
+                      type="number"
+                      min={1}
+                      value={form.adults}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, adults: event.target.value }))
+                      }
+                    />
+                  </label>
+                  <label className="field-label">
+                    Children
+                    <input
+                      className="field-control"
+                      type="number"
+                      min={0}
+                      value={form.children}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, children: event.target.value }))
+                      }
+                    />
+                  </label>
+                </>
+              )}
             </div>
 
             <div className="lead-collapse-bar">

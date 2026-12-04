@@ -184,6 +184,7 @@ export function JoinGroupTripModal({
       email: lead.email,
       city: lead.city ?? current.city,
       seats: String(seats),
+      roomPreference: lead.roomPreference ?? current.roomPreference,
       totalAmount: String(Math.round(perSeat * seats)),
       paymentAmount: token > 0 ? String(Math.round(token * seats)) : current.paymentAmount,
     }));

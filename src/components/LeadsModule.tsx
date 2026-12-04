@@ -25,6 +25,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  Users,
   X,
 } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -40,20 +41,23 @@ import {
   getLeadCallbackInfo,
   getLeadInitials,
   getPipelineColumn,
+  isGroupTripLead,
   matchesCallbackRange,
   sortLeadsForCallbacks,
   type CallbackRangeKey,
   type PipelineColumnKey,
 } from "@/lib/lead-utils";
-import type { Lead, LeadPriority, LeadStatus } from "@/lib/travel-data";
+import type { GroupTrip, Lead, LeadPriority, LeadStatus } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
 
 export type LeadsSubTab = "pipeline" | "callbacks";
 export type LeadsViewMode = "board" | "list";
+export type LeadsTripKindFilter = "all" | "custom" | "group";
 type LeadsSortKey = "default" | "budget_desc" | "urgent" | "score_desc";
 
 type LeadsModuleProps = {
   leads: Lead[];
+  groupTrips?: GroupTrip[];
   query: string;
   onQueryChange: (value: string) => void;
   leadFilter: string;
@@ -76,6 +80,7 @@ type LeadsModuleProps = {
   onAdvanceLead: (leadId: string) => void;
   onMarkLeadLost: (leadId: string) => void;
   onBookLead: (lead: Lead) => void;
+  onJoinGroupTripFromLead?: (lead: Lead, preferredTripId?: string) => void;
   onOpenTripBuilder: (lead: Lead) => void;
   onRefreshReminders: () => void;
   onNotify?: (message: string) => void;
@@ -143,6 +148,7 @@ function downloadLeadsCsvFile(leadsToExport: Lead[], filename: string) {
 
 export function LeadsModule({
   leads,
+  groupTrips = [],
   query,
   onQueryChange,
   leadFilter,
@@ -165,6 +171,7 @@ export function LeadsModule({
   onAdvanceLead,
   onMarkLeadLost,
   onBookLead,
+  onJoinGroupTripFromLead,
   onOpenTripBuilder,
   onRefreshReminders,
   onNotify,
@@ -180,6 +187,7 @@ export function LeadsModule({
   const [priorityFilter, setPriorityFilter] = useState<"All" | LeadPriority>("All");
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
   const [sourceFilter, setSourceFilter] = useState<string>("All");
+  const [tripKindFilter, setTripKindFilter] = useState<LeadsTripKindFilter>("all");
   const [sortBy, setSortBy] = useState<LeadsSortKey>("default");
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [bulkOwnerValue, setBulkOwnerValue] = useState("");
@@ -194,6 +202,23 @@ export function LeadsModule({
   const [expandedColumns, setExpandedColumns] = useState<Partial<Record<PipelineColumnKey, boolean>>>(
     {},
   );
+
+  const groupTripById = useMemo(
+    () => new Map(groupTrips.map((trip) => [trip.id, trip])),
+    [groupTrips],
+  );
+
+  const tripKindCounts = useMemo(() => {
+    let group = 0;
+    for (const lead of leads) {
+      if (isGroupTripLead(lead)) group += 1;
+    }
+    return {
+      all: leads.length,
+      group,
+      custom: leads.length - group,
+    };
+  }, [leads]);
 
   const ownerOptions = useMemo(() => {
     const names = new Set<string>();
@@ -322,6 +347,9 @@ export function LeadsModule({
           ? !lead.assignedTo?.trim()
           : lead.assignedTo?.trim() === ownerFilter);
       const matchesSource = sourceFilter === "All" || lead.source === sourceFilter;
+      const matchesTripKind =
+        tripKindFilter === "all" ||
+        (tripKindFilter === "group" ? isGroupTripLead(lead) : !isGroupTripLead(lead));
 
       return (
         matchesSearch &&
@@ -330,7 +358,8 @@ export function LeadsModule({
         matchesFollowUp &&
         matchesPriority &&
         matchesOwner &&
-        matchesSource
+        matchesSource &&
+        matchesTripKind
       );
     });
 
@@ -354,6 +383,7 @@ export function LeadsModule({
     query,
     sortBy,
     sourceFilter,
+    tripKindFilter,
   ]);
 
   const activeFilterCount = [
@@ -363,6 +393,7 @@ export function LeadsModule({
     priorityFilter !== "All",
     ownerFilter !== "All",
     sourceFilter !== "All",
+    tripKindFilter !== "all",
   ].filter(Boolean).length;
 
   const clearPipelineFilters = () => {
@@ -372,6 +403,7 @@ export function LeadsModule({
     setPriorityFilter("All");
     setOwnerFilter("All");
     setSourceFilter("All");
+    setTripKindFilter("all");
     onQueryChange("");
   };
 
@@ -667,22 +699,52 @@ export function LeadsModule({
           </button>
         </section>
 
-        {sourceBreakdown.length > 0 && (
-          <div className="leads-source-strip" aria-label="Top lead sources">
-            <span className="leads-source-label">Sources:</span>
-            {sourceBreakdown.map((item) => (
+        {(leads.length > 0 || groupTrips.length > 0) && (
+          <div className="leads-source-strip" aria-label="Lead type and sources">
+            <div className="leads-kind-switch" role="group" aria-label="Filter by trip type">
               <button
-                key={item.source}
                 type="button"
-                className="leads-source-chip"
-                data-active={sourceFilter === item.source}
-                onClick={() =>
-                  setSourceFilter((prev) => (prev === item.source ? "All" : item.source))
-                }
+                className="leads-kind-chip"
+                data-active={tripKindFilter === "all"}
+                onClick={() => setTripKindFilter("all")}
               >
-                {item.source} <span>{item.count}</span>
+                All <span>{tripKindCounts.all}</span>
               </button>
-            ))}
+              <button
+                type="button"
+                className="leads-kind-chip"
+                data-active={tripKindFilter === "custom"}
+                onClick={() => setTripKindFilter("custom")}
+              >
+                Custom <span>{tripKindCounts.custom}</span>
+              </button>
+              <button
+                type="button"
+                className="leads-kind-chip"
+                data-active={tripKindFilter === "group"}
+                onClick={() => setTripKindFilter("group")}
+              >
+                <Users size={12} /> Group Trips <span>{tripKindCounts.group}</span>
+              </button>
+            </div>
+            {sourceBreakdown.length > 0 && (
+              <>
+                <span className="leads-source-label">Sources:</span>
+                {sourceBreakdown.map((item) => (
+                  <button
+                    key={item.source}
+                    type="button"
+                    className="leads-source-chip"
+                    data-active={sourceFilter === item.source}
+                    onClick={() =>
+                      setSourceFilter((prev) => (prev === item.source ? "All" : item.source))
+                    }
+                  >
+                    {item.source} <span>{item.count}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -975,6 +1037,10 @@ export function LeadsModule({
                               : `${lead.travellers} pax`;
                           const score = computeLeadScore(lead);
                           const isCardExpanded = Boolean(expandedLeadIds[lead.id]);
+                          const isGroupLead = isGroupTripLead(lead);
+                          const linkedBatch = lead.groupTripId
+                            ? groupTripById.get(lead.groupTripId)
+                            : undefined;
 
                           return (
                             <article
@@ -1073,6 +1139,24 @@ export function LeadsModule({
                                 </span>
                                 <span className="leads-card-source-tag">{lead.source}</span>
                               </div>
+
+                              {isGroupLead && (
+                                <div className="leads-card-group-strip">
+                                  <span className="lead-group-badge">
+                                    <Users size={11} />
+                                    {linkedBatch
+                                      ? `${linkedBatch.id} · ${linkedBatch.title}`
+                                      : lead.groupTripId
+                                        ? lead.groupTripId
+                                        : "Group Trip"}
+                                  </span>
+                                  {lead.roomPreference && (
+                                    <span className="leads-card-room-tag">
+                                      {lead.roomPreference}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
 
                               {isCardExpanded && (
                                 <div className="leads-card-expanded">
@@ -1184,18 +1268,32 @@ export function LeadsModule({
                                       <span>Follow up</span>
                                     </button>
                                   )}
-                                  {callbackInfo.isOpen && (
-                                    <button
-                                      type="button"
-                                      className="leads-card-confirm-btn"
-                                      aria-label={`Confirm and book lead ${lead.name}`}
-                                      onClick={() => onBookLead(lead)}
-                                      title="Confirm & Book Trip"
-                                    >
-                                      <CheckCircle2 size={12} />
-                                      <span>Confirm</span>
-                                    </button>
-                                  )}
+                                  {callbackInfo.isOpen &&
+                                    (isGroupLead && onJoinGroupTripFromLead ? (
+                                      <button
+                                        type="button"
+                                        className="leads-card-confirm-btn"
+                                        aria-label={`Join batch for lead ${lead.name}`}
+                                        onClick={() =>
+                                          onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                        }
+                                        title="Add lead to group batch"
+                                      >
+                                        <Users size={12} />
+                                        <span>Join Batch</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="leads-card-confirm-btn"
+                                        aria-label={`Confirm and book lead ${lead.name}`}
+                                        onClick={() => onBookLead(lead)}
+                                        title="Confirm & Book Trip"
+                                      >
+                                        <CheckCircle2 size={12} />
+                                        <span>Confirm</span>
+                                      </button>
+                                    ))}
                                   {lead.status === "Won" && !lead.bookingId && (
                                     <button
                                       type="button"
@@ -1403,6 +1501,10 @@ export function LeadsModule({
                       const waUrl = buildWhatsAppFollowUpUrl(lead);
                       const telUrl = buildTelUrl(lead.phone);
                       const score = computeLeadScore(lead);
+                      const isGroupLead = isGroupTripLead(lead);
+                      const linkedBatch = lead.groupTripId
+                        ? groupTripById.get(lead.groupTripId)
+                        : undefined;
 
                       return (
                         <Fragment key={lead.id}>
@@ -1443,6 +1545,12 @@ export function LeadsModule({
                                 <span className="table-primary-text" title={lead.name}>
                                   {lead.name}
                                 </span>
+                                {isGroupLead && (
+                                  <span className="lead-group-badge">
+                                    <Users size={10} />
+                                    {linkedBatch ? linkedBatch.id : lead.groupTripId || "Group"}
+                                  </span>
+                                )}
                               </div>
                             </td>
                             <td>
@@ -1630,17 +1738,31 @@ export function LeadsModule({
                                         Advance <ArrowRight size={13} />
                                       </Button>
                                     )}
-                                    {lead.status !== "Won" && lead.status !== "Lost" && (
-                                      <Button
-                                        className="row-action"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => onBookLead(lead)}
-                                        title="Book this lead in 3 steps"
-                                      >
-                                        Book now <Plane size={13} />
-                                      </Button>
-                                    )}
+                                    {lead.status !== "Won" &&
+                                      lead.status !== "Lost" &&
+                                      (isGroupLead && onJoinGroupTripFromLead ? (
+                                        <Button
+                                          className="row-action"
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() =>
+                                            onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                          }
+                                          title="Add lead to group batch"
+                                        >
+                                          Join Batch <Users size={13} />
+                                        </Button>
+                                      ) : (
+                                        <Button
+                                          className="row-action"
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => onBookLead(lead)}
+                                          title="Book this lead in 3 steps"
+                                        >
+                                          Book now <Plane size={13} />
+                                        </Button>
+                                      ))}
                                     <Button
                                       className="row-action"
                                       variant="ghost"
@@ -1875,6 +1997,10 @@ export function LeadsModule({
                 const telUrl = buildTelUrl(lead.phone);
                 const waUrl = buildWhatsAppFollowUpUrl(lead);
                 const mailUrl = buildMailtoUrl(lead);
+                const isGroupLead = isGroupTripLead(lead);
+                const linkedBatch = lead.groupTripId
+                  ? groupTripById.get(lead.groupTripId)
+                  : undefined;
 
                 return (
                   <article key={lead.id} className="callbacks-item-card">
@@ -1895,6 +2021,12 @@ export function LeadsModule({
                           </span>
                         )}
                         {renderStatusPill(lead.status)}
+                        {isGroupLead && (
+                          <span className="lead-group-badge">
+                            <Users size={10} />
+                            {linkedBatch ? linkedBatch.id : lead.groupTripId || "Group"}
+                          </span>
+                        )}
                       </div>
 
                       <div className="callbacks-item-identity">
@@ -1999,15 +2131,27 @@ export function LeadsModule({
                         >
                           <CalendarClock size={13} /> Follow up
                         </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="button-hero"
-                          onClick={() => onBookLead(lead)}
-                          aria-label={`Confirm and book lead ${lead.name}`}
-                        >
-                          <CheckCircle2 size={13} /> Confirm &amp; Book
-                        </Button>
+                        {isGroupLead && onJoinGroupTripFromLead ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="button-hero"
+                            onClick={() => onJoinGroupTripFromLead(lead, lead.groupTripId)}
+                            aria-label={`Join batch for lead ${lead.name}`}
+                          >
+                            <Users size={13} /> Join Batch
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="button-hero"
+                            onClick={() => onBookLead(lead)}
+                            aria-label={`Confirm and book lead ${lead.name}`}
+                          >
+                            <CheckCircle2 size={13} /> Confirm &amp; Book
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </article>
