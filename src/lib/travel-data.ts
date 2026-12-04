@@ -269,6 +269,8 @@ export type Lead = {
   hotelCategory?: string;
   mealPlan?: string;
   packageId?: string;
+  groupTripId?: string;
+  roomPreference?: RoomPreference;
   visaRequired?: string;
   flightRequired?: string;
   source: LeadSource;
@@ -311,6 +313,10 @@ export type Quote = {
   serviceCharge?: number;
   expenseBreakdown?: ExpenseBreakdown;
   itinerary?: ItineraryDay[];
+  groupTripId?: string;
+  roomPreference?: RoomPreference;
+  pricePerPerson?: number;
+  tokenAmount?: number;
   createdByUserId?: string;
 };
 

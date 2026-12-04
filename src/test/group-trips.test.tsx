@@ -5,12 +5,15 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEmptyGroupTripForm, GroupTripFormModal } from "@/components/GroupTripFormModal";
 import type { DeskSnapshot } from "@/lib/desk-api";
 import {
+  buildGroupLeadSeatAlertUrl,
   buildGroupTripAnnouncement,
   computeGroupTripStats,
   deriveGroupTripStatus,
   exportGroupTripManifestCsv,
+  findMatchingGroupLeads,
 } from "@/lib/group-trips";
-import type { GroupTrip, TravelPackage } from "@/lib/travel-data";
+import { isGroupTripLead } from "@/lib/lead-utils";
+import type { GroupTrip, Lead, TravelPackage } from "@/lib/travel-data";
 
 const makeSnapshot = (): DeskSnapshot => ({
   packages: [
@@ -358,4 +361,461 @@ describe("Strangers Trips Module UI", () => {
     expect(screen.getByLabelText(/Price Per Seat/i)).toHaveValue(52000);
     expect(screen.getByLabelText(/Trip Highlights/i)).toHaveValue("");
   });
+});
+
+describe("group trip lead management", () => {
+  it("identifies group trip leads and matches open batch or destination inquiries", () => {
+    const trip: GroupTrip = {
+      id: "GT-201",
+      title: "Kashmir Batch 1",
+      destination: "Kashmir",
+      departureCity: "Chennai",
+      departureDate: "2026-12-20",
+      nights: 4,
+      days: 5,
+      totalSeats: 30,
+      pricePerPerson: 25000,
+      tokenAmount: 5000,
+      status: "Announced",
+      createdAt: "04 Dec 2026",
+      members: [
+        {
+          id: "GM-0001",
+          name: "Already Joined",
+          phone: "9840011111",
+          seats: 1,
+          totalAmount: 25000,
+          paidAmount: 5000,
+          status: "Advance Paid",
+          joinedAt: "04 Dec 2026",
+          leadId: "LD-904",
+        },
+      ],
+    };
+
+    const leads: Lead[] = [
+      {
+        id: "LD-901",
+        name: "Anushuya",
+        email: "",
+        phone: "9840010001",
+        destination: "Kashmir",
+        tripType: "Group Tour",
+        groupTripId: "GT-201",
+        roomPreference: "Twin Sharing",
+        budget: 50000,
+        travellers: 2,
+        source: "Instagram",
+        status: "New",
+        notes: "",
+        createdAt: "04 Dec 2026",
+        followUp: "05 Dec 2026",
+      },
+      {
+        id: "LD-902",
+        name: "Bala",
+        email: "",
+        phone: "9840010002",
+        destination: "Kashmir",
+        tripType: "Group Tour",
+        budget: 25000,
+        travellers: 1,
+        source: "WhatsApp",
+        status: "Contacted",
+        notes: "",
+        createdAt: "04 Dec 2026",
+        followUp: "05 Dec 2026",
+      },
+      {
+        id: "LD-903",
+        name: "Custom Family",
+        email: "",
+        phone: "9840010003",
+        destination: "Kashmir",
+        tripType: "Family",
+        budget: 120000,
+        travellers: 4,
+        source: "Website",
+        status: "New",
+        notes: "",
+        createdAt: "04 Dec 2026",
+        followUp: "05 Dec 2026",
+      },
+      {
+        id: "LD-904",
+        name: "Already Joined",
+        email: "",
+        phone: "9840011111",
+        destination: "Kashmir",
+        tripType: "Group Tour",
+        groupTripId: "GT-201",
+        budget: 25000,
+        travellers: 1,
+        source: "Website",
+        status: "Contacted",
+        notes: "",
+        createdAt: "04 Dec 2026",
+        followUp: "05 Dec 2026",
+      },
+      {
+        id: "LD-905",
+        name: "Closed Lead",
+        email: "",
+        phone: "9840010005",
+        destination: "Kashmir",
+        tripType: "Group Tour",
+        groupTripId: "GT-201",
+        budget: 25000,
+        travellers: 1,
+        source: "Website",
+        status: "Lost",
+        notes: "",
+        createdAt: "04 Dec 2026",
+        followUp: "—",
+      },
+    ];
+
+    expect(isGroupTripLead(leads[0]!)).toBe(true);
+    expect(isGroupTripLead(leads[1]!)).toBe(true);
+    expect(isGroupTripLead(leads[2]!)).toBe(false);
+
+    const matched = findMatchingGroupLeads(trip, leads);
+    expect(matched).toHaveLength(2);
+    expect(matched[0]).toMatchObject({ matchKind: "batch", lead: { id: "LD-901" } });
+    expect(matched[1]).toMatchObject({ matchKind: "destination", lead: { id: "LD-902" } });
+
+    const alertUrl = buildGroupLeadSeatAlertUrl(leads[0]!, trip);
+    expect(alertUrl).toContain("https://wa.me/919840010001?text=");
+    expect(decodeURIComponent(alertUrl)).toContain("29 of 30 seats left");
+  });
+
+  it("creates a group trip lead from a batch, filters Group Trips in Leads, and joins to batch", async () => {
+    const seededSnapshot = makeSnapshot();
+    seededSnapshot.groupTrips = [
+      {
+        id: "GT-726",
+        title: "Kashmir batch 1",
+        destination: "Kashmir",
+        departureCity: "Chennai",
+        departureDate: "2026-12-20",
+        returnDate: "2026-12-24",
+        nights: 4,
+        days: 5,
+        totalSeats: 30,
+        minSeats: 15,
+        pricePerPerson: 25000,
+        tokenAmount: 5000,
+        status: "Announced",
+        createdAt: "04 Dec 2026",
+        members: [],
+      },
+    ];
+    seededSnapshot.leads = [
+      {
+        id: "LD-101",
+        name: "Private Client",
+        email: "private@test.com",
+        phone: "+91 98400 99999",
+        destination: "Dubai",
+        tripType: "Family",
+        budget: 200000,
+        travellers: 4,
+        source: "Website",
+        status: "New",
+        notes: "Private inquiry",
+        createdAt: "04 Dec 2026",
+        followUp: "05 Dec 2026",
+      },
+    ];
+    mockFetchDeskSnapshot.mockResolvedValue(seededSnapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Group Trips" }));
+
+    expect(await screen.findByRole("heading", { name: "Kashmir batch 1" })).toBeInTheDocument();
+
+    // Create a Group Lead directly from the batch
+    fireEvent.click(screen.getByRole("button", { name: /Group Lead/i }));
+    const leadPage = await screen.findByRole("region", { name: "New lead" });
+
+    expect(within(leadPage).getByLabelText("Strangers trip batch")).toHaveValue("GT-726");
+    expect(within(leadPage).getByLabelText(/Destination interest/i)).toHaveValue("Kashmir");
+
+    fireEvent.change(within(leadPage).getByLabelText(/Phone/i), {
+      target: { value: "+91 98400 55566" },
+    });
+    fireEvent.change(within(leadPage).getByLabelText("Full name"), {
+      target: { value: "Nawas Group Lead" },
+    });
+    fireEvent.change(within(leadPage).getByLabelText("Seats needed"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(within(leadPage).getByLabelText("Room sharing"), {
+      target: { value: "Triple Sharing" },
+    });
+
+    expect(within(leadPage).getByLabelText(/Budget \(₹\)/i)).toHaveValue(50000);
+    fireEvent.click(within(leadPage).getByRole("button", { name: /Save Lead/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New lead" })).not.toBeInTheDocument();
+    });
+
+    // Batch Inquiries tab now shows 1 matching lead
+    const inquiriesTab = await screen.findByRole("tab", { name: /Inquiries \(1\)/i });
+    fireEvent.click(inquiriesTab);
+    expect(await screen.findByText("Nawas Group Lead")).toBeInTheDocument();
+    expect(screen.getByText("Batch Lead")).toBeInTheDocument();
+
+    // Switch to Leads module and filter by Group Trips
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(await screen.findByText("Private Client")).toBeInTheDocument();
+    expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Group Trips 1/i }));
+    expect(screen.queryByText("Private Client")).not.toBeInTheDocument();
+    expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
+
+    // Join Batch directly from the group lead card
+    fireEvent.click(screen.getByRole("button", { name: /Join batch for lead Nawas Group Lead/i }));
+    const joinPage = await screen.findByRole("region", { name: "Join Strangers Trip" });
+    expect(within(joinPage).getByLabelText("Traveller Name")).toHaveValue("Nawas Group Lead");
+    expect(within(joinPage).getByLabelText("Room Preference")).toHaveValue("Triple Sharing");
+
+    fireEvent.click(within(joinPage).getByRole("button", { name: /Add to Batch/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("region", { name: "Join Strangers Trip" }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Verify Group Trips batch updated with 2 seats & booking synced
+    fireEvent.click(within(nav).getByRole("button", { name: "Group Trips" }));
+    expect(await screen.findByText("Nawas Group Lead")).toBeInTheDocument();
+    expect(screen.getByText("2 / 30")).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
+  }, 30000);
+
+  it("creates a group batch quote and auto-joins the batch when converted to a booking", async () => {
+    const seededSnapshot = makeSnapshot();
+    seededSnapshot.groupTrips = [
+      {
+        id: "GT-726",
+        title: "Kashmir batch 1",
+        destination: "Kashmir",
+        departureCity: "Chennai",
+        departureDate: "2026-12-20",
+        returnDate: "2026-12-24",
+        nights: 4,
+        days: 5,
+        totalSeats: 30,
+        minSeats: 15,
+        pricePerPerson: 25000,
+        tokenAmount: 5000,
+        status: "Announced",
+        createdAt: "04 Dec 2026",
+        members: [],
+      },
+    ];
+    mockFetchDeskSnapshot.mockResolvedValue(seededSnapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /New Quote/i }));
+    const quoteRegion = await screen.findByRole("region", { name: "New Quote" });
+
+    // Switch to Group Batch mode and select GT-726
+    fireEvent.click(within(quoteRegion).getByRole("button", { name: /Group Batch/i }));
+    expect(within(quoteRegion).getByDisplayValue("Kashmir batch 1")).toBeInTheDocument();
+
+    fireEvent.change(within(quoteRegion).getByPlaceholderText(/Search or select client/i), {
+      target: { value: "Ramesh Batch Client" },
+    });
+    fireEvent.change(within(quoteRegion).getByLabelText("Seats"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(within(quoteRegion).getByLabelText("Room Sharing"), {
+      target: { value: "Triple Sharing" },
+    });
+
+    expect(within(quoteRegion).getByLabelText(/Selling Price \(₹\)/i)).toHaveValue(75000);
+    expect(within(quoteRegion).getByLabelText(/Token Deposit \(₹\)/i)).toHaveValue(15000);
+
+    fireEvent.click(within(quoteRegion).getByRole("button", { name: /Send Quote/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    });
+
+    expect(await screen.findByText("Ramesh Batch Client")).toBeInTheDocument();
+    expect(screen.getByText(/Group GT-726 · Triple Sharing/i)).toBeInTheDocument();
+
+    // Convert quote to booking and verify auto-join into GT-726
+    fireEvent.click(screen.getByRole("button", { name: /Convert to Trip/i }));
+    const confirmDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /Confirm & Book/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Group Trips" }));
+    expect(await screen.findByText("Ramesh Batch Client")).toBeInTheDocument();
+    expect(screen.getByText("3 / 30")).toBeInTheDocument();
+  }, 30000);
+
+  it("reverts a group trip lead from Proposal sent to Contacted when its quote is deleted, and syncs Won reversal", async () => {
+    const seededSnapshot = makeSnapshot();
+    seededSnapshot.groupTrips = [
+      {
+        id: "GT-726",
+        title: "Kashmir batch 1",
+        destination: "Kashmir",
+        departureCity: "Chennai",
+        departureDate: "2026-12-20",
+        returnDate: "2026-12-24",
+        nights: 4,
+        days: 5,
+        totalSeats: 30,
+        minSeats: 15,
+        pricePerPerson: 25000,
+        tokenAmount: 5000,
+        status: "Announced",
+        createdAt: "04 Dec 2026",
+        members: [],
+      },
+    ];
+    seededSnapshot.leads = [
+      {
+        id: "LD-701",
+        name: "Anitha Group Lead",
+        email: "anitha@test.com",
+        phone: "+91 98400 77788",
+        destination: "Kashmir",
+        tripType: "Group Tour",
+        groupTripId: "GT-726",
+        roomPreference: "Twin Sharing",
+        budget: 50000,
+        travellers: 2,
+        source: "Instagram",
+        status: "Proposal sent",
+        notes: "Group batch quote sent",
+        createdAt: "04 Dec 2026",
+        followUp: "—",
+        quoteId: "QT-701",
+      },
+    ];
+    seededSnapshot.quotes = [
+      {
+        id: "QT-701",
+        leadId: "LD-701",
+        customerName: "Anitha Group Lead",
+        email: "anitha@test.com",
+        phone: "+91 98400 77788",
+        destination: "Kashmir",
+        travellers: 2,
+        travelDate: "20 Dec 2026",
+        tripTitle: "Kashmir batch 1",
+        sellingPrice: 50000,
+        costTotal: 40000,
+        status: "Sent",
+        notes: "Batch quote",
+        createdAt: "04 Dec 2026",
+        groupTripId: "GT-726",
+        roomPreference: "Twin Sharing",
+        pricePerPerson: 25000,
+        tokenAmount: 10000,
+      },
+    ];
+    mockFetchDeskSnapshot.mockResolvedValue(seededSnapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // Confirm lead starts in Proposal sent
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Anitha Group Lead",
+      ),
+    ).toBeInTheDocument();
+
+    // Delete QT-701 in Quotes -> lead must automatically revert to Contacted
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete quote QT-701" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("QT-701")).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText(
+        "Anitha Group Lead",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).queryByText(
+        "Anitha Group Lead",
+      ),
+    ).not.toBeInTheDocument();
+
+    // Re-quote directly from Group Trips -> Inquiries -> moves lead back to Proposal sent
+    fireEvent.click(within(nav).getByRole("button", { name: "Group Trips" }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Inquiries \(1\)/i }));
+    const inquiryRow = (await screen.findByText("Anitha Group Lead")).closest("tr");
+    expect(inquiryRow).not.toBeNull();
+    fireEvent.click(within(inquiryRow!).getByRole("button", { name: /^Quote$/i }));
+
+    const quoteRegion = await screen.findByRole("region", { name: "New Quote" });
+    fireEvent.click(within(quoteRegion).getByRole("button", { name: /Send Quote/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Anitha Group Lead",
+      ),
+    ).toBeInTheDocument();
+
+    // Convert quote -> Won + joins batch -> delete booking -> reverts to Proposal sent & clears batch member
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: /Convert to Trip/i }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Confirm & Book/i }));
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    const bookingDeleteBtn = await screen.findByRole("button", { name: /Delete booking SH-/i });
+    fireEvent.click(bookingDeleteBtn);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Anitha Group Lead",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Group Trips" }));
+    expect(screen.getByText("0 / 30")).toBeInTheDocument();
+  }, 35000);
 });

@@ -20,6 +20,10 @@ export type PipelineColumnKey = "New" | "Contacted" | "Proposal sent" | "Won" | 
 
 export type CallbackRangeKey = "overdue" | "today" | "this_week" | "next_30_days" | "all_open";
 
+export function isGroupTripLead(lead: Pick<Lead, "groupTripId" | "tripType">): boolean {
+  return Boolean(lead.groupTripId?.trim()) || lead.tripType === "Group Tour";
+}
+
 export function getPipelineColumn(status: LeadStatus): PipelineColumnKey {
   if (status === "New") return "New";
   if (status === "Contacted") return "Contacted";

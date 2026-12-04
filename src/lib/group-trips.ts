@@ -3,8 +3,10 @@ import type {
   GroupTrip,
   GroupTripMember,
   GroupTripStatus,
+  Lead,
   RoomPreference,
 } from "@/lib/travel-data";
+import { normalizeDialDigits } from "@/lib/lead-utils";
 import { formatCurrency } from "@/lib/travel-finance";
 
 export const GROUP_TRIP_STATUSES: GroupTripStatus[] = [
@@ -301,4 +303,99 @@ export function exportGroupTripManifestCsv(trip: GroupTrip): string {
   });
 
   return [headers.join(","), ...rows].join("\n");
+}
+
+export type MatchedGroupLead = {
+  lead: Lead;
+  matchKind: "batch" | "destination";
+};
+
+export function isOpenGroupTripBatch(trip: Pick<GroupTrip, "status">): boolean {
+  return (
+    trip.status !== "Departed" &&
+    trip.status !== "Completed" &&
+    trip.status !== "Cancelled"
+  );
+}
+
+export function findMatchingGroupLeads(
+  trip: GroupTrip,
+  leads: Lead[],
+): MatchedGroupLead[] {
+  const joinedLeadIds = new Set(
+    trip.members
+      .filter((member) => member.status !== "Cancelled" && member.leadId)
+      .map((member) => member.leadId!),
+  );
+  const normalizedDest = trip.destination.trim().toLowerCase();
+  const batchMatches: MatchedGroupLead[] = [];
+  const destinationMatches: MatchedGroupLead[] = [];
+
+  for (const lead of leads) {
+    if (lead.status === "Won" || lead.status === "Lost") continue;
+    if (joinedLeadIds.has(lead.id)) continue;
+
+    if (lead.groupTripId && lead.groupTripId === trip.id) {
+      batchMatches.push({ lead, matchKind: "batch" });
+      continue;
+    }
+
+    if (
+      !lead.groupTripId &&
+      lead.tripType === "Group Tour" &&
+      normalizedDest &&
+      lead.destination.trim().toLowerCase() === normalizedDest
+    ) {
+      destinationMatches.push({ lead, matchKind: "destination" });
+    }
+  }
+
+  return [...batchMatches, ...destinationMatches];
+}
+
+const GROUP_MONTH_TO_NUM: Record<string, string> = {
+  jan: "01",
+  feb: "02",
+  mar: "03",
+  apr: "04",
+  may: "05",
+  jun: "06",
+  jul: "07",
+  aug: "08",
+  sep: "09",
+  oct: "10",
+  nov: "11",
+  dec: "12",
+};
+
+/** Normalize a desk display date (e.g. "27 Dec 2026") or ISO date to YYYY-MM-DD. */
+export function toIsoDateInput(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === "—" || trimmed === "TBD") return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const match = /^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/.exec(trimmed);
+  if (match) {
+    const day = match[1]!.padStart(2, "0");
+    const month = GROUP_MONTH_TO_NUM[match[2]!.toLowerCase()];
+    if (month) return `${match[3]}-${month}-${day}`;
+  }
+  return "";
+}
+
+export function buildGroupLeadSeatAlertUrl(
+  lead: Pick<Lead, "name" | "phone" | "whatsapp" | "travellers">,
+  trip: GroupTrip,
+): string {
+  const digits = normalizeDialDigits(lead.whatsapp || lead.phone);
+  if (!digits) return "";
+  const stats = computeGroupTripStats(trip);
+  const firstName = lead.name.trim().split(/\s+/)[0] || "there";
+  const dateLabel = formatGroupDateShort(trip.departureDate);
+  const seatWord = stats.availableSeats === 1 ? "seat" : "seats";
+  const tokenLine =
+    trip.tokenAmount && trip.tokenAmount > 0
+      ? ` You can lock your ${Math.max(1, lead.travellers || 1) === 1 ? "seat" : "seats"} with ${formatCurrency(trip.tokenAmount)}/person token.`
+      : "";
+  const message = `Hi ${firstName}, quick update on our ${trip.title} (${dateLabel}) group departure from Shiv Tours & Travels: ${stats.availableSeats} of ${stats.totalSeats} ${seatWord} left at ${formatCurrency(trip.pricePerPerson)}/person.${tokenLine} Let us know if you'd like us to reserve yours!`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }

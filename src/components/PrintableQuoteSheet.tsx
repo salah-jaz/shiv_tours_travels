@@ -84,6 +84,24 @@ export function PrintableQuoteSheet({ quote, matchedPackage }: PrintableQuoteShe
               <dt>Travellers</dt>
               <dd>{quote.travellers} pax</dd>
             </div>
+            {quote.groupTripId && (
+              <div>
+                <dt>Group Batch</dt>
+                <dd>{quote.groupTripId}</dd>
+              </div>
+            )}
+            {quote.roomPreference && (
+              <div>
+                <dt>Room Sharing</dt>
+                <dd>{quote.roomPreference}</dd>
+              </div>
+            )}
+            {quote.pricePerPerson && quote.pricePerPerson > 0 && (
+              <div>
+                <dt>Rate / Seat</dt>
+                <dd>{formatCurrency(quote.pricePerPerson)}</dd>
+              </div>
+            )}
           </dl>
         </div>
       </div>
@@ -147,6 +165,9 @@ export function PrintableQuoteSheet({ quote, matchedPackage }: PrintableQuoteShe
           <small>
             For {quote.travellers} {quote.travellers === 1 ? "traveller" : "travellers"} ·{" "}
             {quote.destination}
+            {quote.tokenAmount && quote.tokenAmount > 0
+              ? ` · Token to confirm: ${formatCurrency(quote.tokenAmount)}`
+              : ""}
           </small>
         </div>
         <strong>{formatCurrency(quote.sellingPrice)}</strong>

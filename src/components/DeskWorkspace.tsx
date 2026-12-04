@@ -190,6 +190,8 @@ import {
   computeGroupTripStats,
   deriveGroupMemberStatus,
   deriveGroupTripStatus,
+  isOpenGroupTripBatch,
+  ROOM_PREFERENCES,
 } from "@/lib/group-trips";
 import { getFollowUpUrgency, getPipelineColumn, type PipelineColumnKey } from "@/lib/lead-utils";
 import {
@@ -211,6 +213,7 @@ import {
   type PaymentMethod,
   type Quote,
   type QuoteStatus,
+  type RoomPreference,
   type TransactionDirection,
   type TravelPackage,
   type TravellerDocument,
@@ -315,6 +318,10 @@ const emptyQuoteEditForm = {
   costTotal: "",
   status: "Draft" as QuoteStatus,
   notes: "",
+  groupTripId: "",
+  roomPreference: "Twin Sharing" as RoomPreference,
+  pricePerPerson: "",
+  tokenAmount: "",
 };
 
 type ModalKind =
@@ -1249,6 +1256,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
   const [newQuotePackageId, setNewQuotePackageId] = useState("");
+  const [newQuoteGroupTripId, setNewQuoteGroupTripId] = useState("");
   const [quoteTargetLeadId, setQuoteTargetLeadId] = useState<string | null>(null);
   const [quoteMoveToProposalSentLeadId, setQuoteMoveToProposalSentLeadId] = useState<string | null>(
     null,
@@ -1779,6 +1787,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setEditingBooking(null);
     setEditingQuote(null);
     setNewQuotePackageId("");
+    setNewQuoteGroupTripId("");
     setQuoteTargetLeadId(null);
     setQuoteMoveToProposalSentLeadId(null);
     setEditingAccount(null);
@@ -2062,11 +2071,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           <NewQuoteForm
             key={`inline-${targetLead?.id ?? activeJourneyData.customer?.id ?? activeJourneyData.customerName}`}
             packages={packages}
+            groupTrips={groupTrips}
             customers={scopedCustomers}
             leads={scopedLeads}
             destinationSuggestions={packageDestinationSuggestions}
             defaultTravelDate={todayIsoDate()}
             initialPackageId={targetLead?.packageId || undefined}
+            initialGroupTripId={targetLead?.groupTripId || undefined}
             initialLeadId={targetLead?.id || undefined}
             initialCustomer={
               targetLead
@@ -3054,6 +3065,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       departureCity: lead.departureCity ?? "",
       tripType: lead.tripType ?? "Leisure",
       packageId: lead.packageId ?? "",
+      groupTripId: lead.groupTripId ?? "",
+      roomPreference: lead.roomPreference ?? "Twin Sharing",
       travelDate: toIsoDateInput(lead.travelDate ?? ""),
       returnDate: toIsoDateInput(lead.returnDate ?? ""),
       nights: lead.nights ? String(lead.nights) : "",
@@ -3638,6 +3651,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ...(leadForm.departureCity.trim() ? { departureCity: leadForm.departureCity.trim() } : {}),
       ...(leadForm.tripType ? { tripType: leadForm.tripType } : {}),
       ...(leadForm.packageId ? { packageId: leadForm.packageId } : {}),
+      ...(leadForm.groupTripId ? { groupTripId: leadForm.groupTripId } : {}),
+      ...((leadForm.groupTripId || leadForm.tripType === "Group Tour") && leadForm.roomPreference
+        ? { roomPreference: leadForm.roomPreference }
+        : {}),
       ...(leadForm.travelDate ? { travelDate: tripDateLabel(leadForm.travelDate) } : {}),
       ...(leadForm.returnDate ? { returnDate: tripDateLabel(leadForm.returnDate) } : {}),
       ...(nightsCount > 0 ? { nights: nightsCount } : {}),
@@ -3841,14 +3858,25 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setQuoteTargetLeadId(null);
     setQuoteMoveToProposalSentLeadId(null);
     setNewQuotePackageId(preselectedPackage?.id ?? "");
+    setNewQuoteGroupTripId("");
     setModal("quoteCreate");
   };
 
   const openQuoteForLead = (lead: Lead, options?: { moveToProposalSent?: boolean }) => {
     setJourneyStepOverride(null);
     setNewQuotePackageId(lead.packageId ?? "");
+    setNewQuoteGroupTripId(lead.groupTripId ?? "");
     setQuoteTargetLeadId(lead.id);
     setQuoteMoveToProposalSentLeadId(options?.moveToProposalSent ? lead.id : null);
+    setModal("quoteCreate");
+  };
+
+  const openGroupTripQuoteModal = (trip: GroupTrip, lead?: Lead) => {
+    setJourneyStepOverride(null);
+    setQuoteTargetLeadId(lead?.id ?? null);
+    setQuoteMoveToProposalSentLeadId(lead && lead.status !== "Won" ? lead.id : null);
+    setNewQuotePackageId(trip.packageId ?? "");
+    setNewQuoteGroupTripId(trip.id);
     setModal("quoteCreate");
   };
 
@@ -3935,6 +3963,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         phone: payload.phone,
         destination: payload.destination,
         ...(payload.packageId ? { packageId: payload.packageId } : {}),
+        ...(payload.groupTripId ? { groupTripId: payload.groupTripId, tripType: "Group Tour" } : {}),
+        ...(payload.roomPreference ? { roomPreference: payload.roomPreference } : {}),
         ...(matchedCustomerId ? { customerId: matchedCustomerId } : {}),
         budget: payload.sellingPrice,
         travellers: payload.travellers,
@@ -3947,8 +3977,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       };
       setLeads((current) => [newLead, ...current]);
     } else {
-      const shouldMoveToProposalSent =
-        quoteMoveToProposalSentLeadId === leadId && payload.status === "Sent";
+      const shouldMoveToProposalSent = Boolean(
+        payload.status === "Sent" &&
+          existingLead &&
+          existingLead.status !== "Won" &&
+          (quoteMoveToProposalSentLeadId === leadId ||
+            existingLead.status === "New" ||
+            existingLead.status === "Contacted"),
+      );
       movedLeadToProposalSent = shouldMoveToProposalSent;
       setLeads((current) =>
         current.map((lead) => {
@@ -3959,6 +3995,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             ...(shouldMoveToProposalSent && lead.status === "Lost" ? leadRest : lead),
             quoteId: lead.quoteId ?? quoteId,
             ...(payload.packageId ? { packageId: payload.packageId } : {}),
+            ...(payload.groupTripId ? { groupTripId: payload.groupTripId } : {}),
+            ...(payload.roomPreference ? { roomPreference: payload.roomPreference } : {}),
             ...(payload.sellingPrice > 0 ? { budget: payload.sellingPrice } : {}),
             status: nextStatus,
           };
@@ -4007,12 +4045,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       status: payload.status,
       notes:
         payload.notes ||
-        (payload.packageId
-          ? `Quoted from package ${payload.packageId}.`
-          : payload.status === "Sent"
-            ? "Proposal sent to client."
-            : "Draft quote created."),
+        (payload.groupTripId
+          ? `Quoted for group batch ${payload.groupTripId}.`
+          : payload.packageId
+            ? `Quoted from package ${payload.packageId}.`
+            : payload.status === "Sent"
+              ? "Proposal sent to client."
+              : "Draft quote created."),
       createdAt: todayLabel(),
+      ...(payload.groupTripId ? { groupTripId: payload.groupTripId } : {}),
+      ...(payload.roomPreference ? { roomPreference: payload.roomPreference } : {}),
+      ...(payload.pricePerPerson !== undefined && payload.pricePerPerson > 0
+        ? { pricePerPerson: payload.pricePerPerson }
+        : {}),
+      ...(payload.tokenAmount !== undefined && payload.tokenAmount > 0
+        ? { tokenAmount: payload.tokenAmount }
+        : {}),
       ...(linkedPkg?.itinerary && linkedPkg.itinerary.length > 0
         ? {
             itinerary: linkedPkg.itinerary.map((day) => ({
@@ -4055,6 +4103,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       costTotal: String(quote.costTotal),
       status: quote.status,
       notes: quote.notes,
+      groupTripId: quote.groupTripId ?? "",
+      roomPreference: quote.roomPreference ?? "Twin Sharing",
+      pricePerPerson: quote.pricePerPerson ? String(quote.pricePerPerson) : "",
+      tokenAmount: quote.tokenAmount ? String(quote.tokenAmount) : "",
     });
     setModal("quoteEdit");
   };
@@ -4071,9 +4123,19 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     }
 
     const latestQuote = quotes.find((item) => item.id === editingQuote.id) ?? editingQuote;
+    const {
+      groupTripId: _prevBatchId,
+      roomPreference: _prevRoomPref,
+      pricePerPerson: _prevPerPerson,
+      tokenAmount: _prevToken,
+      ...quoteWithoutBatch
+    } = latestQuote;
+    const cleanBatchId = quoteEditForm.groupTripId.trim();
+    const nextPerPerson = Math.max(0, Number(quoteEditForm.pricePerPerson) || 0);
+    const nextToken = Math.max(0, Number(quoteEditForm.tokenAmount) || 0);
 
     const updatedQuote: Quote = {
-      ...latestQuote,
+      ...quoteWithoutBatch,
       tripTitle: tripTitleVal,
       customerName,
       email: quoteEditForm.email.trim(),
@@ -4087,6 +4149,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       costTotal: Math.max(0, Number(quoteEditForm.costTotal) || 0),
       status: quoteEditForm.status,
       notes: quoteEditForm.notes.trim(),
+      ...(cleanBatchId
+        ? {
+            groupTripId: cleanBatchId,
+            roomPreference: quoteEditForm.roomPreference,
+            ...(nextPerPerson > 0 ? { pricePerPerson: nextPerPerson } : {}),
+            ...(nextToken > 0 ? { tokenAmount: nextToken } : {}),
+          }
+        : {}),
     };
 
     setQuotes((current) =>
@@ -4338,6 +4408,17 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           setCustomers(result.customers);
           setBookings(result.bookings);
           setQuotes(nextQuotes);
+          setGroupTrips((current) =>
+            current.map((trip) => {
+              const hasMember = trip.members.some((member) => member.bookingId === deleteTarget.id);
+              if (!hasMember) return trip;
+              const nextTrip: GroupTrip = {
+                ...trip,
+                members: trip.members.filter((member) => member.bookingId !== deleteTarget.id),
+              };
+              return { ...nextTrip, status: deriveGroupTripStatus(nextTrip) };
+            }),
+          );
           setLeads((current) =>
             current.map((lead) => {
               const wasLinkedToDeleted =
@@ -4421,16 +4502,70 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         break;
       }
       case "quote": {
-        setQuotes((current) => current.filter((item) => item.id !== deleteTarget.id));
+        const deletedQuote = quotes.find((item) => item.id === deleteTarget.id);
+        const remainingQuotes = quotes.filter((item) => item.id !== deleteTarget.id);
+        let movedBackToContactedLeadName: string | null = null;
+        const revertedLeadIds = new Set<string>();
+
+        setQuotes(remainingQuotes);
         setLeads((current) =>
           current.map((lead) => {
-            if (lead.quoteId !== deleteTarget.id) return lead;
+            const wasLinkedToDeleted =
+              lead.quoteId === deleteTarget.id || deletedQuote?.leadId === lead.id;
+            if (!wasLinkedToDeleted) return lead;
+
+            const remainingQuotesForLead = remainingQuotes.filter(
+              (quote) =>
+                quote.leadId === lead.id ||
+                (Boolean(lead.quoteId) &&
+                  lead.quoteId !== deleteTarget.id &&
+                  quote.id === lead.quoteId),
+            );
+            if (remainingQuotesForLead.length > 0) {
+              return {
+                ...lead,
+                quoteId:
+                  lead.quoteId && lead.quoteId !== deleteTarget.id
+                    ? lead.quoteId
+                    : remainingQuotesForLead[0]!.id,
+              };
+            }
+
             const { quoteId: _qid, ...rest } = lead;
+            const hasLinkedBooking = Boolean(
+              (lead.bookingId && bookings.some((booking) => booking.id === lead.bookingId)) ||
+                bookings.some(
+                  (booking) =>
+                    booking.leadId === lead.id || booking.quoteId === deleteTarget.id,
+                ),
+            );
+            if (getPipelineColumn(lead.status) === "Proposal sent" && !hasLinkedBooking) {
+              movedBackToContactedLeadName = lead.name;
+              revertedLeadIds.add(lead.id);
+              return {
+                ...rest,
+                status: "Contacted" as LeadStatus,
+              };
+            }
             return rest;
           }),
         );
+        if (revertedLeadIds.size > 0) {
+          setEditingLead((current) => {
+            if (!current || !revertedLeadIds.has(current.id)) return current;
+            const { quoteId: _qid, ...rest } = current;
+            return { ...rest, status: "Contacted" as LeadStatus };
+          });
+          if (editingLead && revertedLeadIds.has(editingLead.id)) {
+            setLeadForm((current) => ({ ...current, status: "Contacted" }));
+          }
+        }
         if (activeQuoteId === deleteTarget.id) setActiveQuoteId(null);
-        notify(`Quote ${deleteTarget.id} deleted`);
+        notify(
+          movedBackToContactedLeadName
+            ? `Quote ${deleteTarget.id} deleted · ${movedBackToContactedLeadName} moved to Contacted`
+            : `Quote ${deleteTarget.id} deleted`,
+        );
         break;
       }
       case "package": {
@@ -4597,6 +4732,21 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setAccountTransactions(result.accountTransactions);
       setCustomers(result.customers);
       setBookings(result.bookings);
+      setGroupTrips((current) =>
+        current.map((trip) => {
+          const hasMember = trip.members.some(
+            (member) => Boolean(member.bookingId && linkedBookingIds.has(member.bookingId)),
+          );
+          if (!hasMember) return trip;
+          const nextTrip: GroupTrip = {
+            ...trip,
+            members: trip.members.filter(
+              (member) => !(member.bookingId && linkedBookingIds.has(member.bookingId)),
+            ),
+          };
+          return { ...nextTrip, status: deriveGroupTripStatus(nextTrip) };
+        }),
+      );
     }
 
     setLeads((current) =>
@@ -5013,8 +5163,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     );
     if (!submission) return;
     const { leadId, quotePayload } = submission;
-    const shouldMoveToProposalSent =
-      quoteMoveToProposalSentLeadId === leadId && status === "Sent";
+    const targetLead = leads.find((item) => item.id === leadId);
+    const shouldMoveToProposalSent = Boolean(
+      status === "Sent" &&
+        targetLead &&
+        targetLead.status !== "Won" &&
+        (quoteMoveToProposalSentLeadId === leadId ||
+          targetLead.status === "New" ||
+          targetLead.status === "Contacted"),
+    );
     setLeads((current) =>
       current.map((lead) => {
         if (lead.id !== leadId) return lead;
@@ -5076,9 +5233,23 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const updateQuoteStatus = (quoteId: string, nextStatus: QuoteStatus) => {
+    const targetQuote = quotes.find((item) => item.id === quoteId);
     setQuotes((current) =>
       current.map((quote) => (quote.id === quoteId ? { ...quote, status: nextStatus } : quote)),
     );
+    if (nextStatus === "Sent" && targetQuote?.leadId) {
+      setLeads((current) =>
+        current.map((lead) => {
+          if (lead.id !== targetQuote.leadId) return lead;
+          if (lead.status !== "New" && lead.status !== "Contacted") return lead;
+          return {
+            ...lead,
+            quoteId: lead.quoteId ?? quoteId,
+            status: "Proposal sent" as LeadStatus,
+          };
+        }),
+      );
+    }
     notify(`Quote ${quoteId} marked as ${nextStatus}`);
   };
 
@@ -5133,6 +5304,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       status: "Awaiting payment",
       leadId: quote.leadId,
       quoteId: quote.id,
+      ...(quote.groupTripId ? { groupTripId: quote.groupTripId } : {}),
     };
 
     const {
@@ -5168,6 +5340,44 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         ? current.map((item) => (item.id === lead.id ? updated : item))
         : [updated, ...current];
     });
+    const targetTrip = quote.groupTripId
+      ? groupTrips.find((item) => item.id === quote.groupTripId)
+      : undefined;
+    if (targetTrip) {
+      const tripStats = computeGroupTripStats(targetTrip);
+      const existingMemberIds = groupTrips.flatMap((trip) =>
+        trip.members.map((member) => member.id),
+      );
+      const memberId = nextScopedId("GM", existingMemberIds, 4);
+      const seats = Math.max(1, quote.travellers || 1);
+      const newMember: GroupTripMember = {
+        id: memberId,
+        name: quote.customerName,
+        phone: quote.phone || lead.phone || "—",
+        ...(quote.email || lead.email ? { email: quote.email || lead.email } : {}),
+        ...(lead.city ? { city: lead.city } : {}),
+        seats,
+        roomPreference: quote.roomPreference ?? lead.roomPreference ?? "Twin Sharing",
+        totalAmount: quote.sellingPrice,
+        paidAmount: 0,
+        status: tripStats.availableSeats <= 0 ? "Waitlist" : "Joined",
+        joinedAt: todayLabel(),
+        notes: `Joined from quote ${quote.id}`,
+        customerId,
+        bookingId,
+        ...(quote.leadId ? { leadId: quote.leadId } : {}),
+      };
+      setGroupTrips((current) =>
+        current.map((trip) => {
+          if (trip.id !== targetTrip.id) return trip;
+          const nextTrip: GroupTrip = {
+            ...trip,
+            members: [newMember, ...trip.members],
+          };
+          return { ...nextTrip, status: deriveGroupTripStatus(nextTrip) };
+        }),
+      );
+    }
     if (activeQuoteId === quote.id || activeLeadId === quote.leadId) {
       resetTripBuilder();
     }
@@ -5178,7 +5388,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     } else {
       chooseSection("Bookings");
     }
-    notify(`${quote.id} accepted · booking ${bookingId} created`);
+    notify(
+      targetTrip
+        ? `${quote.id} accepted · booking ${bookingId} added to ${targetTrip.id}`
+        : `${quote.id} accepted · booking ${bookingId} created`,
+    );
   };
 
   const acceptQuote = (quote: Quote) => {
@@ -5356,14 +5570,76 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     notify(`Batch status updated to ${nextStatus}`);
   };
 
-  const openJoinGroupMember = (trip: GroupTrip) => {
+  const openJoinGroupMember = (trip: GroupTrip, prefillLead?: Lead) => {
     const stats = computeGroupTripStats(trip);
+    const base = createEmptyGroupMemberForm(trip, stats.availableSeats, accounts[0]?.id ?? "");
+    if (prefillLead) {
+      const seats = Math.max(1, prefillLead.travellers || 1);
+      const token = trip.tokenAmount && trip.tokenAmount > 0 ? trip.tokenAmount : 0;
+      const isFull = stats.availableSeats <= 0;
+      setGroupMemberForm({
+        ...base,
+        leadId: prefillLead.id,
+        customerId: prefillLead.customerId ?? "",
+        name: prefillLead.name,
+        phone: prefillLead.phone,
+        email: prefillLead.email,
+        city: prefillLead.city ?? "",
+        seats: String(seats),
+        roomPreference: prefillLead.roomPreference ?? base.roomPreference,
+        pricePerSeat: String(Math.round(trip.pricePerPerson)),
+        totalAmount: String(Math.round(trip.pricePerPerson * seats)),
+        paymentAmount:
+          !isFull && token > 0 ? String(Math.round(token * seats)) : base.paymentAmount,
+      });
+    } else {
+      setGroupMemberForm(base);
+    }
+    setSelectedGroupTripId(trip.id);
     setJoiningGroupTripId(trip.id);
     setEditingGroupMember(null);
-    setGroupMemberForm(
-      createEmptyGroupMemberForm(trip, stats.availableSeats, accounts[0]?.id ?? ""),
-    );
     setModal("groupMember");
+  };
+
+  const openJoinGroupMemberFromLead = (lead: Lead, preferredTripId?: string) => {
+    const targetTripId = preferredTripId || lead.groupTripId;
+    const normalizedDest = lead.destination.trim().toLowerCase();
+    const targetTrip =
+      (targetTripId ? groupTrips.find((item) => item.id === targetTripId) : undefined) ??
+      groupTrips.find(
+        (item) =>
+          isOpenGroupTripBatch(item) &&
+          item.destination.trim().toLowerCase() === normalizedDest,
+      ) ??
+      groupTrips.find((item) => isOpenGroupTripBatch(item)) ??
+      groupTrips[0];
+
+    if (!targetTrip) {
+      notify("Create a Strangers Trip batch first to join this lead");
+      openNewGroupTrip();
+      return;
+    }
+
+    openJoinGroupMember(targetTrip, lead);
+  };
+
+  const openNewGroupLeadForTrip = (trip: GroupTrip) => {
+    openNewLead({
+      groupTripId: trip.id,
+      tripType: "Group Tour",
+      destination: trip.destination,
+      departureCity: trip.departureCity ?? "",
+      travelDate: toIsoDateInput(trip.departureDate),
+      returnDate: trip.returnDate ? toIsoDateInput(trip.returnDate) : "",
+      nights: String(trip.nights || 4),
+      packageId: trip.packageId ?? "",
+      adults: "1",
+      children: "0",
+      infants: "0",
+      budgetType: "Total Trip",
+      budget: String(Math.round(trip.pricePerPerson)),
+      roomPreference: "Twin Sharing",
+    });
   };
 
   const openEditGroupMember = (trip: GroupTrip, member: GroupTripMember) => {
@@ -8777,6 +9053,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const renderStrangersTrips = () => (
     <StrangersTripsModule
       groupTrips={groupTrips}
+      leads={scopedLeads}
       selectedTripId={selectedGroupTripId}
       onSelectTrip={(tripId) => setSelectedGroupTripId(tripId)}
       onNewTrip={openNewGroupTrip}
@@ -8790,7 +9067,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         })
       }
       onChangeTripStatus={changeGroupTripStatus}
-      onJoinMember={openJoinGroupMember}
+      onJoinMember={(trip) => openJoinGroupMember(trip)}
+      onQuoteBatch={(trip) => openGroupTripQuoteModal(trip)}
+      onAddGroupLead={openNewGroupLeadForTrip}
+      onJoinLeadToBatch={(trip, lead) => openJoinGroupMember(trip, lead)}
+      onQuoteLeadForBatch={(trip, lead) => openGroupTripQuoteModal(trip, lead)}
+      onOpenLeadFollowUp={openFollowUpModal}
+      onViewLead={(lead) => openView({ kind: "lead", id: lead.id })}
       onEditMember={openEditGroupMember}
       onDeleteMember={(trip, member) =>
         requestDelete({
@@ -8811,6 +9094,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const renderLeads = () => (
     <LeadsModule
       leads={scopedLeads}
+      groupTrips={groupTrips}
       query={query}
       onQueryChange={setQuery}
       leadFilter={leadFilter}
@@ -8860,6 +9144,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       onAdvanceLead={advanceLead}
       onMarkLeadLost={markLeadLost}
       onBookLead={openBookLead}
+      onJoinGroupTripFromLead={openJoinGroupMemberFromLead}
       onOpenTripBuilder={openLeadInTripBuilder}
       onRefreshReminders={() => {
         void loadDesk();
@@ -9860,12 +10145,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     [quote.id]: !current[quote.id],
                   }));
                 const markSent = () => {
-                  setQuotes((current) =>
-                    current.map((item) =>
-                      item.id === quote.id ? { ...item, status: "Sent" } : item,
-                    ),
-                  );
-                  notify("Quote marked as sent");
+                  updateQuoteStatus(quote.id, "Sent");
                 };
 
                 return (
@@ -9889,6 +10169,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             {quote.tripTitle && (
                               <span className="quotes-trip-sub" title={quote.tripTitle}>
                                 {quote.tripTitle}
+                              </span>
+                            )}
+                            {quote.groupTripId && (
+                              <span className="quotes-batch-chip">
+                                Group {quote.groupTripId}
+                                {quote.roomPreference ? ` · ${quote.roomPreference}` : ""}
                               </span>
                             )}
                             {batchInfo && batchInfo.clientTotalBatches > 1 && (
@@ -10019,6 +10305,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                     <span style={{ width: `${costSharePct}%` }} />
                                   </div>
                                 </div>
+                                {quote.groupTripId && (
+                                  <div className="quotes-expand-card">
+                                    <span className="expand-label">Group Batch</span>
+                                    <strong>
+                                      {quote.groupTripId}
+                                      {quote.roomPreference ? ` · ${quote.roomPreference}` : ""}
+                                      {quote.tokenAmount && quote.tokenAmount > 0
+                                        ? ` · Token ${formatCurrency(quote.tokenAmount)}`
+                                        : ""}
+                                    </strong>
+                                  </div>
+                                )}
                                 {quote.notes && (
                                   <div className="quotes-expand-card">
                                     <span className="expand-label">Notes</span>
@@ -12367,6 +12665,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         {quote.destination} · {quote.travelDate} ({quote.travellers} pax)
                       </strong>
                     </div>
+                    {quote.groupTripId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Group Batch</span>
+                        <strong>
+                          {quote.groupTripId}
+                          {quote.roomPreference ? ` · ${quote.roomPreference}` : ""}
+                        </strong>
+                      </div>
+                    )}
                     <div className="view-detail-item">
                       <span className="price-caption">Created</span>
                       <strong>{quote.createdAt}</strong>
@@ -12430,6 +12737,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <span>Service Fee</span>
                       <strong>{formatCurrency(quote.serviceCharge ?? 0)}</strong>
                     </div>
+                    {quote.pricePerPerson && quote.pricePerPerson > 0 && (
+                      <div>
+                        <span>Rate / Seat</span>
+                        <strong>{formatCurrency(quote.pricePerPerson)}</strong>
+                      </div>
+                    )}
+                    {quote.tokenAmount && quote.tokenAmount > 0 && (
+                      <div>
+                        <span>Token Deposit</span>
+                        <strong>{formatCurrency(quote.tokenAmount)}</strong>
+                      </div>
+                    )}
                   </div>
                 </PackageFormSection>
               </div>
@@ -14171,7 +14490,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         </div>
                       ) : !journeyContent ? (
                         <div
-                          className={`module-form-page-card ${modal === "quote" && !vaultTarget ? "quote-page-card" : ""}`}
+                          className={`module-form-page-card ${
+                            modal === "quote" && !vaultTarget
+                              ? "quote-page-card"
+                              : modal === "leadFollowUp" && !vaultTarget
+                                ? "followup-page-card"
+                                : ""
+                          }`}
                         >
                         {modal === "book" && renderBookTripWizard()}
                         {modal === "package" && (
@@ -14195,6 +14520,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             onCreateCustomer={createQuickCustomer}
                             onNotify={notify}
                             packages={packages}
+                            groupTrips={groupTrips}
                             destinationSuggestions={packageDestinationSuggestions}
                             statusOptions={[...leadStatusOrder, "Lost" as LeadStatus]}
                             assignableUsers={users}
@@ -14773,13 +15099,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                               : "";
                             return (
                               <NewQuoteForm
-                                key={quoteTargetLeadId ?? newQuotePackageId ?? "new-quote"}
+                                key={
+                                  quoteTargetLeadId ??
+                                  newQuoteGroupTripId ??
+                                  newQuotePackageId ??
+                                  "new-quote"
+                                }
                                 packages={packages}
+                                groupTrips={groupTrips}
                                 customers={scopedCustomers}
                                 leads={scopedLeads}
                                 destinationSuggestions={packageDestinationSuggestions}
                                 defaultTravelDate={todayIsoDate()}
                                 initialPackageId={newQuotePackageId || undefined}
+                                initialGroupTripId={
+                                  newQuoteGroupTripId || quoteTargetLead?.groupTripId || undefined
+                                }
                                 initialLeadId={quoteTargetLeadId || undefined}
                                 initialTravelDate={initialQuoteTravelDate || undefined}
                                 moveLeadOnSend={Boolean(
@@ -14951,6 +15286,86 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                           </select>
                                         </label>
                                       </div>
+                                      {(groupTrips.length > 0 || quoteEditForm.groupTripId) && (
+                                        <div className="lead-grid-2">
+                                          <label className="field-label">
+                                            Group Batch
+                                            <select
+                                              className="field-control"
+                                              value={quoteEditForm.groupTripId}
+                                              onChange={(event) => {
+                                                const nextBatchId = event.target.value;
+                                                const matchedTrip = groupTrips.find(
+                                                  (item) => item.id === nextBatchId,
+                                                );
+                                                setQuoteEditForm((current) => {
+                                                  if (!matchedTrip) {
+                                                    return {
+                                                      ...current,
+                                                      groupTripId: nextBatchId,
+                                                    };
+                                                  }
+                                                  const pax = Math.max(
+                                                    1,
+                                                    Number(current.travellers) || 1,
+                                                  );
+                                                  const perSeat = Math.round(
+                                                    matchedTrip.pricePerPerson,
+                                                  );
+                                                  return {
+                                                    ...current,
+                                                    groupTripId: matchedTrip.id,
+                                                    destination: matchedTrip.destination,
+                                                    tripTitle: matchedTrip.title,
+                                                    travelDate:
+                                                      toIsoDateInput(matchedTrip.departureDate) ||
+                                                      current.travelDate,
+                                                    pricePerPerson: String(perSeat),
+                                                    sellingPrice: String(Math.round(perSeat * pax)),
+                                                    tokenAmount:
+                                                      matchedTrip.tokenAmount &&
+                                                      matchedTrip.tokenAmount > 0
+                                                        ? String(
+                                                            Math.round(
+                                                              matchedTrip.tokenAmount * pax,
+                                                            ),
+                                                          )
+                                                        : current.tokenAmount,
+                                                  };
+                                                });
+                                              }}
+                                            >
+                                              <option value="">None (Standard quote)</option>
+                                              {groupTrips.map((trip) => (
+                                                <option key={trip.id} value={trip.id}>
+                                                  {trip.id} · {trip.title}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </label>
+                                          <label className="field-label">
+                                            Room Sharing
+                                            <select
+                                              className="field-control"
+                                              disabled={!quoteEditForm.groupTripId}
+                                              value={quoteEditForm.roomPreference}
+                                              onChange={(event) =>
+                                                setQuoteEditForm((current) => ({
+                                                  ...current,
+                                                  roomPreference: event.target
+                                                    .value as RoomPreference,
+                                                }))
+                                              }
+                                            >
+                                              {ROOM_PREFERENCES.map((pref) => (
+                                                <option key={pref} value={pref}>
+                                                  {pref}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </label>
+                                        </div>
+                                      )}
                                     </PackageFormSection>
 
                                     <PackageFormSection
@@ -15007,6 +15422,52 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                           <strong>{marginPct}%</strong>
                                         </div>
                                       </div>
+                                      {quoteEditForm.groupTripId && (
+                                        <div className="lead-grid-2">
+                                          <label className="field-label">
+                                            Rate / Seat (₹)
+                                            <input
+                                              className="field-control"
+                                              type="number"
+                                              min={0}
+                                              value={quoteEditForm.pricePerPerson}
+                                              onChange={(event) => {
+                                                const nextRateRaw = event.target.value;
+                                                const nextRate = Math.max(
+                                                  0,
+                                                  Number(nextRateRaw) || 0,
+                                                );
+                                                setQuoteEditForm((current) => {
+                                                  const pax = Math.max(
+                                                    1,
+                                                    Number(current.travellers) || 1,
+                                                  );
+                                                  return {
+                                                    ...current,
+                                                    pricePerPerson: nextRateRaw,
+                                                    sellingPrice: String(Math.round(nextRate * pax)),
+                                                  };
+                                                });
+                                              }}
+                                            />
+                                          </label>
+                                          <label className="field-label">
+                                            Token Deposit (₹)
+                                            <input
+                                              className="field-control"
+                                              type="number"
+                                              min={0}
+                                              value={quoteEditForm.tokenAmount}
+                                              onChange={(event) =>
+                                                setQuoteEditForm((current) => ({
+                                                  ...current,
+                                                  tokenAmount: event.target.value,
+                                                }))
+                                              }
+                                            />
+                                          </label>
+                                        </div>
+                                      )}
                                       <div className="lead-grid-2">
                                         <div className="field-block">
                                           <label className="field-label" htmlFor="quote-edit-sell">

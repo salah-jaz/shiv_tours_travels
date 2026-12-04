@@ -1,9 +1,12 @@
 import {
   BedDouble,
+  CalendarClock,
   CalendarDays,
   Check,
   Copy,
   Download,
+  Eye,
+  FileText,
   Megaphone,
   MessageCircle,
   Pencil,
@@ -21,27 +24,32 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { packageImageFromKey } from "@/lib/desk-api";
 import {
+  buildGroupLeadSeatAlertUrl,
   buildGroupTripAnnouncement,
   buildGroupTripWhatsAppUrl,
   computeGroupTripStats,
   exportGroupTripManifestCsv,
+  findMatchingGroupLeads,
   formatGroupDateShort,
   GROUP_MEMBER_STATUSES,
   GROUP_TRIP_STATUSES,
   ROOM_PREFERENCES,
 } from "@/lib/group-trips";
+import { getLeadCallbackInfo } from "@/lib/lead-utils";
 import type {
   GroupMemberStatus,
   GroupTrip,
   GroupTripMember,
   GroupTripStatus,
+  Lead,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
 
-type BatchSubTab = "members" | "rooming" | "announce";
+type BatchSubTab = "members" | "inquiries" | "rooming" | "announce";
 
 type StrangersTripsModuleProps = {
   groupTrips: GroupTrip[];
+  leads?: Lead[];
   selectedTripId: string | null;
   onSelectTrip: (tripId: string) => void;
   onNewTrip: () => void;
@@ -49,6 +57,12 @@ type StrangersTripsModuleProps = {
   onDeleteTrip: (trip: GroupTrip) => void;
   onChangeTripStatus: (tripId: string, status: GroupTripStatus) => void;
   onJoinMember: (trip: GroupTrip) => void;
+  onQuoteBatch?: (trip: GroupTrip) => void;
+  onAddGroupLead?: (trip: GroupTrip) => void;
+  onJoinLeadToBatch?: (trip: GroupTrip, lead: Lead) => void;
+  onQuoteLeadForBatch?: (trip: GroupTrip, lead: Lead) => void;
+  onOpenLeadFollowUp?: (lead: Lead) => void;
+  onViewLead?: (lead: Lead) => void;
   onEditMember: (trip: GroupTrip, member: GroupTripMember) => void;
   onDeleteMember: (trip: GroupTrip, member: GroupTripMember) => void;
   onChangeMemberStatus: (tripId: string, memberId: string, status: GroupMemberStatus) => void;
@@ -59,6 +73,7 @@ type StrangersTripsModuleProps = {
 
 export function StrangersTripsModule({
   groupTrips,
+  leads = [],
   selectedTripId,
   onSelectTrip,
   onNewTrip,
@@ -66,6 +81,12 @@ export function StrangersTripsModule({
   onDeleteTrip,
   onChangeTripStatus,
   onJoinMember,
+  onQuoteBatch,
+  onAddGroupLead,
+  onJoinLeadToBatch,
+  onQuoteLeadForBatch,
+  onOpenLeadFollowUp,
+  onViewLead,
   onEditMember,
   onDeleteMember,
   onChangeMemberStatus,
@@ -132,6 +153,11 @@ export function StrangersTripsModule({
   const selectedStats = useMemo(
     () => (selectedTrip ? computeGroupTripStats(selectedTrip) : null),
     [selectedTrip],
+  );
+
+  const matchedLeads = useMemo(
+    () => (selectedTrip ? findMatchingGroupLeads(selectedTrip, leads) : []),
+    [leads, selectedTrip],
   );
 
   useEffect(() => {
@@ -512,6 +538,16 @@ export function StrangersTripsModule({
                   <Button className="button-hero" onClick={() => onJoinMember(selectedTrip)}>
                     <UserPlus size={15} /> Join Member
                   </Button>
+                  {onQuoteBatch && (
+                    <Button variant="outline" onClick={() => onQuoteBatch(selectedTrip)}>
+                      <FileText size={14} /> Quote
+                    </Button>
+                  )}
+                  {onAddGroupLead && (
+                    <Button variant="outline" onClick={() => onAddGroupLead(selectedTrip)}>
+                      <Plus size={14} /> Group Lead
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => setSubTab("announce")}>
                     <Megaphone size={14} /> Announce
                   </Button>
@@ -581,6 +617,16 @@ export function StrangersTripsModule({
                   onClick={() => setSubTab("members")}
                 >
                   <Users size={14} /> Members ({selectedTrip.members.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subTab === "inquiries"}
+                  className="group-subtab-btn"
+                  data-active={subTab === "inquiries"}
+                  onClick={() => setSubTab("inquiries")}
+                >
+                  <CalendarClock size={14} /> Inquiries ({matchedLeads.length})
                 </button>
                 <button
                   type="button"
@@ -788,6 +834,164 @@ export function StrangersTripsModule({
                                     >
                                       <Trash2 size={14} />
                                     </Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {subTab === "inquiries" && (
+                <div className="group-members-panel">
+                  <div className="group-member-toolbar">
+                    <p className="muted-copy">
+                      Open leads linked to {selectedTrip.id} or matching {selectedTrip.destination} group trips.
+                    </p>
+                    {onAddGroupLead && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onAddGroupLead(selectedTrip)}
+                      >
+                        <Plus size={14} /> Add Group Lead
+                      </Button>
+                    )}
+                  </div>
+
+                  {matchedLeads.length === 0 ? (
+                    <div className="group-empty-inline">
+                      <p>No open inquiries linked to {selectedTrip.title} yet.</p>
+                      {onAddGroupLead && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onAddGroupLead(selectedTrip)}
+                        >
+                          <Plus size={14} /> Add First Inquiry
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="data-surface table-scroll quotes-surface">
+                      <table className="data-table data-table-compact quotes-table">
+                        <thead>
+                          <tr>
+                            <th>Lead</th>
+                            <th>Seats &amp; Room</th>
+                            <th>Follow-up</th>
+                            <th>Stage</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {matchedLeads.map(({ lead, matchKind }) => {
+                            const callbackInfo = getLeadCallbackInfo(lead);
+                            const seatAlertUrl = buildGroupLeadSeatAlertUrl(lead, selectedTrip);
+                            const seats = Math.max(1, lead.travellers || 1);
+                            return (
+                              <tr key={lead.id}>
+                                <td>
+                                  <div className="group-member-wrap">
+                                    <span className="quotes-avatar" aria-hidden="true">
+                                      {getInitials(lead.name)}
+                                    </span>
+                                    <div className="group-member-cell">
+                                      <strong>{lead.name}</strong>
+                                      <span>
+                                        {lead.phone}
+                                        {lead.city ? ` · ${lead.city}` : ""} · {lead.source}
+                                      </span>
+                                      <div className="group-member-tags">
+                                        <span className="quotes-code-pill">{lead.id}</span>
+                                        <span
+                                          className="group-match-pill"
+                                          data-kind={matchKind}
+                                        >
+                                          {matchKind === "batch"
+                                            ? "Batch Lead"
+                                            : "Destination Match"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td>
+                                  <div className="group-seat-cell">
+                                    <strong>
+                                      {seats} seat{seats > 1 ? "s" : ""}
+                                    </strong>
+                                    <span>{lead.roomPreference ?? "Any"}</span>
+                                  </div>
+                                </td>
+                                <td>
+                                  <div className="group-seat-cell">
+                                    <strong>{callbackInfo.reminderLabel}</strong>
+                                    <span>{lead.followUp !== "—" ? lead.followUp : "Unscheduled"}</span>
+                                  </div>
+                                </td>
+                                <td>{renderStatusPill(lead.status)}</td>
+                                <td>
+                                  <div className="group-row-actions">
+                                    {onViewLead && (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="icon-action-btn"
+                                        aria-label={`View lead ${lead.name}`}
+                                        onClick={() => onViewLead(lead)}
+                                      >
+                                        <Eye size={14} />
+                                      </Button>
+                                    )}
+                                    {seatAlertUrl && (
+                                      <a
+                                        href={seatAlertUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="icon-action-btn lead-wa-icon"
+                                        aria-label={`WhatsApp seat alert to ${lead.name}`}
+                                        title="Send seat alert on WhatsApp"
+                                      >
+                                        <MessageCircle size={14} />
+                                      </a>
+                                    )}
+                                    {onOpenLeadFollowUp && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => onOpenLeadFollowUp(lead)}
+                                      >
+                                        Follow up
+                                      </Button>
+                                    )}
+                                    {onQuoteLeadForBatch && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => onQuoteLeadForBatch(selectedTrip, lead)}
+                                      >
+                                        Quote
+                                      </Button>
+                                    )}
+                                    {onJoinLeadToBatch && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        className="button-hero"
+                                        onClick={() => onJoinLeadToBatch(selectedTrip, lead)}
+                                      >
+                                        <UserPlus size={13} /> Join Batch
+                                      </Button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
