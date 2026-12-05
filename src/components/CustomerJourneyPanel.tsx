@@ -38,6 +38,7 @@ import type { CustomerJourneyData, JourneyStep, TripBatch } from "@/lib/customer
 import type {
   Booking,
   Customer,
+  GroupTrip,
   Lead,
   Payment,
   Quote,
@@ -46,12 +47,13 @@ import type {
   TravellerDocument,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
-import { paymentsForBooking } from "@/lib/travel-pipeline";
+import { getQuoteTypeMeta, paymentsForBooking } from "@/lib/travel-pipeline";
 
 type CustomerJourneyPanelProps = {
   step: JourneyStep;
   journey: CustomerJourneyData;
   packages: TravelPackage[];
+  groupTrips?: GroupTrip[];
   accountNameById: Record<string, string>;
   renderStatusPill: (status: string) => ReactNode;
   onEditLead: (lead: Lead) => void;
@@ -80,6 +82,7 @@ export function CustomerJourneyPanel({
   step,
   journey,
   packages,
+  groupTrips = [],
   accountNameById,
   renderStatusPill,
   onEditLead,
@@ -106,6 +109,7 @@ export function CustomerJourneyPanel({
   const [flippedCardIds, setFlippedCardIds] = useState<Record<string, boolean>>({});
   const [frontPinnedCardIds, setFrontPinnedCardIds] = useState<Record<string, boolean>>({});
   const [selectedBatchFilter, setSelectedBatchFilter] = useState<string>("all");
+  const [selectedLeadFilter, setSelectedLeadFilter] = useState<string>("all");
   const [batchExpandOverrides, setBatchExpandOverrides] = useState<Record<string, boolean>>({});
 
   const batchContainsAnchor = (batch: TripBatch): boolean => {
@@ -163,6 +167,20 @@ export function CustomerJourneyPanel({
     }
   };
   if (step === "lead") {
+    const orderedLeads = [...journey.leads].sort((a, b) => {
+      const batchA = batchByLeadId.get(a.id)?.batchNumber ?? Number.MAX_SAFE_INTEGER;
+      const batchB = batchByLeadId.get(b.id)?.batchNumber ?? Number.MAX_SAFE_INTEGER;
+      if (batchA !== batchB) return batchA - batchB;
+      return a.id.localeCompare(b.id);
+    });
+    const activeLeadFilter = orderedLeads.some((item) => item.id === selectedLeadFilter)
+      ? selectedLeadFilter
+      : "all";
+    const visibleLeads =
+      activeLeadFilter === "all"
+        ? orderedLeads
+        : orderedLeads.filter((item) => item.id === activeLeadFilter);
+
     return (
       <div className="journey-panel" aria-label={`Leads for ${journey.customerName}`}>
         <div className="journey-panel-head">
@@ -181,6 +199,67 @@ export function CustomerJourneyPanel({
           </Button>
         </div>
 
+        {orderedLeads.length > 1 && (
+          <div className="journey-batch-switcher" role="group" aria-label="Switch between customer leads">
+            <div className="journey-batch-switcher-head">
+              <span className="journey-batch-switcher-title">
+                <Layers size={14} /> {orderedLeads.length} Lead Enquiries
+              </span>
+            </div>
+            <div className="journey-batch-switcher-grid">
+              <button
+                type="button"
+                className="journey-batch-switch-card"
+                data-all="true"
+                data-active={activeLeadFilter === "all"}
+                onClick={() => setSelectedLeadFilter("all")}
+              >
+                <div className="journey-batch-switch-top">
+                  <span className="journey-batch-switch-num">All Leads</span>
+                  <span className="journey-batch-switch-count">{orderedLeads.length}</span>
+                </div>
+                <strong className="journey-batch-switch-dest">Show all {orderedLeads.length} leads</strong>
+                <span className="journey-batch-switch-meta">
+                  Compare every inquiry side by side
+                </span>
+              </button>
+
+              {orderedLeads.map((lead, idx) => {
+                const batch = batchByLeadId.get(lead.id);
+                const leadNum = idx + 1;
+                const isAnchoredLead =
+                  journey.anchor.kind === "lead" && journey.anchor.id === lead.id;
+                return (
+                  <button
+                    key={lead.id}
+                    type="button"
+                    className="journey-batch-switch-card"
+                    data-active={activeLeadFilter === lead.id}
+                    data-status={batch?.status}
+                    onClick={() => setSelectedLeadFilter(lead.id)}
+                  >
+                    <div className="journey-batch-switch-top">
+                      <span className="journey-batch-switch-num">
+                        Lead #{leadNum} · {lead.id}
+                      </span>
+                      {renderStatusPill(lead.status)}
+                    </div>
+                    <strong className="journey-batch-switch-dest">
+                      {lead.destination}
+                      {lead.nights ? ` · ${lead.nights}N` : ""}
+                    </strong>
+                    <span className="journey-batch-switch-meta">
+                      {lead.travelDate || "Flexible"} · {lead.travellers} pax ·{" "}
+                      {formatCurrency(lead.budget)}
+                      {isAnchoredLead ? " · Opened" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {journey.leads.length === 0 ? (
           <div className="journey-empty-card">
             <p className="muted-copy">
@@ -196,30 +275,49 @@ export function CustomerJourneyPanel({
           </div>
         ) : (
           <div className="journey-records-list">
-            {journey.leads.map((lead) => {
+            {visibleLeads.map((lead) => {
               const linkedPkg = lead.packageId
                 ? packages.find((pkg) => pkg.id === lead.packageId)
                 : undefined;
               const batch = batchByLeadId.get(lead.id);
+              const leadIndex = orderedLeads.findIndex((item) => item.id === lead.id);
+              const leadNumber = leadIndex >= 0 ? leadIndex + 1 : 1;
+              const isAnchoredLead =
+                journey.anchor.kind === "lead" && journey.anchor.id === lead.id;
 
               return (
                 <div key={lead.id} className="journey-lead-batch-wrap">
-                  {batch && journey.batches.length > 1 && (
+                  {(orderedLeads.length > 1 || (batch && journey.batches.length > 1)) && (
                     <div className="journey-lead-batch-strip">
                       <span className="journey-batch-pill">
-                        <Layers size={12} /> Batch #{batch.batchNumber}
+                        <Layers size={12} />{" "}
+                        {orderedLeads.length > 1
+                          ? `Lead #${leadNumber} of ${orderedLeads.length}`
+                          : `Batch #${batch?.batchNumber ?? 1}`}
                       </span>
-                      <span className="journey-batch-strip-meta">
-                        {batch.quotes.length} quote{batch.quotes.length === 1 ? "" : "s"} ·{" "}
-                        {batch.bookings.length} booking{batch.bookings.length === 1 ? "" : "s"}
-                        {batch.acceptedQuote ? ` · Final: ${batch.acceptedQuote.id}` : ""}
-                      </span>
-                      <span
-                        className="journey-batch-status"
-                        data-status={batch.status}
-                      >
-                        {batch.status}
-                      </span>
+                      {orderedLeads.length > 1 && (
+                        <span className="booking-code">{lead.id}</span>
+                      )}
+                      {batch && (
+                        <span className="journey-batch-strip-meta">
+                          {orderedLeads.length > 1 ? `Batch #${batch.batchNumber} · ` : ""}
+                          {batch.quotes.length} quote
+                          {batch.quotes.length === 1 ? "" : "s"} · {batch.bookings.length} booking
+                          {batch.bookings.length === 1 ? "" : "s"}
+                          {batch.acceptedQuote ? ` · Final: ${batch.acceptedQuote.id}` : ""}
+                        </span>
+                      )}
+                      {isAnchoredLead && orderedLeads.length > 1 && (
+                        <span className="journey-lead-current-pill">Current</span>
+                      )}
+                      {batch && (
+                        <span
+                          className="journey-batch-status"
+                          data-status={batch.status}
+                        >
+                          {batch.status}
+                        </span>
+                      )}
                     </div>
                   )}
                   <LeadDetailCard
@@ -283,13 +381,30 @@ export function CustomerJourneyPanel({
     );
     const selectableQuoteStatuses: QuoteStatus[] = ["Draft", "Sent", "Interested", "Declined"];
     const quoteBatches = journey.batches.filter((batch) => batch.quotes.length > 0);
+    const activeBatchFilter = quoteBatches.some((batch) => batch.id === selectedBatchFilter)
+      ? selectedBatchFilter
+      : "all";
     const visibleBatches =
-      selectedBatchFilter === "all"
+      activeBatchFilter === "all"
         ? quoteBatches
-        : quoteBatches.filter((batch) => batch.id === selectedBatchFilter);
+        : quoteBatches.filter((batch) => batch.id === activeBatchFilter);
+    const allBatchesExpanded =
+      quoteBatches.length > 1 &&
+      quoteBatches.every((batch) => isBatchExpanded(batch, quoteBatches.length));
     const hasOpenLead = journey.leads.some(
       (item) => item.status !== "Won" && item.status !== "Lost",
     );
+
+    const handleToggleAllBatches = () => {
+      const nextExpanded = !allBatchesExpanded;
+      setBatchExpandOverrides((current) => {
+        const next = { ...current };
+        for (const batch of quoteBatches) {
+          next[batch.id] = nextExpanded;
+        }
+        return next;
+      });
+    };
 
     const renderQuoteCard = (
       quote: Quote,
@@ -311,6 +426,7 @@ export function CustomerJourneyPanel({
       );
       const canConvert =
         quote.status !== "Accepted" && quote.status !== "Declined" && !batch.isEnded;
+      const quoteType = getQuoteTypeMeta(quote, packages, groupTrips);
 
       return (
         <article
@@ -327,6 +443,10 @@ export function CustomerJourneyPanel({
                     #{index + 1} of {batchQuotesLength}
                   </span>
                   <span className="booking-code">{quote.id}</span>
+                  <span className="quote-kind-pill" data-kind={quoteType.kind}>
+                    {quoteType.label}
+                    {quoteType.referenceId ? ` · ${quoteType.referenceId}` : ""}
+                  </span>
                   {renderStatusPill(quote.status)}
                   {isUnchosenAfterBooking && (
                     <span className="quote-alt-pill">
@@ -441,6 +561,9 @@ export function CustomerJourneyPanel({
               <div className="quote-card-top">
                 <div className="quote-card-badges">
                   <span className="eyebrow">Proposal Breakdown · {quote.id}</span>
+                  <span className="quote-kind-pill" data-kind={quoteType.kind}>
+                    {quoteType.label}
+                  </span>
                   {renderStatusPill(quote.status)}
                 </div>
                 <button
@@ -602,31 +725,74 @@ export function CustomerJourneyPanel({
         )}
 
         {quoteBatches.length > 1 && (
-          <div className="journey-batch-filter-bar" role="group" aria-label="Filter trip batches">
-            <button
-              type="button"
-              className="journey-batch-filter-pill"
-              data-active={selectedBatchFilter === "all"}
-              onClick={() => setSelectedBatchFilter("all")}
-            >
-              <span>All Batches</span>
-              <b>{quoteBatches.length}</b>
-            </button>
-            {quoteBatches.map((batch) => (
+          <div className="journey-batch-switcher" role="group" aria-label="Filter trip batches">
+            <div className="journey-batch-switcher-head">
+              <span className="journey-batch-switcher-title">
+                <Layers size={14} /> {quoteBatches.length} Trip Batches
+              </span>
+              {activeBatchFilter === "all" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="journey-batch-toggle-all"
+                  onClick={handleToggleAllBatches}
+                >
+                  {allBatchesExpanded ? (
+                    <>
+                      Collapse All <ChevronUp size={13} />
+                    </>
+                  ) : (
+                    <>
+                      Expand All <ChevronDown size={13} />
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+
+            <div className="journey-batch-switcher-grid">
               <button
-                key={batch.id}
                 type="button"
-                className="journey-batch-filter-pill"
-                data-active={selectedBatchFilter === batch.id}
-                data-ended={batch.isEnded}
-                onClick={() => setSelectedBatchFilter(batch.id)}
+                className="journey-batch-switch-card"
+                data-all="true"
+                data-active={activeBatchFilter === "all"}
+                onClick={() => setSelectedBatchFilter("all")}
               >
-                <span>
-                  Batch #{batch.batchNumber} · {batch.destination}
+                <div className="journey-batch-switch-top">
+                  <span className="journey-batch-switch-num">All Batches</span>
+                  <span className="journey-batch-switch-count">{quoteBatches.length}</span>
+                </div>
+                <strong className="journey-batch-switch-dest">All {quoteBatches.length} trips</strong>
+                <span className="journey-batch-switch-meta">
+                  {journey.quotes.length} total quotes
                 </span>
-                <b>{batch.quotes.length}</b>
               </button>
-            ))}
+
+              {quoteBatches.map((batch) => (
+                <button
+                  key={batch.id}
+                  type="button"
+                  className="journey-batch-switch-card"
+                  data-active={activeBatchFilter === batch.id}
+                  data-status={batch.status}
+                  data-ended={batch.isEnded}
+                  onClick={() => setSelectedBatchFilter(batch.id)}
+                >
+                  <div className="journey-batch-switch-top">
+                    <span className="journey-batch-switch-num">Batch #{batch.batchNumber}</span>
+                    <span className="journey-batch-status" data-status={batch.status}>
+                      {batch.status}
+                    </span>
+                  </div>
+                  <strong className="journey-batch-switch-dest">{batch.destination}</strong>
+                  <span className="journey-batch-switch-meta">
+                    {batch.quotes.length} quote{batch.quotes.length === 1 ? "" : "s"}
+                    {batch.travelDate !== "TBD" ? ` · ${batch.travelDate}` : ""}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -653,30 +819,44 @@ export function CustomerJourneyPanel({
                 <section
                   key={batch.id}
                   className="journey-batch-card"
+                  data-status={batch.status}
                   data-ended={batch.isEnded}
+                  data-expanded={expanded}
                   aria-label={`Trip Batch #${batch.batchNumber} · ${batch.destination}`}
                 >
                   <header className="journey-batch-head">
-                    <div className="journey-batch-title-wrap">
-                      <div className="journey-batch-badges">
-                        <span className="journey-batch-pill">
-                          <Layers size={12} /> Batch #{batch.batchNumber}
-                        </span>
-                        {batch.lead && <span className="booking-code">{batch.lead.id}</span>}
-                        <span className="journey-batch-status" data-status={batch.status}>
-                          {batch.status}
-                        </span>
-                      </div>
-                      <div className="journey-batch-heading">
-                        <strong>{batch.title}</strong>
-                        <span className="muted-copy">
-                          {batch.quotes.length} quote{batch.quotes.length === 1 ? "" : "s"}
-                          {batch.acceptedQuote
-                            ? ` · Final: ${batch.acceptedQuote.id}${
-                                finalizedBooking ? ` → ${finalizedBooking.id}` : ""
-                              }`
-                            : " · Pending selection"}
-                        </span>
+                    <div className="journey-batch-head-main">
+                      <span
+                        className="journey-batch-num-box"
+                        data-status={batch.status}
+                        aria-hidden="true"
+                      >
+                        #{batch.batchNumber}
+                      </span>
+                      <div className="journey-batch-title-wrap">
+                        <div className="journey-batch-badges">
+                          <span className="journey-batch-pill">
+                            <Layers size={12} /> Batch #{batch.batchNumber}
+                            {quoteBatches.length > 1 ? ` of ${quoteBatches.length}` : ""}
+                          </span>
+                          {batch.lead && <span className="booking-code">{batch.lead.id}</span>}
+                          <span className="journey-batch-status" data-status={batch.status}>
+                            {batch.status}
+                          </span>
+                        </div>
+                        <div className="journey-batch-heading">
+                          <strong>{batch.title}</strong>
+                          <span className="journey-batch-count-chip">
+                            {batch.quotes.length} quote{batch.quotes.length === 1 ? "" : "s"}
+                          </span>
+                          <span className="muted-copy">
+                            {batch.acceptedQuote
+                              ? `Final: ${batch.acceptedQuote.id}${
+                                  finalizedBooking ? ` → ${finalizedBooking.id}` : ""
+                                }`
+                              : "Pending selection"}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -697,8 +877,9 @@ export function CustomerJourneyPanel({
                       {quoteBatches.length > 1 && (
                         <Button
                           type="button"
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
+                          className="journey-batch-toggle-btn"
                           aria-expanded={expanded}
                           onClick={() => toggleBatchExpand(batch, quoteBatches.length)}
                         >
@@ -717,10 +898,12 @@ export function CustomerJourneyPanel({
                   </header>
 
                   {expanded && (
-                    <div className="journey-quote-cards-grid">
-                      {batch.quotes.map((quote, index) =>
-                        renderQuoteCard(quote, index, batch.quotes.length, batch),
-                      )}
+                    <div className="journey-batch-body">
+                      <div className="journey-quote-cards-grid">
+                        {batch.quotes.map((quote, index) =>
+                          renderQuoteCard(quote, index, batch.quotes.length, batch),
+                        )}
+                      </div>
                     </div>
                   )}
                 </section>

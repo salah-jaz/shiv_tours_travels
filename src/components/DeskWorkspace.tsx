@@ -99,6 +99,7 @@ import {
   type NewPackageQuotePayload,
   type TripBuilderPrefill,
 } from "@/components/NewQuoteForm";
+import { WonBookingModal } from "@/components/WonBookingModal";
 import {
   createEmptyPackageForm,
   PackageForm,
@@ -244,6 +245,7 @@ import {
   deleteBookingPaymentLedger,
   deleteBookingsAndReverseLedgers,
   deriveBookingStatus,
+  getQuoteTypeMeta,
   maxEditablePaymentAmount,
   nextLeadStatus,
   nextScopedId,
@@ -408,6 +410,10 @@ const emptyPaymentForm = {
 
 const emptyBookForm = {
   leadId: "",
+  quoteId: "",
+  groupTripId: "",
+  roomPreference: "Twin Sharing" as RoomPreference,
+  tripTitle: "",
   customerId: "",
   name: "",
   phone: "",
@@ -642,6 +648,8 @@ function RowExpandButton({
   );
 }
 
+type BookFormState = typeof emptyBookForm;
+
 type DeskStoreValue = {
   bookings: Booking[];
   setBookings: Dispatch<SetStateAction<Booking[]>>;
@@ -691,6 +699,12 @@ type DeskStoreValue = {
   setActiveQuoteId: Dispatch<SetStateAction<string | null>>;
   itinerary: ItineraryDay[];
   setItinerary: Dispatch<SetStateAction<ItineraryDay[]>>;
+  bookForm: BookFormState;
+  setBookForm: Dispatch<SetStateAction<BookFormState>>;
+  bookStep: 1 | 2 | 3;
+  setBookStep: Dispatch<SetStateAction<1 | 2 | 3>>;
+  pendingBookOpen: boolean;
+  setPendingBookOpen: Dispatch<SetStateAction<boolean>>;
   isLoading: boolean;
   loadError: string | null;
   notice: string;
@@ -742,6 +756,9 @@ export function DeskStoreProvider({
   const [activeLeadId, setActiveLeadId] = useState<string | null>(null);
   const [activeQuoteId, setActiveQuoteId] = useState<string | null>(null);
   const [itinerary, setItinerary] = useState<ItineraryDay[]>([]);
+  const [bookForm, setBookForm] = useState<BookFormState>(emptyBookForm);
+  const [bookStep, setBookStep] = useState<1 | 2 | 3>(1);
+  const [pendingBookOpen, setPendingBookOpen] = useState(false);
   const [users, setUsersState] = useState<DeskUser[]>(() => loadDeskUsers());
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => loadAuthSession()?.userId ?? null);
   const [impersonatedByUserId, setImpersonatedByUserId] = useState<string | null>(
@@ -1060,6 +1077,12 @@ export function DeskStoreProvider({
     setActiveQuoteId,
     itinerary,
     setItinerary,
+    bookForm,
+    setBookForm,
+    bookStep,
+    setBookStep,
+    pendingBookOpen,
+    setPendingBookOpen,
     isLoading,
     loadError,
     notice,
@@ -1141,6 +1164,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setActiveQuoteId,
     itinerary,
     setItinerary,
+    bookForm,
+    setBookForm,
+    bookStep,
+    setBookStep,
+    pendingBookOpen,
+    setPendingBookOpen,
     isLoading,
     loadError,
     notice,
@@ -1247,6 +1276,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [viewTarget, setViewTarget] = useState<ViewTarget>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState>(null);
+  const [wonConversionTarget, setWonConversionTarget] = useState<{ lead: Lead } | null>(null);
   const [printJob, setPrintJob] = useState<{ quote: Quote; key: number } | null>(null);
   const [editingPackage, setEditingPackage] = useState<TravelPackage | null>(null);
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
@@ -1306,9 +1336,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [bookingEditForm, setBookingEditForm] = useState(emptyBookingEditForm);
   const [quoteEditForm, setQuoteEditForm] = useState(emptyQuoteEditForm);
   const [placeForm, setPlaceForm] = useState<PlaceFormState>(createEmptyPlaceForm);
-  const [bookForm, setBookForm] = useState(emptyBookForm);
-  const [bookStep, setBookStep] = useState<1 | 2 | 3>(1);
   const [bookCustomerSearch, setBookCustomerSearch] = useState("");
+  const [bookShowAllPackages, setBookShowAllPackages] = useState(false);
   const [vaultTarget, setVaultTarget] = useState<
     | {
         mode: "new";
@@ -1381,7 +1410,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setBookForm((current) =>
       current.accountId ? current : { ...current, accountId: defaultAccountId },
     );
-  }, [accounts]);
+  }, [accounts, setBookForm]);
+
+  useEffect(() => {
+    if (pendingBookOpen && section === "Bookings") {
+      setPendingBookOpen(false);
+      setBookCustomerSearch("");
+      setJourneyStepOverride(null);
+      setModal("book");
+    }
+  }, [pendingBookOpen, section, setPendingBookOpen]);
 
   const dbDestinations = useMemo<Destination[]>(() => {
     const map = new Map<string, Destination>();
@@ -1743,7 +1781,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     activeJourneyData &&
     effectiveJourneyStep &&
     activeJourneyConfig &&
-    effectiveJourneyStep !== activeJourneyConfig.defaultStep,
+    (effectiveJourneyStep !== activeJourneyConfig.defaultStep ||
+      (modal === "view" &&
+        viewTarget?.kind === "lead" &&
+        activeJourneyData.leads.length > 1)),
   );
 
   const captureCurrentJourneyOrigin = () => {
@@ -1780,6 +1821,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const resetModalFields = () => {
     setDeleteTarget(null);
     setConfirmAction(null);
+    setWonConversionTarget(null);
     setEditingPackage(null);
     setEditingVendor(null);
     setEditingLead(null);
@@ -1920,6 +1962,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           setConfirmAction(null);
           return;
         }
+        if (wonConversionTarget) {
+          setWonConversionTarget(null);
+          return;
+        }
         if (previewDoc) {
           setPreviewDoc(null);
           return;
@@ -1958,6 +2004,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     quotes,
     vaultTarget,
     viewInlineForm,
+    wonConversionTarget,
   ]);
 
   useEffect(() => {
@@ -2156,6 +2203,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             step={effectiveJourneyStep}
             journey={activeJourneyData}
             packages={packages}
+            groupTrips={groupTrips}
             accountNameById={accountNameById}
             renderStatusPill={(status) => <StatusPill status={status} />}
             onEditLead={(lead) => {
@@ -2440,7 +2488,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         email: matched.email || partial?.email || "",
         dob: matched.dob ?? "",
         nationality: matched.nationality ?? "Indian",
-        city: matched.city ?? "",
+        city: matched.city || partial?.city || "",
         address: matched.address ?? "",
         emergencyContact: matched.emergencyContact ?? "",
         travellers: String(paxCount),
@@ -2474,15 +2522,91 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     }
 
     setBookCustomerSearch("");
+    setBookShowAllPackages(false);
     setBookStep(1);
     if (options?.inlineInView) {
       setInlineQuotePreview(false);
       setViewInlineForm("book");
+    } else if (onSelectSection && section !== "Bookings") {
+      setPendingBookOpen(true);
+      chooseSection("Bookings");
     } else {
       chooseSection("Bookings");
       setJourneyStepOverride(null);
       setModal("book");
     }
+  };
+
+  const openWonConversionForLead = (lead: Lead) => {
+    if (lead.status === "Won" && !lead.bookingId) {
+      openBookLead(lead);
+      return;
+    }
+    setWonConversionTarget({ lead });
+  };
+
+  const openBookTripFromQuote = (quote: Quote) => {
+    if (quote.status === "Accepted" && quote.bookingId) {
+      setWonConversionTarget(null);
+      setConfirmAction(null);
+      chooseSection("Bookings");
+      notify("Quote already converted");
+      return;
+    }
+
+    const linkedLead =
+      leads.find((item) => item.id === quote.leadId) ??
+      (wonConversionTarget?.lead.id
+        ? leads.find((item) => item.id === wonConversionTarget.lead.id)
+        : undefined);
+    const linkedGroupTrip = quote.groupTripId
+      ? groupTrips.find((item) => item.id === quote.groupTripId)
+      : undefined;
+    const quoteTypeMeta = getQuoteTypeMeta(quote, packages, groupTrips);
+    const matchedPackage =
+      (quote.packageId ? packages.find((item) => item.id === quote.packageId) : undefined) ??
+      (linkedLead?.packageId ? packages.find((item) => item.id === linkedLead.packageId) : undefined) ??
+      (linkedGroupTrip?.packageId
+        ? packages.find((item) => item.id === linkedGroupTrip.packageId)
+        : undefined) ??
+      packages.find(
+        (item) => item.title.trim().toLowerCase() === quote.tripTitle.trim().toLowerCase(),
+      ) ??
+      (quoteTypeMeta.kind === "package"
+        ? packages.find(
+            (item) => item.country.trim().toLowerCase() === quote.destination.trim().toLowerCase(),
+          )
+        : undefined);
+
+    const isoDate =
+      toIsoDateInput(quote.travelDate) ||
+      toIsoDateInput(linkedLead?.travelDate ?? "") ||
+      todayIsoDate();
+    const tokenVal =
+      quote.tokenAmount && quote.tokenAmount > 0 ? Math.round(quote.tokenAmount) : 0;
+
+    setWonConversionTarget(null);
+    setConfirmAction(null);
+
+    openBookTrip({
+      leadId: quote.leadId || linkedLead?.id || "",
+      quoteId: quote.id,
+      groupTripId: quote.groupTripId ?? linkedLead?.groupTripId ?? "",
+      roomPreference: quote.roomPreference ?? linkedLead?.roomPreference ?? "Twin Sharing",
+      tripTitle: quote.tripTitle || linkedGroupTrip?.title || matchedPackage?.title || "",
+      ...(linkedLead?.customerId ? { customerId: linkedLead.customerId } : {}),
+      name: quote.customerName,
+      phone: quote.phone || linkedLead?.phone || "",
+      email: quote.email || linkedLead?.email || "",
+      ...(linkedLead?.city ? { city: linkedLead.city } : {}),
+      destination: quote.destination,
+      packageId: matchedPackage?.id ?? "",
+      travelDate: isoDate,
+      travellers: String(Math.max(1, quote.travellers || linkedLead?.travellers || 1)),
+      sellPrice: String(Math.max(0, quote.sellingPrice || 0)),
+      ...(tokenVal > 0 ? { advance: String(tokenVal) } : {}),
+    });
+    notify(`Quote ${quote.id} loaded into Booking form — review & confirm`);
   };
 
   const handleVaultSave = (payload: TravellerVaultSavePayload) => {
@@ -2549,6 +2673,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setBookForm((current) => ({
       ...current,
       packageId,
+      groupTripId: "",
+      tripTitle: travelPackage.title,
       destination: travelPackage.country,
       sellPrice: String(travelPackage.price * multiplier),
     }));
@@ -3185,9 +3311,19 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       }
       if (targetCol === "Won" && currentCol === "Proposal sent") {
         const nextFollowUps = [...(existingLead.followUps ?? []), effectiveSubmission.entry];
+        const updatedLead = { ...existingLead, followUps: nextFollowUps };
+        if (!findBookingForLead(updatedLead)) {
+          applyFollowUpToState({
+            ...effectiveSubmission,
+            nextStatus: existingLead.status,
+          });
+          closeModal();
+          setWonConversionTarget({ lead: updatedLead });
+          return;
+        }
         const moved = convertLeadToWonBooking(
           existingLead.id,
-          { ...existingLead, followUps: nextFollowUps },
+          updatedLead,
           existingLead.status,
         );
         if (moved) closeModal();
@@ -3294,6 +3430,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const existingLead = bookForm.leadId
       ? leads.find((item) => item.id === bookForm.leadId)
       : undefined;
+    const existingQuote = bookForm.quoteId
+      ? quotes.find((item) => item.id === bookForm.quoteId)
+      : undefined;
+    const effectiveGroupTripId =
+      bookForm.groupTripId || existingQuote?.groupTripId || existingLead?.groupTripId || "";
+    const effectiveTripTitle =
+      bookForm.tripTitle.trim() ||
+      existingQuote?.tripTitle ||
+      travelPackage?.title ||
+      `Trip to ${destinationCity}`;
     const leadId =
       existingLead?.id ??
       nextScopedId(
@@ -3301,11 +3447,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         leads.map((item) => item.id),
         3,
       );
-    const quoteId = nextScopedId(
-      "QT",
-      quotes.map((item) => item.id),
-      3,
-    );
+    const quoteId =
+      existingQuote?.id ??
+      nextScopedId(
+        "QT",
+        quotes.map((item) => item.id),
+        3,
+      );
     const bookingId = nextScopedId(
       "SH",
       bookings.map((item) => item.id),
@@ -3315,6 +3463,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const advanceRaw = bookForm.collectNow ? Math.max(0, Number(bookForm.advance) || 0) : 0;
     const advance = Math.min(amount, advanceRaw);
     const paidStatus = deriveBookingStatus(amount, advance);
+
+    const targetAccountId =
+      advance > 0
+        ? accounts.some((account) => account.id === bookForm.accountId)
+          ? bookForm.accountId
+          : (accounts[0]?.id ?? "")
+        : "";
+    if (advance > 0 && !targetAccountId) {
+      notify("Create an account in Accounts before collecting advance");
+      setBookStep(3);
+      return;
+    }
 
     const preparedMembers = bookForm.members
       .map((member, index) => ({
@@ -3340,6 +3500,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             followUp: "—",
             quoteId,
             bookingId,
+            ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
             ...(bookForm.customerId ? { customerId: bookForm.customerId } : {}),
           };
         })()
@@ -3356,31 +3517,49 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             ? { assignedTo: currentUser.name, assignedUserId: currentUser.id }
             : {}),
           status: "Won",
-          notes: `Booked via quick Book a Trip · ${travelPackage?.title ?? destinationCity}`,
+          notes: `Booked via Book a Trip · ${effectiveTripTitle}`,
           createdAt: todayLabel(),
           followUp: "—",
           quoteId,
           bookingId,
+          ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
           ...(bookForm.customerId ? { customerId: bookForm.customerId } : {}),
         };
 
-    const quote: Quote = {
-      id: quoteId,
-      leadId,
-      customerName: name,
-      email: bookForm.email.trim(),
-      phone: bookForm.phone.trim(),
-      destination: destinationCountry,
-      travellers: travellersCount,
-      travelDate: travelLabel,
-      tripTitle: travelPackage?.title ?? `Trip to ${destinationCity}`,
-      sellingPrice: amount,
-      costTotal,
-      status: "Accepted",
-      notes: "Created from quick booking wizard.",
-      createdAt: todayLabel(),
-      bookingId,
-    };
+    const quote: Quote = existingQuote
+      ? {
+          ...existingQuote,
+          leadId,
+          customerName: name,
+          email: bookForm.email.trim() || existingQuote.email,
+          phone: bookForm.phone.trim() || existingQuote.phone,
+          destination: destinationCountry,
+          travellers: travellersCount,
+          travelDate: travelLabel,
+          tripTitle: effectiveTripTitle,
+          sellingPrice: amount,
+          status: "Accepted",
+          bookingId,
+        }
+      : {
+          id: quoteId,
+          leadId,
+          customerName: name,
+          email: bookForm.email.trim(),
+          phone: bookForm.phone.trim(),
+          destination: destinationCountry,
+          travellers: travellersCount,
+          travelDate: travelLabel,
+          tripTitle: effectiveTripTitle,
+          sellingPrice: amount,
+          costTotal,
+          status: "Accepted",
+          notes: "Created from booking form.",
+          createdAt: todayLabel(),
+          bookingId,
+          ...(travelPackage ? { packageId: travelPackage.id, quoteKind: "package" as const } : { quoteKind: "custom" as const }),
+          ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
+        };
 
     const booking: Booking = {
       id: bookingId,
@@ -3394,6 +3573,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       status: paidStatus,
       leadId,
       quoteId,
+      ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
       requiredDocs:
         bookForm.requiredDocs.length > 0 ? bookForm.requiredDocs : [...DEFAULT_REQUIRED_DOCS],
     };
@@ -3440,17 +3620,60 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         ? current.map((item) => (item.id === existingLead.id ? linkedLead : item))
         : [linkedLead, ...current],
     );
-    setQuotes((current) => [quote, ...current]);
+    setQuotes((current) =>
+      existingQuote
+        ? current.map((item) => (item.id === existingQuote.id ? quote : item))
+        : [quote, ...current],
+    );
+
+    const targetGroupTrip = effectiveGroupTripId
+      ? groupTrips.find((item) => item.id === effectiveGroupTripId)
+      : undefined;
+    if (targetGroupTrip) {
+      const tripStats = computeGroupTripStats(targetGroupTrip);
+      const existingMemberIds = groupTrips.flatMap((trip) =>
+        trip.members.map((member) => member.id),
+      );
+      const memberId = nextScopedId("GM", existingMemberIds, 4);
+      const memberStatus = deriveGroupMemberStatus(
+        amount,
+        advance,
+        tripStats.availableSeats <= 0 ? "Waitlist" : "Joined",
+      );
+      const memberEmail = (bookForm.email.trim() || existingLead?.email || "").trim();
+      const memberCity = (bookForm.city.trim() || existingLead?.city || "").trim();
+      const newMember: GroupTripMember = {
+        id: memberId,
+        name,
+        phone: bookForm.phone.trim() || existingLead?.phone || "—",
+        ...(memberEmail ? { email: memberEmail } : {}),
+        ...(memberCity ? { city: memberCity } : {}),
+        seats: travellersCount,
+        roomPreference: bookForm.roomPreference ?? existingLead?.roomPreference ?? "Twin Sharing",
+        totalAmount: amount,
+        paidAmount: advance,
+        status: memberStatus,
+        joinedAt: todayLabel(),
+        notes: existingQuote
+          ? `Joined from quote ${existingQuote.id}`
+          : `Joined via booking ${bookingId}`,
+        customerId,
+        bookingId,
+        leadId,
+      };
+      setGroupTrips((current) =>
+        current.map((trip) => {
+          if (trip.id !== targetGroupTrip.id) return trip;
+          const nextTrip: GroupTrip = {
+            ...trip,
+            members: [newMember, ...trip.members],
+          };
+          return { ...nextTrip, status: deriveGroupTripStatus(nextTrip) };
+        }),
+      );
+    }
 
     if (advance > 0) {
-      const targetAccountId = accounts.some((account) => account.id === bookForm.accountId)
-        ? bookForm.accountId
-        : (accounts[0]?.id ?? "");
-      if (!targetAccountId) {
-        notify("Create an account in Accounts before collecting advance");
-        setBookStep(3);
-        return;
-      }
       const ledgerResult = saveBookingPaymentLedger({
         booking: { ...linkedBooking, paid: 0, status: "Awaiting payment" },
         payments,
@@ -3566,16 +3789,6 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ) {
         notify("Move Won lead to Lost to reverse its quotation and booking first");
         return;
-      }
-      if (currentCol === "Proposal sent" && targetCol === "Won") {
-        const latestForBookingCheck =
-          leads.find((item) => item.id === editingLead.id) ?? editingLead;
-        if (!findBookingForLead(latestForBookingCheck)) {
-          notify(
-            "0 bookings found for this lead. Convert a quotation in Quotes using Convert to Trip before moving to Won.",
-          );
-          return;
-        }
       }
     }
 
@@ -3710,6 +3923,19 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     }
 
     if (editingLead && targetCol === "Won" && currentCol === "Proposal sent") {
+      const previousLead = latestEditingLead ?? editingLead;
+      if (!findBookingForLead(previousLead)) {
+        const leadWithPreviousStatus: Lead = {
+          ...lead,
+          status: previousLead.status,
+        };
+        setLeads((current) =>
+          current.map((item) => (item.id === editingLead.id ? leadWithPreviousStatus : item)),
+        );
+        closeModal();
+        setWonConversionTarget({ lead: leadWithPreviousStatus });
+        return;
+      }
       const moved = convertLeadToWonBooking(editingLead.id, lead, editingLead.status);
       if (moved) {
         closeModal();
@@ -3929,7 +4155,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     notify(`Client ${newCustomer.name} (${newCustomer.id}) added`);
   };
 
-  const savePackageQuote = (payload: NewPackageQuotePayload) => {
+  const savePackageQuote = (
+    payload: NewPackageQuotePayload,
+    options?: { stayInWonModal?: boolean },
+  ) => {
     const targetLeadId = payload.leadId || quoteTargetLeadId || undefined;
     const existingLead = targetLeadId ? leads.find((item) => item.id === targetLeadId) : undefined;
     const canReuseLead = Boolean(existingLead && existingLead.status !== "Won");
@@ -4053,6 +4282,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               ? "Proposal sent to client."
               : "Draft quote created."),
       createdAt: todayLabel(),
+      ...(payload.packageId ? { packageId: payload.packageId } : {}),
+      ...(payload.quoteKind
+        ? { quoteKind: payload.quoteKind }
+        : payload.groupTripId
+          ? { quoteKind: "group" as const }
+          : payload.packageId
+            ? { quoteKind: "package" as const }
+            : { quoteKind: "custom" as const }),
       ...(payload.groupTripId ? { groupTripId: payload.groupTripId } : {}),
       ...(payload.roomPreference ? { roomPreference: payload.roomPreference } : {}),
       ...(payload.pricePerPerson !== undefined && payload.pricePerPerson > 0
@@ -4073,6 +4310,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
     setQuotes((current) => [newQuote, ...current]);
     setQuoteMoveToProposalSentLeadId(null);
+    if (options?.stayInWonModal) {
+      notify(
+        payload.status === "Sent"
+          ? `Quote ${quoteId} created — click Convert to Trip to book & move to Won`
+          : `Draft quote ${quoteId} created — click Convert to Trip to book & move to Won`,
+      );
+      return;
+    }
     if (activeJourneyConfig && viewInlineForm === "quoteCreate") {
       setViewInlineForm(null);
       setJourneyStepOverride("quote");
@@ -4808,9 +5053,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
     const existingBooking = findBookingForLead(targetLead);
     if (!existingBooking) {
-      notify(
-        "0 bookings found for this lead. Convert a quotation in Quotes using Convert to Trip before moving to Won.",
-      );
+      setWonConversionTarget({ lead: targetLead });
       return false;
     }
 
@@ -4926,11 +5169,64 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     reverseLeadToLost(leadId);
   };
 
-  const moveLeadColumn = (leadId: string, column: PipelineColumnKey) => {
+  const reorderLeadInColumn = (
+    current: Lead[],
+    leadId: string,
+    column: PipelineColumnKey,
+    targetLeadId?: string,
+    position: "before" | "after" = "after",
+  ): Lead[] => {
+    const draggedLead = current.find((item) => item.id === leadId);
+    if (!draggedLead) return current;
+    if (getPipelineColumn(draggedLead.status) !== column) return current;
+    if (targetLeadId && targetLeadId === leadId) return current;
+
+    const remaining = current.filter((item) => item.id !== leadId);
+
+    if (targetLeadId) {
+      const targetIndex = remaining.findIndex((item) => item.id === targetLeadId);
+      if (targetIndex !== -1) {
+        const insertAt = position === "before" ? targetIndex : targetIndex + 1;
+        const next = [...remaining];
+        next.splice(insertAt, 0, draggedLead);
+        return next;
+      }
+    }
+
+    let lastColIndex = -1;
+    for (let index = remaining.length - 1; index >= 0; index -= 1) {
+      const item = remaining[index];
+      if (item && getPipelineColumn(item.status) === column) {
+        lastColIndex = index;
+        break;
+      }
+    }
+    const insertAt = lastColIndex === -1 ? remaining.length : lastColIndex + 1;
+    const next = [...remaining];
+    next.splice(insertAt, 0, draggedLead);
+    return next;
+  };
+
+  const moveLeadColumn = (
+    leadId: string,
+    column: PipelineColumnKey,
+    options?: { targetLeadId?: string; position?: "before" | "after" },
+  ) => {
     const lead = leads.find((item) => item.id === leadId);
     if (!lead) return;
     const currentCol = getPipelineColumn(lead.status);
-    if (currentCol === column) return;
+    if (currentCol === column) {
+      setLeads((current) =>
+        reorderLeadInColumn(
+          current,
+          leadId,
+          column,
+          options?.targetLeadId,
+          options?.position,
+        ),
+      );
+      return;
+    }
 
     if (column === "New") {
       changeLeadStatus(leadId, "New");
@@ -4944,6 +5240,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       requestWonToLost(leadId);
     } else {
       reverseLeadToLost(leadId);
+    }
+
+    if (options?.targetLeadId) {
+      setLeads((current) =>
+        reorderLeadInColumn(
+          current,
+          leadId,
+          column,
+          options.targetLeadId,
+          options.position,
+        ),
+      );
     }
   };
 
@@ -5136,6 +5444,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       costTotal: totals.totalExpenses,
       status,
       notes,
+      quoteKind: "custom",
       createdAt: canReuseActiveQuote ? (activeQuote?.createdAt ?? todayLabel()) : todayLabel(),
       ...(canReuseActiveQuote && activeQuote?.bookingId
         ? { bookingId: activeQuote.bookingId }
@@ -5253,9 +5562,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     notify(`Quote ${quoteId} marked as ${nextStatus}`);
   };
 
-  const executeAcceptQuote = (quote: Quote) => {
+  const executeAcceptQuote = (
+    quote: Quote,
+    options?: { stayOnCurrentSection?: boolean },
+  ) => {
     if (quote.status === "Accepted" && quote.bookingId) {
-      if (isFormPageActive && activeJourneyConfig) {
+      if (options?.stayOnCurrentSection) {
+        setWonConversionTarget(null);
+      } else if (isFormPageActive && activeJourneyConfig) {
         setInlineQuotePreview(false);
         setViewInlineForm(null);
         setJourneyStepOverride("booking");
@@ -5267,6 +5581,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     }
     const lead =
       leads.find((item) => item.id === quote.leadId) ??
+      (wonConversionTarget?.lead.id
+        ? leads.find((item) => item.id === wonConversionTarget.lead.id)
+        : undefined) ??
       ({
         id: quote.leadId,
         name: quote.customerName,
@@ -5381,6 +5698,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     if (activeQuoteId === quote.id || activeLeadId === quote.leadId) {
       resetTripBuilder();
     }
+    if (options?.stayOnCurrentSection) {
+      setWonConversionTarget(null);
+      notify(
+        targetTrip
+          ? `${quote.id} converted · booking ${bookingId} added to ${targetTrip.id} · ${lead.name} moved to Won`
+          : `${quote.id} converted · booking ${bookingId} created · ${lead.name} moved to Won`,
+      );
+      return;
+    }
     if (isFormPageActive && activeJourneyConfig) {
       setInlineQuotePreview(false);
       setViewInlineForm(null);
@@ -5396,14 +5722,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const acceptQuote = (quote: Quote) => {
-    if (quote.status === "Accepted" && quote.bookingId) {
-      executeAcceptQuote(quote);
-      return;
-    }
-    setConfirmAction({
-      kind: "convertQuote",
-      quote,
-    });
+    openBookTripFromQuote(quote);
   };
 
   const declineQuote = (quoteId: string) => {
@@ -6106,7 +6425,25 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const advance = bookForm.collectNow
       ? Math.min(amount, Math.max(0, Number(bookForm.advance) || 0))
       : 0;
-    const publishedPackages = packages.filter((item) => item.status === "Published");
+    const orderedBookPackages = [
+      ...packages.filter((item) => item.status === "Published"),
+      ...packages.filter((item) => item.status !== "Published"),
+    ];
+    const destNormalized = bookForm.destination.trim().toLowerCase();
+    const isConvertingQuote = Boolean(bookForm.quoteId);
+    const linkedBookGroupTrip = bookForm.groupTripId
+      ? groupTrips.find((item) => item.id === bookForm.groupTripId)
+      : undefined;
+    const matchingDestPackages = destNormalized
+      ? orderedBookPackages.filter(
+          (item) =>
+            item.country.trim().toLowerCase() === destNormalized || item.id === bookForm.packageId,
+        )
+      : orderedBookPackages;
+    const visibleBookPackages =
+      isConvertingQuote && !bookShowAllPackages
+        ? matchingDestPackages
+        : orderedBookPackages;
     const bookMembers =
       bookForm.members.length > 0
         ? bookForm.members
@@ -6190,6 +6527,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         <div className="lead-form-summary" aria-label="Booking inquiry preview">
           <div className="lead-form-summary-main">
             <span className="lead-summary-kicker">
+              {bookForm.quoteId ? `Converting ${bookForm.quoteId} · ` : ""}
               Step {bookStep} of 3 ·{" "}
               {bookStep === 1
                 ? "Select Customer & Pax"
@@ -6199,12 +6537,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             </span>
             <strong className="lead-summary-title">
               {bookForm.name.trim() || "Choose Client"} ·{" "}
-              {selectedBookPackage?.title ?? (bookForm.destination.trim() || "Destination TBD")}
+              {bookForm.tripTitle.trim() ||
+                selectedBookPackage?.title ||
+                bookForm.destination.trim() ||
+                "Destination TBD"}
             </strong>
             <span className="lead-summary-meta">
               {pax} traveller{pax === 1 ? "" : "s"} ·{" "}
               {bookForm.travelDate ? tripDateLabel(bookForm.travelDate) : "Date TBD"}
               {linkedCustomer ? ` · ${linkedCustomer.id}` : ""}
+              {bookForm.groupTripId ? ` · Group Batch ${bookForm.groupTripId}` : ""}
             </span>
           </div>
           <div className="lead-form-summary-badges">
@@ -6544,45 +6886,124 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </span>
                       <div>
                         <h2 className="wizard-step-heading">Trip</h2>
-                        <p className="lead-section-sub">Select a published package or go custom</p>
+                        <p className="lead-section-sub">
+                          {linkedBookGroupTrip && !bookShowAllPackages
+                            ? `Group batch auto-filled from ${bookForm.quoteId || "quote"}`
+                            : isConvertingQuote && !bookShowAllPackages
+                              ? `Trip pre-filled from ${bookForm.quoteId}`
+                              : "Select a package or enter custom trip details"}
+                        </p>
                       </div>
                     </div>
-                    <span className="lead-pax-pill">
-                      {pax} {pax === 1 ? "traveller" : "travellers"}
-                    </span>
-                  </div>
-                  {publishedPackages.length > 0 ? (
-                    <div className="wizard-package-grid quote-package-grid">
-                      {publishedPackages.map((travelPackage) => (
+                    <div className="row-actions">
+                      {isConvertingQuote && orderedBookPackages.length > 0 && (
                         <button
-                          key={travelPackage.id}
                           type="button"
-                          className="wizard-package"
-                          data-active={bookForm.packageId === travelPackage.id}
-                          onClick={() => syncBookPriceFromPackage(travelPackage.id)}
+                          className="lead-inline-link"
+                          onClick={() => setBookShowAllPackages((prev) => !prev)}
                         >
-                          <img src={travelPackage.image} alt="" />
-                          <span>
-                            <strong>{travelPackage.title}</strong>
-                            <span className="person-subline">
-                              {travelPackage.country} · {travelPackage.nights}N
-                            </span>
-                            <span className="wizard-package-price">
-                              {formatCurrency(travelPackage.price)} / person
-                            </span>
-                          </span>
-                          {bookForm.packageId === travelPackage.id && (
-                            <span className="wizard-package-check" aria-hidden="true">
-                              <Check size={12} />
-                            </span>
-                          )}
+                          {bookShowAllPackages ? "Show quoted trip" : "Browse all packages"}
                         </button>
-                      ))}
+                      )}
+                      <span className="lead-pax-pill">
+                        {pax} {pax === 1 ? "traveller" : "travellers"}
+                      </span>
+                    </div>
+                  </div>
+                  {linkedBookGroupTrip && !bookShowAllPackages ? (
+                    <div className="wizard-package-grid quote-package-grid">
+                      <div className="wizard-package" data-active="true">
+                        <img
+                          src={packageImageFromKey(
+                            linkedBookGroupTrip.imageKey,
+                            linkedBookGroupTrip.destination,
+                          )}
+                          alt=""
+                        />
+                        <span>
+                          <strong>{bookForm.tripTitle.trim() || linkedBookGroupTrip.title}</strong>
+                          <span className="person-subline">
+                            Group Trip · {linkedBookGroupTrip.id} ·{" "}
+                            {linkedBookGroupTrip.destination} · {bookForm.roomPreference}
+                          </span>
+                          <span className="wizard-package-price">
+                            {formatCurrency(linkedBookGroupTrip.pricePerPerson)} / seat ·{" "}
+                            {linkedBookGroupTrip.nights}N
+                          </span>
+                        </span>
+                        <span className="wizard-package-check" aria-hidden="true">
+                          <Check size={12} />
+                        </span>
+                      </div>
+                    </div>
+                  ) : isConvertingQuote &&
+                    !bookShowAllPackages &&
+                    visibleBookPackages.length === 0 ? (
+                    <div className="wizard-package-grid quote-package-grid">
+                      <div className="wizard-package" data-active="true">
+                        <img
+                          src={packageImageFromKey(undefined, bookForm.destination)}
+                          alt=""
+                        />
+                        <span>
+                          <strong>
+                            {bookForm.tripTitle.trim() ||
+                              (bookForm.destination.trim()
+                                ? `Trip to ${bookForm.destination.trim()}`
+                                : "Quoted Trip")}
+                          </strong>
+                          <span className="person-subline">
+                            From {bookForm.quoteId} · {bookForm.destination || "Custom route"}
+                          </span>
+                          <span className="wizard-package-price">
+                            {amount > 0 ? `${formatCurrency(amount)} total` : "Custom quote"}
+                          </span>
+                        </span>
+                        <span className="wizard-package-check" aria-hidden="true">
+                          <Check size={12} />
+                        </span>
+                      </div>
+                    </div>
+                  ) : visibleBookPackages.length > 0 ? (
+                    <div className="wizard-package-grid quote-package-grid">
+                      {visibleBookPackages.map((travelPackage) => {
+                        const basisLabel =
+                          travelPackage.pricingBasis === "Per Group"
+                            ? "group"
+                            : travelPackage.pricingBasis === "Per Couple"
+                              ? "couple"
+                              : "person";
+                        return (
+                          <button
+                            key={travelPackage.id}
+                            type="button"
+                            className="wizard-package"
+                            data-active={bookForm.packageId === travelPackage.id}
+                            onClick={() => syncBookPriceFromPackage(travelPackage.id)}
+                          >
+                            <img src={travelPackage.image} alt="" />
+                            <span>
+                              <strong>{travelPackage.title}</strong>
+                              <span className="person-subline">
+                                {travelPackage.country} · {travelPackage.nights}N ·{" "}
+                                {travelPackage.status}
+                              </span>
+                              <span className="wizard-package-price">
+                                {formatCurrency(travelPackage.price)} / {basisLabel}
+                              </span>
+                            </span>
+                            {bookForm.packageId === travelPackage.id && (
+                              <span className="wizard-package-check" aria-hidden="true">
+                                <Check size={12} />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="empty-state">
-                      No published packages in database yet. Enter destination and price on the
-                      right.
+                      No packages in database yet. Enter trip details on the right.
                     </div>
                   )}
                 </section>
@@ -6599,6 +7020,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </div>
                     </div>
                   </div>
+                  <label className="field-label">
+                    Trip name
+                    <input
+                      className="field-control"
+                      value={bookForm.tripTitle}
+                      onChange={(event) =>
+                        setBookForm((current) => ({
+                          ...current,
+                          tripTitle: event.target.value,
+                        }))
+                      }
+                      placeholder="e.g. Kashmir batch 1"
+                    />
+                  </label>
                   <label className="field-label">
                     Destination
                     <input
@@ -6693,7 +7128,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </span>
                       <div>
                         <h2 className="wizard-step-heading">Confirm</h2>
-                        <p className="lead-section-sub">Creates linked Lead + Quote + Booking</p>
+                        <p className="lead-section-sub">
+                          {bookForm.quoteId
+                            ? `Converts ${bookForm.quoteId} · Creates Booking & marks Lead Won`
+                            : "Creates linked Lead + Quote + Booking"}
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -6707,7 +7146,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     <div>
                       <span className="price-caption">Trip</span>
                       <strong>
-                        {selectedBookPackage?.title ?? bookForm.destination} · {pax} pax
+                        {bookForm.tripTitle.trim() ||
+                          selectedBookPackage?.title ||
+                          bookForm.destination}{" "}
+                        · {pax} pax
                       </strong>
                     </div>
                     <div>
@@ -8275,6 +8717,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                               {quote.tripTitle || `Trip to ${quote.destination}`}
                             </span>
                             <span className="quotes-code-pill">{quote.id}</span>
+                            {(() => {
+                              const qtType = getQuoteTypeMeta(quote, packages, groupTrips);
+                              return (
+                                <span className="quote-kind-pill" data-kind={qtType.kind}>
+                                  {qtType.label}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <span className="quotes-trip-sub">
                             {quote.customerName} · {quote.travellers} pax
@@ -8446,6 +8896,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         </div>
                       </div>
                       <div className="package-inclusions">
+                        {(() => {
+                          const qtType = getQuoteTypeMeta(quote, packages, groupTrips);
+                          return (
+                            <span className="quote-kind-pill" data-kind={qtType.kind}>
+                              {qtType.label}
+                              {qtType.referenceId ? ` · ${qtType.referenceId}` : ""}
+                            </span>
+                          );
+                        })()}
                         <span className="inclusion-pill">
                           <Users size={11} /> {quote.customerName}
                         </span>
@@ -9143,8 +9602,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       onChangeLeadStatus={changeLeadStatus}
       onAdvanceLead={advanceLead}
       onMarkLeadLost={markLeadLost}
-      onBookLead={openBookLead}
-      onJoinGroupTripFromLead={openJoinGroupMemberFromLead}
+      onBookLead={openWonConversionForLead}
+      onJoinGroupTripFromLead={(lead) => openWonConversionForLead(lead)}
       onOpenTripBuilder={openLeadInTripBuilder}
       onRefreshReminders={() => {
         void loadDesk();
@@ -9970,32 +10429,46 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <section
                         key={batchKey}
                         className="journey-batch-card"
+                        data-status={batch.status}
                         data-ended={batch.isEnded}
+                        data-expanded={isBatchOpen}
                         aria-label={`${clientName} Batch #${batch.batchNumber}`}
                       >
                         <header className="journey-batch-head">
-                          <div className="journey-batch-title-wrap">
-                            <div className="journey-batch-badges">
-                              <span className="journey-batch-pill">
-                                <Layers size={12} /> Batch #{batch.batchNumber}
-                              </span>
-                              {batch.lead && <span className="booking-code">{batch.lead.id}</span>}
-                              <span className="journey-batch-status" data-status={batch.status}>
-                                {batch.status}
-                              </span>
-                            </div>
-                            <div className="journey-batch-heading">
-                              <strong>
-                                {clientName} · {batch.title}
-                              </strong>
-                              <span className="muted-copy">
-                                {groupQuotes.length} quote{groupQuotes.length === 1 ? "" : "s"}
-                                {batch.acceptedQuote
-                                  ? ` · Final: ${batch.acceptedQuote.id}${
-                                      finalizedBooking ? ` → ${finalizedBooking.id}` : ""
-                                    }`
-                                  : " · Pending selection"}
-                              </span>
+                          <div className="journey-batch-head-main">
+                            <span
+                              className="journey-batch-num-box"
+                              data-status={batch.status}
+                              aria-hidden="true"
+                            >
+                              #{batch.batchNumber}
+                            </span>
+                            <div className="journey-batch-title-wrap">
+                              <div className="journey-batch-badges">
+                                <span className="journey-batch-pill">
+                                  <Layers size={12} /> Batch #{batch.batchNumber}
+                                  {clientTotalBatches > 1 ? ` of ${clientTotalBatches}` : ""}
+                                </span>
+                                {batch.lead && <span className="booking-code">{batch.lead.id}</span>}
+                                <span className="journey-batch-status" data-status={batch.status}>
+                                  {batch.status}
+                                </span>
+                              </div>
+                              <div className="journey-batch-heading">
+                                <strong>
+                                  {clientName} · {batch.title}
+                                </strong>
+                                <span className="journey-batch-count-chip">
+                                  {groupQuotes.length} quote{groupQuotes.length === 1 ? "" : "s"}
+                                </span>
+                                <span className="muted-copy">
+                                  {batch.acceptedQuote
+                                    ? `Final: ${batch.acceptedQuote.id}${
+                                        finalizedBooking ? ` → ${finalizedBooking.id}` : ""
+                                      }`
+                                    : "Pending selection"}
+                                </span>
+                              </div>
                             </div>
                           </div>
 
@@ -10012,8 +10485,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             )}
                             <Button
                               type="button"
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
+                              className="journey-batch-toggle-btn"
                               aria-expanded={isBatchOpen}
                               onClick={() =>
                                 setExpandedQuoteBatchIds((current) => ({
@@ -10036,7 +10510,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         </header>
 
                         {isBatchOpen && (
-                          <div className="data-surface table-scroll quotes-surface">
+                          <div className="journey-batch-body">
+                            <div className="data-surface table-scroll quotes-surface">
                             <table className="data-table data-table-compact quotes-table">
                               <thead>
                                 <tr>
@@ -10049,7 +10524,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                 </tr>
                               </thead>
                               <tbody>
-                                {groupQuotes.map((quote) => (
+                                {groupQuotes.map((quote) => {
+                                  const qtType = getQuoteTypeMeta(quote, packages, groupTrips);
+                                  return (
                                   <tr key={quote.id}>
                                     <td>
                                       <div className="quotes-id-cluster">
@@ -10057,6 +10534,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                         <div className="quotes-client-stack">
                                           <span className="table-primary-text">
                                             {quote.tripTitle || quote.destination}
+                                          </span>
+                                          <span className="quotes-chip-row">
+                                            <span className="quote-kind-pill" data-kind={qtType.kind}>
+                                              {qtType.label}
+                                              {qtType.referenceId ? ` · ${qtType.referenceId}` : ""}
+                                            </span>
                                           </span>
                                         </div>
                                       </div>
@@ -10099,9 +10582,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                       </div>
                                     </td>
                                   </tr>
-                                ))}
+                                  );
+                                })}
                               </tbody>
                             </table>
+                            </div>
                           </div>
                         )}
                       </section>
@@ -10129,6 +10614,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               {filteredQuotes.map((quote) => {
                 const isExpanded = Boolean(expandedQuoteIds[quote.id]);
                 const batchInfo = quoteBatchLookup.get(quote.id);
+                const qtType = getQuoteTypeMeta(quote, packages, groupTrips);
                 const margin = quote.sellingPrice - quote.costTotal;
                 const marginPct =
                   quote.sellingPrice > 0 ? Math.round((margin / quote.sellingPrice) * 100) : 0;
@@ -10171,17 +10657,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                 {quote.tripTitle}
                               </span>
                             )}
-                            {quote.groupTripId && (
-                              <span className="quotes-batch-chip">
-                                Group {quote.groupTripId}
-                                {quote.roomPreference ? ` · ${quote.roomPreference}` : ""}
+                            <span className="quotes-chip-row">
+                              <span className="quote-kind-pill" data-kind={qtType.kind}>
+                                {qtType.label}
+                                {qtType.referenceId ? ` · ${qtType.referenceId}` : ""}
                               </span>
-                            )}
-                            {batchInfo && batchInfo.clientTotalBatches > 1 && (
-                              <span className="quotes-batch-chip" data-ended={batchInfo.batch.isEnded}>
-                                Batch #{batchInfo.batch.batchNumber} · {batchInfo.batch.status}
-                              </span>
-                            )}
+                              {quote.roomPreference && (
+                                <span className="quotes-batch-chip">
+                                  {quote.roomPreference}
+                                </span>
+                              )}
+                              {batchInfo && batchInfo.clientTotalBatches > 1 && (
+                                <span className="quotes-batch-chip" data-ended={batchInfo.batch.isEnded}>
+                                  Batch #{batchInfo.batch.batchNumber} · {batchInfo.batch.status}
+                                </span>
+                              )}
+                            </span>
                           </div>
                         </div>
                       </td>
@@ -12617,11 +13108,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         const quoteProfit = quote.sellingPrice - quote.costTotal;
         const quoteMarginPct =
           quote.sellingPrice > 0 ? ((quoteProfit / quote.sellingPrice) * 100).toFixed(1) : "0.0";
+        const quoteType = getQuoteTypeMeta(quote, packages, groupTrips);
         return (
           <div className="modal-form-grid lead-adv-form package-form-stack">
             <PackageFormSummary
               ariaLabel="Trip quote summary"
-              kicker={`Quote · ${quote.id}`}
+              kicker={`Quote · ${quote.id} · ${quoteType.label}`}
               title={`${quote.tripTitle} · ${quote.destination}`}
               meta={`${quote.customerName} · ${quote.travellers} pax · ${quote.travelDate}`}
               statusText={quote.status}
@@ -12642,6 +13134,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     <div className="view-detail-item">
                       <span className="price-caption">Quote ID</span>
                       <strong>{quote.id}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Quote Type</span>
+                      <div>
+                        <span className="quote-kind-pill" data-kind={quoteType.kind}>
+                          {quoteType.label}
+                          {quoteType.referenceId ? ` · ${quoteType.referenceId}` : ""}
+                        </span>
+                      </div>
                     </div>
                     <div className="view-detail-item">
                       <span className="price-caption">Status</span>
@@ -14543,7 +15044,6 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                 toIsoDateInput={toIsoDateInput}
                                 tripDateLabel={tripDateLabel}
                                 onSaveFollowUp={saveLeadFollowUp}
-                                onConfirmAndBook={confirmAndBookFromFollowUp}
                                 onCancel={closeModal}
                               />
                             );
@@ -15645,6 +16145,39 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           </section>
         </div>
       )}
+      {wonConversionTarget &&
+        (() => {
+          const targetLead =
+            leads.find((item) => item.id === wonConversionTarget.lead.id) ??
+            wonConversionTarget.lead;
+          const leadQuotes = quotes.filter(
+            (quote) =>
+              quote.leadId === targetLead.id ||
+              (Boolean(targetLead.quoteId) && quote.id === targetLead.quoteId),
+          );
+          return (
+            <WonBookingModal
+              key={targetLead.id}
+              lead={targetLead}
+              quotes={leadQuotes}
+              packages={packages}
+              groupTrips={groupTrips}
+              customers={scopedCustomers}
+              leads={scopedLeads}
+              destinationSuggestions={packageDestinationSuggestions}
+              defaultTravelDate={todayIsoDate()}
+              renderStatusPill={(status) => <StatusPill status={status} />}
+              onConvertQuote={(quote) => openBookTripFromQuote(quote)}
+              onSaveNewQuote={(payload) =>
+                savePackageQuote(payload, { stayInWonModal: true })
+              }
+              onCreateCustomer={createQuickCustomer}
+              onOpenTripBuilder={openTripBuilderFromNewQuote}
+              onNotify={notify}
+              onClose={() => setWonConversionTarget(null)}
+            />
+          );
+        })()}
       {confirmAction && (
         <div
           className="modal-backdrop"

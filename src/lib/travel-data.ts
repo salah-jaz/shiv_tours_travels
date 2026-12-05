@@ -292,6 +292,7 @@ export type Lead = {
 };
 
 export type QuoteStatus = "Draft" | "Sent" | "Interested" | "Accepted" | "Declined";
+export type QuoteKind = "group" | "package" | "custom";
 
 export type Quote = {
   id: string;
@@ -309,6 +310,8 @@ export type Quote = {
   notes: string;
   createdAt: string;
   bookingId?: string;
+  packageId?: string;
+  quoteKind?: QuoteKind;
   vendorId?: string;
   serviceCharge?: number;
   expenseBreakdown?: ExpenseBreakdown;

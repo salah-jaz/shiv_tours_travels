@@ -116,8 +116,8 @@ function renderOutcomeIcon(outcome: LeadFollowUpOutcome, size = 13) {
 function getLeadInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "LD";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+  if (parts.length === 1) return (parts[0] ?? "").slice(0, 2).toUpperCase();
+  return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
 }
 
 export type FollowUpSubmission = {
@@ -242,7 +242,7 @@ export function LeadFollowUpModal({
 
   const previewDateText = !isClosingStage && nextDate ? tripDateLabel(nextDate) : "";
   const activeOutcomeMeta =
-    OUTCOME_ITEMS.find((item) => item.value === outcome) ?? OUTCOME_ITEMS[0];
+    OUTCOME_ITEMS.find((item) => item.value === outcome) ?? OUTCOME_ITEMS[0]!;
 
   return (
     <div className="followup-studio">
@@ -617,16 +617,6 @@ export function LeadFollowUpModal({
             <Button type="button" variant="outline" onClick={onCancel}>
               Close
             </Button>
-            {onConfirmAndBook && lead.status !== "Won" && lead.status !== "Lost" && (
-              <Button
-                type="button"
-                variant="outline"
-                className="followup-confirm-book-btn"
-                onClick={() => onConfirmAndBook(buildSubmission("Won"))}
-              >
-                <Plane size={14} className="followup-plane-icon" /> Log &amp; Book Trip
-              </Button>
-            )}
             <Button type="submit" className="button-hero followup-submit-btn">
               <Check size={14} /> Log Follow-up
             </Button>

@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -16,12 +17,14 @@ import {
   WalletCards,
 } from "lucide-react";
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
   type Dispatch,
   type FormEvent,
+  type KeyboardEvent,
   type SetStateAction,
 } from "react";
 
@@ -214,7 +217,12 @@ export function LeadForm({
   onCancel: () => void;
 }) {
   const phoneInputId = useId();
+  const phoneListboxId = useId();
+  const phonePickerRef = useRef<HTMLDivElement>(null);
   const phoneAutoFilledCustomerIdRef = useRef<string | null>(null);
+  const [phoneDropdownOpen, setPhoneDropdownOpen] = useState(false);
+  const [phoneShowAllOnOpen, setPhoneShowAllOnOpen] = useState(false);
+  const [phoneHighlightedIndex, setPhoneHighlightedIndex] = useState(0);
   const [showContactExtras, setShowContactExtras] = useState(() =>
     Boolean(
       editingLead &&
@@ -231,6 +239,37 @@ export function LeadForm({
       (customer) => normalizePhoneDigits(customer.phone) === normalizedTypedPhone,
     );
   }, [customers, normalizedTypedPhone]);
+
+  const phoneFilteredCustomers = useMemo(() => {
+    const rawQuery = form.phone.trim().toLowerCase();
+    if (phoneShowAllOnOpen || !rawQuery) {
+      return customers;
+    }
+    return customers.filter((customer) => {
+      const customerDigits = normalizePhoneDigits(customer.phone);
+      const matchesDigits =
+        normalizedTypedPhone.length > 0 && customerDigits.includes(normalizedTypedPhone);
+      const matchesText = `${customer.phone} ${customer.name} ${customer.email} ${customer.id}`
+        .toLowerCase()
+        .includes(rawQuery);
+      return matchesDigits || matchesText;
+    });
+  }, [customers, form.phone, normalizedTypedPhone, phoneShowAllOnOpen]);
+
+  useEffect(() => {
+    if (!phoneDropdownOpen) return;
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (phonePickerRef.current && !phonePickerRef.current.contains(event.target as Node)) {
+        setPhoneDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideMouseDown);
+    return () => document.removeEventListener("mousedown", handleOutsideMouseDown);
+  }, [phoneDropdownOpen]);
+
+  useEffect(() => {
+    setPhoneHighlightedIndex(0);
+  }, [phoneFilteredCustomers.length, phoneDropdownOpen]);
 
   const linkedCustomer = useMemo(
     () => (form.customerId ? customers.find((item) => item.id === form.customerId) : undefined),
@@ -251,6 +290,8 @@ export function LeadForm({
 
   const handleSelectCustomer = (customer: Customer) => {
     phoneAutoFilledCustomerIdRef.current = null;
+    setPhoneDropdownOpen(false);
+    setPhoneShowAllOnOpen(false);
     setForm((current) => ({
       ...current,
       customerId: customer.id,
@@ -259,6 +300,51 @@ export function LeadForm({
       email: customer.email || current.email,
       city: customer.city ?? current.city,
     }));
+  };
+
+  const handlePhoneKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!phoneDropdownOpen) {
+        setPhoneShowAllOnOpen(true);
+        setPhoneDropdownOpen(true);
+        return;
+      }
+      if (phoneFilteredCustomers.length > 0) {
+        setPhoneHighlightedIndex((current) => (current + 1) % phoneFilteredCustomers.length);
+      }
+      return;
+    }
+
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!phoneDropdownOpen) {
+        setPhoneShowAllOnOpen(true);
+        setPhoneDropdownOpen(true);
+        return;
+      }
+      if (phoneFilteredCustomers.length > 0) {
+        setPhoneHighlightedIndex(
+          (current) =>
+            (current - 1 + phoneFilteredCustomers.length) % phoneFilteredCustomers.length,
+        );
+      }
+      return;
+    }
+
+    if (event.key === "Enter" && phoneDropdownOpen && phoneFilteredCustomers.length > 0) {
+      const target = phoneFilteredCustomers[phoneHighlightedIndex];
+      if (target) {
+        event.preventDefault();
+        handleSelectCustomer(target);
+      }
+      return;
+    }
+
+    if (event.key === "Escape" && phoneDropdownOpen) {
+      event.preventDefault();
+      setPhoneDropdownOpen(false);
+    }
   };
 
   const handlePhoneChange = (nextPhone: string) => {
@@ -551,22 +637,105 @@ export function LeadForm({
               </button>
             </div>
             <div className="lead-grid-3">
-              <div className="field-label">
+              <div className="field-label client-picker-field" ref={phonePickerRef}>
                 <div className="field-label-head">
                   <label htmlFor={phoneInputId}>Phone</label>
                   <span className="field-required-mark" aria-hidden="true">
                     *
                   </span>
                 </div>
-                <input
-                  id={phoneInputId}
-                  className="field-control"
-                  type="tel"
-                  required
-                  value={form.phone}
-                  onChange={(event) => handlePhoneChange(event.target.value)}
-                  placeholder="+91 98..."
-                />
+                <div className="client-picker-input-wrap">
+                  <input
+                    id={phoneInputId}
+                    className="field-control client-picker-input"
+                    type="tel"
+                    required
+                    value={form.phone}
+                    autoComplete="off"
+                    role="combobox"
+                    aria-expanded={phoneDropdownOpen}
+                    aria-controls={phoneListboxId}
+                    aria-autocomplete="list"
+                    onFocus={() => {
+                      setPhoneShowAllOnOpen(true);
+                      setPhoneDropdownOpen(true);
+                    }}
+                    onChange={(event) => {
+                      setPhoneShowAllOnOpen(false);
+                      setPhoneDropdownOpen(true);
+                      handlePhoneChange(event.target.value);
+                    }}
+                    onKeyDown={handlePhoneKeyDown}
+                    placeholder="+91 98..."
+                  />
+                  {customers.length > 0 && (
+                    <button
+                      type="button"
+                      className="client-picker-toggle"
+                      data-open={phoneDropdownOpen}
+                      aria-label="Toggle Phone client list"
+                      tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        if (phoneDropdownOpen) {
+                          setPhoneDropdownOpen(false);
+                        } else {
+                          setPhoneShowAllOnOpen(true);
+                          setPhoneDropdownOpen(true);
+                        }
+                      }}
+                    >
+                      <ChevronDown size={15} />
+                    </button>
+                  )}
+                </div>
+
+                {phoneDropdownOpen && customers.length > 0 && (
+                  <div
+                    id={phoneListboxId}
+                    role="listbox"
+                    aria-label="Clients matching phone"
+                    className="client-picker-dropdown"
+                  >
+                    {phoneFilteredCustomers.length > 0 ? (
+                      phoneFilteredCustomers.map((customer, index) => {
+                        const customerDigits = normalizePhoneDigits(customer.phone);
+                        const isSelected =
+                          normalizedTypedPhone.length >= 7 &&
+                          customerDigits === normalizedTypedPhone;
+                        const meta = [customer.phone, customer.id, customer.city]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return (
+                          <button
+                            key={customer.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            className="client-picker-option"
+                            data-highlighted={index === phoneHighlightedIndex}
+                            data-selected={isSelected}
+                            onMouseEnter={() => setPhoneHighlightedIndex(index)}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => handleSelectCustomer(customer)}
+                          >
+                            <span className="client-picker-option-main">
+                              <strong>{customer.name}</strong>
+                              {meta && <span className="client-picker-option-meta">{meta}</span>}
+                            </span>
+                            {isSelected && (
+                              <Check size={14} className="client-picker-option-check" />
+                            )}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="client-picker-empty">
+                        <span>No client matching &ldquo;{form.phone.trim()}&rdquo;.</span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               {onCreateCustomer ? (
                 <ClientSelectField
@@ -1255,8 +1424,8 @@ export function LeadForm({
             {needsBookingForWon && (
               <div className="lead-client-match-banner is-new" role="status">
                 <span>
-                  0 bookings linked — convert a quotation using &ldquo;Convert to Trip&rdquo; in
-                  Quotes before moving to Won.
+                  0 bookings linked — saving opens a popup to convert a quotation or create a
+                  new quote before moving to Won.
                 </span>
               </div>
             )}
@@ -1407,7 +1576,7 @@ export function LeadForm({
             {needsQuoteForProposalSent
               ? "0 quotes linked — Update Lead opens the quote form before moving to Proposal sent."
               : needsBookingForWon
-                ? "0 bookings linked — convert a quotation in Quotes using Convert to Trip first."
+                ? "0 bookings linked — Update Lead opens quotation popup before moving to Won."
                 : editingLead
                   ? "Changes sync cleanly with the Kanban pipeline and Quotes."
                   : "Creates a pipeline card in New stage with callback reminder."}

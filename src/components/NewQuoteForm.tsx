@@ -26,6 +26,7 @@ import type {
   Customer,
   GroupTrip,
   Lead,
+  QuoteKind,
   QuoteStatus,
   RoomPreference,
   TravelPackage,
@@ -33,6 +34,7 @@ import type {
 import { formatCurrency, packagePriceMultiplier, packageUnitCost } from "@/lib/travel-finance";
 
 export type NewPackageQuotePayload = {
+  quoteKind?: QuoteKind;
   packageId?: string;
   groupTripId?: string;
   roomPreference?: RoomPreference;
@@ -354,6 +356,7 @@ export function NewQuoteForm({
       return;
     }
     onSaveQuote({
+      quoteKind: quoteMode === "group" ? "group" : packageId ? "package" : "custom",
       ...(packageId ? { packageId } : {}),
       ...(quoteMode === "group" && groupTripId
         ? {

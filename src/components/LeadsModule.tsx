@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   Flame,
+  Layers,
   LayoutGrid,
   List,
   Mail,
@@ -28,7 +29,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { DeskUser } from "@/lib/auth-users";
 import { Button } from "@/components/ui/button";
@@ -75,7 +76,11 @@ type LeadsModuleProps = {
   onEditLead: (lead: Lead) => void;
   onDeleteLead: (lead: Lead) => void;
   onOpenFollowUp: (lead: Lead) => void;
-  onMoveLeadColumn: (leadId: string, column: PipelineColumnKey) => void;
+  onMoveLeadColumn: (
+    leadId: string,
+    column: PipelineColumnKey,
+    options?: { targetLeadId?: string; position?: "before" | "after" },
+  ) => void;
   onChangeLeadStatus: (leadId: string, status: LeadStatus) => void;
   onAdvanceLead: (leadId: string) => void;
   onMarkLeadLost: (leadId: string) => void;
@@ -183,6 +188,20 @@ export function LeadsModule({
   const [subTab, setSubTab] = useState<LeadsSubTab>("pipeline");
   const [viewMode, setViewMode] = useState<LeadsViewMode>("board");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [quickFiltersOpen, setQuickFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    if (!quickFiltersOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setQuickFiltersOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [quickFiltersOpen]);
   const [columnQuickFilter, setColumnQuickFilter] = useState<"All" | PipelineColumnKey>("All");
   const [priorityFilter, setPriorityFilter] = useState<"All" | LeadPriority>("All");
   const [ownerFilter, setOwnerFilter] = useState<string>("All");
@@ -199,6 +218,10 @@ export function LeadsModule({
 
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<PipelineColumnKey | null>(null);
+  const [dragOverCard, setDragOverCard] = useState<{
+    leadId: string;
+    position: "before" | "after";
+  } | null>(null);
   const [expandedColumns, setExpandedColumns] = useState<Partial<Record<PipelineColumnKey, boolean>>>(
     {},
   );
@@ -441,12 +464,34 @@ export function LeadsModule({
   }, [callbackOwnerFilter, callbackRange, callbackSearch, leads]);
 
   const handleDropOnColumn = (column: PipelineColumnKey, dataTransferId?: string) => {
-    const targetLeadId = draggingLeadId || dataTransferId || "";
-    if (targetLeadId) {
-      onMoveLeadColumn(targetLeadId, column);
+    const draggedId = draggingLeadId || dataTransferId || "";
+    if (draggedId) {
+      if (sortBy !== "default") {
+        setSortBy("default");
+      }
+      onMoveLeadColumn(draggedId, column);
     }
     setDraggingLeadId(null);
     setDragOverColumn(null);
+    setDragOverCard(null);
+  };
+
+  const handleDropOnCard = (
+    column: PipelineColumnKey,
+    targetLeadId: string,
+    position: "before" | "after",
+    dataTransferId?: string,
+  ) => {
+    const draggedId = draggingLeadId || dataTransferId || "";
+    if (draggedId && draggedId !== targetLeadId) {
+      if (sortBy !== "default") {
+        setSortBy("default");
+      }
+      onMoveLeadColumn(draggedId, column, { targetLeadId, position });
+    }
+    setDraggingLeadId(null);
+    setDragOverColumn(null);
+    setDragOverCard(null);
   };
 
   const handleStageTabClick = (col: "All" | PipelineColumnKey) => {
@@ -469,6 +514,31 @@ export function LeadsModule({
         : PROPOSAL_SENT_STATUSES.includes(leadFilter as LeadStatus)
           ? "Proposal sent"
           : "All";
+
+  const activeQuickFilterCount = [
+    activeStageTab !== "All",
+    tripKindFilter !== "all",
+    sourceFilter !== "All",
+  ].filter(Boolean).length;
+
+  const quickToggleLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (activeStageTab !== "All") {
+      parts.push(activeStageTab === "Proposal sent" ? "Proposal Sent" : activeStageTab);
+    }
+    if (tripKindFilter === "custom") parts.push("Custom");
+    if (tripKindFilter === "group") parts.push("Group Trips");
+    if (sourceFilter !== "All") parts.push(sourceFilter);
+    return parts.length > 0 ? parts.join(" · ") : "Quick Views";
+  }, [activeStageTab, sourceFilter, tripKindFilter]);
+
+  const quickToggleCount = activeQuickFilterCount > 0 ? filteredPipelineLeads.length : leads.length;
+
+  const clearQuickFilters = () => {
+    handleStageTabClick("All");
+    setTripKindFilter("all");
+    setSourceFilter("All");
+  };
 
   const selectedSet = useMemo(() => new Set(selectedLeadIds), [selectedLeadIds]);
   const allFilteredSelected =
@@ -563,30 +633,28 @@ export function LeadsModule({
               </button>
             </div>
 
-            {subTab === "pipeline" && (
-              <div className="leads-top-actions">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="dash-hero-btn-soft"
-                  onClick={onOpenImportLeads}
-                >
-                  <Upload size={14} />
-                  <span>Import</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="button-hero leads-hero-add"
-                  aria-label="New Lead"
-                  onClick={onOpenNewLead}
-                >
-                  <Plus size={14} />
-                  <span>Add Lead</span>
-                </Button>
-              </div>
-            )}
+            <div className="leads-top-actions">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="dash-hero-btn-soft"
+                onClick={onOpenImportLeads}
+              >
+                <Upload size={14} />
+                <span>Import</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="button-hero leads-hero-add"
+                aria-label="New Lead"
+                onClick={onOpenNewLead}
+              >
+                <Plus size={14} />
+                <span>Add Lead</span>
+              </Button>
+            </div>
           </div>
         </div>
       </section>
@@ -698,92 +766,41 @@ export function LeadsModule({
             </div>
           </button>
         </section>
-
-        {(leads.length > 0 || groupTrips.length > 0) && (
-          <div className="leads-source-strip" aria-label="Lead type and sources">
-            <div className="leads-kind-switch" role="group" aria-label="Filter by trip type">
-              <button
-                type="button"
-                className="leads-kind-chip"
-                data-active={tripKindFilter === "all"}
-                onClick={() => setTripKindFilter("all")}
-              >
-                All <span>{tripKindCounts.all}</span>
-              </button>
-              <button
-                type="button"
-                className="leads-kind-chip"
-                data-active={tripKindFilter === "custom"}
-                onClick={() => setTripKindFilter("custom")}
-              >
-                Custom <span>{tripKindCounts.custom}</span>
-              </button>
-              <button
-                type="button"
-                className="leads-kind-chip"
-                data-active={tripKindFilter === "group"}
-                onClick={() => setTripKindFilter("group")}
-              >
-                <Users size={12} /> Group Trips <span>{tripKindCounts.group}</span>
-              </button>
-            </div>
-            {sourceBreakdown.length > 0 && (
-              <>
-                <span className="leads-source-label">Sources:</span>
-                {sourceBreakdown.map((item) => (
-                  <button
-                    key={item.source}
-                    type="button"
-                    className="leads-source-chip"
-                    data-active={sourceFilter === item.source}
-                    onClick={() =>
-                      setSourceFilter((prev) => (prev === item.source ? "All" : item.source))
-                    }
-                  >
-                    {item.source} <span>{item.count}</span>
-                  </button>
-                ))}
-              </>
-            )}
-          </div>
-        )}
       </div>
 
       {subTab === "pipeline" ? (
         <>
-          {/* Streamlined Stage Tabs + Search + Filters + View Toggle */}
+          {/* Simplified Quick-Views Trigger + Search + Filters + View Toggle */}
           <div className="leads-toolbar leads-toolbar-unified">
-            <div className="leads-stage-tabs" role="group" aria-label="Stage quick filters">
-              {(
-                [
-                  { key: "All", label: "All", count: leads.length },
-                  { key: "New", label: "New", count: pipelineSummary.colCounts.New },
-                  {
-                    key: "Contacted",
-                    label: "Contacted",
-                    count: pipelineSummary.colCounts.Contacted,
-                  },
-                  {
-                    key: "Proposal sent",
-                    label: "Proposal Sent",
-                    count: pipelineSummary.colCounts["Proposal sent"],
-                  },
-                  { key: "Won", label: "Won", count: pipelineSummary.colCounts.Won },
-                  { key: "Lost", label: "Lost", count: pipelineSummary.colCounts.Lost },
-                ] as const
-              ).map((tab) => (
+            <div className="leads-toolbar-left">
+              <div className="leads-quick-anchor">
                 <button
-                  key={tab.key}
                   type="button"
-                  className="leads-stage-pill"
-                  data-stage={tab.key}
-                  data-active={activeStageTab === tab.key}
-                  onClick={() => handleStageTabClick(tab.key)}
+                  className="leads-all-trigger"
+                  aria-expanded={quickFiltersOpen}
+                  aria-label={`Quick view options: ${quickToggleLabel} (${quickToggleCount})`}
+                  data-open={quickFiltersOpen}
+                  data-active={quickFiltersOpen || activeQuickFilterCount > 0}
+                  onClick={() => setQuickFiltersOpen((prev) => !prev)}
                 >
-                  <span>{tab.label}</span>
-                  <b>{tab.count}</b>
+                  <Layers size={14} className="leads-all-trigger-icon" />
+                  <span className="leads-all-trigger-label">{quickToggleLabel}</span>
+                  <b className="leads-all-trigger-count">{quickToggleCount}</b>
+                  <ChevronDown size={14} className="leads-all-trigger-arrow" />
                 </button>
-              ))}
+              </div>
+
+              {activeQuickFilterCount > 0 && (
+                <button
+                  type="button"
+                  className="leads-quick-reset"
+                  aria-label="Reset quick filters"
+                  onClick={clearQuickFilters}
+                >
+                  <X size={12} />
+                  <span>Reset</span>
+                </button>
+              )}
             </div>
 
             <div className="leads-toolbar-right">
@@ -847,6 +864,144 @@ export function LeadsModule({
               </div>
             </div>
           </div>
+
+          {quickFiltersOpen && (
+            <div
+              className="leads-quick-strip"
+              role="region"
+              aria-label="Lead view options"
+            >
+              <div className="leads-qv-line">
+                <div className="leads-qv-group" role="group" aria-label="Stage quick filters">
+                  <span className="leads-qv-label">Stage</span>
+                  {(
+                    [
+                      { key: "All", label: "All", count: leads.length },
+                      { key: "New", label: "New", count: pipelineSummary.colCounts.New },
+                      {
+                        key: "Contacted",
+                        label: "Contacted",
+                        count: pipelineSummary.colCounts.Contacted,
+                      },
+                      {
+                        key: "Proposal sent",
+                        label: "Proposal Sent",
+                        count: pipelineSummary.colCounts["Proposal sent"],
+                      },
+                      { key: "Won", label: "Won", count: pipelineSummary.colCounts.Won },
+                      { key: "Lost", label: "Lost", count: pipelineSummary.colCounts.Lost },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      className="leads-qv-item"
+                      data-stage={tab.key}
+                      data-active={activeStageTab === tab.key}
+                      onClick={() => handleStageTabClick(tab.key)}
+                    >
+                      {tab.key !== "All" && (
+                        <i className="leads-qv-dot" data-stage={tab.key} aria-hidden="true" />
+                      )}
+                      <span>{tab.label}</span>
+                      <b>{tab.count}</b>
+                    </button>
+                  ))}
+                </div>
+
+                {(leads.length > 0 || groupTrips.length > 0) && (
+                  <>
+                    <span className="leads-qv-sep" aria-hidden="true" />
+                    <div className="leads-qv-group" role="group" aria-label="Filter by trip type">
+                      <span className="leads-qv-label">Type</span>
+                      <button
+                        type="button"
+                        className="leads-qv-item"
+                        data-active={tripKindFilter === "all"}
+                        onClick={() => setTripKindFilter("all")}
+                      >
+                        <span>All</span>
+                        <b>{tripKindCounts.all}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className="leads-qv-item"
+                        data-active={tripKindFilter === "custom"}
+                        onClick={() => setTripKindFilter("custom")}
+                      >
+                        <span>Custom</span>
+                        <b>{tripKindCounts.custom}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className="leads-qv-item"
+                        data-active={tripKindFilter === "group"}
+                        onClick={() => setTripKindFilter("group")}
+                      >
+                        <Users size={12} />
+                        <span>Group Trips</span>
+                        <b>{tripKindCounts.group}</b>
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {sourceBreakdown.length > 0 && (
+                  <>
+                    <span className="leads-qv-sep" aria-hidden="true" />
+                    <div className="leads-qv-group" role="group" aria-label="Filter by source">
+                      <span className="leads-qv-label">Sources</span>
+                      <button
+                        type="button"
+                        className="leads-qv-item"
+                        data-active={sourceFilter === "All"}
+                        onClick={() => setSourceFilter("All")}
+                      >
+                        <span>All</span>
+                        <b>{leads.length}</b>
+                      </button>
+                      {sourceBreakdown.map((item) => (
+                        <button
+                          key={item.source}
+                          type="button"
+                          className="leads-qv-item"
+                          data-active={sourceFilter === item.source}
+                          onClick={() =>
+                            setSourceFilter((prev) =>
+                              prev === item.source ? "All" : item.source,
+                            )
+                          }
+                        >
+                          <span>{item.source}</span>
+                          <b>{item.count}</b>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                <div className="leads-qv-line-end">
+                  {activeQuickFilterCount > 0 && (
+                    <button
+                      type="button"
+                      className="leads-qv-reset-link"
+                      onClick={clearQuickFilters}
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="leads-qv-close-btn"
+                    aria-label="Close quick views"
+                    onClick={() => setQuickFiltersOpen(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {filtersOpen && (
             <div className="leads-filter-drawer">
@@ -990,11 +1145,18 @@ export function LeadsModule({
                       if (dragOverColumn !== column.key) {
                         setDragOverColumn(column.key);
                       }
+                      if (dragOverCard) {
+                        setDragOverCard(null);
+                      }
                     }}
-                    onDragLeave={() => {
+                    onDragLeave={(event) => {
+                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        return;
+                      }
                       if (dragOverColumn === column.key) {
                         setDragOverColumn(null);
                       }
+                      setDragOverCard(null);
                     }}
                     onDrop={(event) => {
                       event.preventDefault();
@@ -1049,26 +1211,90 @@ export function LeadsModule({
                               data-column={column.key}
                               data-expanded={isCardExpanded}
                               data-dragging={draggingLeadId === lead.id}
+                              data-drop-position={
+                                dragOverCard?.leadId === lead.id ? dragOverCard.position : undefined
+                              }
                               draggable
                               onDragStart={(event) => {
                                 setDraggingLeadId(lead.id);
                                 event.dataTransfer.setData("text/plain", lead.id);
                                 event.dataTransfer.effectAllowed = "move";
                               }}
+                              onDragOver={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (dragOverColumn !== column.key) {
+                                  setDragOverColumn(column.key);
+                                }
+                                if (draggingLeadId === lead.id) {
+                                  if (dragOverCard) setDragOverCard(null);
+                                  return;
+                                }
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                let position: "before" | "after" = "after";
+                                if (rect.height > 0) {
+                                  position =
+                                    event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                                } else if (draggingLeadId) {
+                                  const draggedIdx = items.findIndex((i) => i.id === draggingLeadId);
+                                  const targetIdx = items.findIndex((i) => i.id === lead.id);
+                                  if (draggedIdx !== -1 && targetIdx !== -1) {
+                                    position = draggedIdx > targetIdx ? "before" : "after";
+                                  }
+                                }
+                                if (
+                                  dragOverCard?.leadId !== lead.id ||
+                                  dragOverCard?.position !== position
+                                ) {
+                                  setDragOverCard({ leadId: lead.id, position });
+                                }
+                              }}
+                              onDrop={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                const dataId = event.dataTransfer?.getData("text/plain");
+                                const draggedId = draggingLeadId || dataId || "";
+                                if (!draggedId || draggedId === lead.id) {
+                                  setDraggingLeadId(null);
+                                  setDragOverColumn(null);
+                                  setDragOverCard(null);
+                                  return;
+                                }
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                let position: "before" | "after" = "after";
+                                if (rect.height > 0) {
+                                  position =
+                                    event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                                } else {
+                                  const draggedIdx = items.findIndex((i) => i.id === draggedId);
+                                  const targetIdx = items.findIndex((i) => i.id === lead.id);
+                                  if (draggedIdx !== -1 && targetIdx !== -1) {
+                                    position = draggedIdx > targetIdx ? "before" : "after";
+                                  }
+                                }
+                                handleDropOnCard(column.key, lead.id, position, dataId);
+                              }}
                               onDragEnd={() => {
                                 setDraggingLeadId(null);
                                 setDragOverColumn(null);
+                                setDragOverCard(null);
                               }}
                             >
                               <div className="leads-card-top">
-                                <div className="leads-card-avatar" data-column={column.key}>
-                                  {getLeadInitials(lead.name)}
-                                </div>
                                 <div className="leads-card-identity">
                                   <div className="leads-card-name-row">
                                     <strong className="leads-card-name" title={lead.name}>
                                       {lead.name}
                                     </strong>
+                                  </div>
+                                  <div className="leads-card-trip-row">
+                                    <span
+                                      className="leads-card-subtitle"
+                                      title={`${lead.destination}${lead.nights ? ` · ${lead.nights}N` : ""}`}
+                                    >
+                                      {lead.destination}
+                                      {lead.nights ? ` · ${lead.nights}N` : ""}
+                                    </span>
                                     {lead.priority && (
                                       <span
                                         className="lead-priority-pill"
@@ -1078,88 +1304,71 @@ export function LeadsModule({
                                       </span>
                                     )}
                                   </div>
-                                  <div className="leads-card-trip-row">
-                                    <span className="leads-card-subtitle" title={lead.destination}>
-                                      {lead.destination}
-                                      {lead.nights ? ` · ${lead.nights}N` : ""} · {paxLabel}
-                                    </span>
+                                  <div className="leads-card-budget-row">
                                     <strong className="leads-card-budget">
                                       {formatCurrency(lead.budget)}
                                     </strong>
+                                    <span className="leads-card-pax">· {paxLabel}</span>
                                   </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  className="leads-card-icon-btn leads-card-expand-btn"
-                                  aria-expanded={isCardExpanded}
-                                  aria-label={`${isCardExpanded ? "Collapse" : "Expand"} details for ${lead.name}`}
-                                  title={isCardExpanded ? "Hide details" : "Show more details"}
-                                  onClick={() => onToggleExpandLead(lead.id)}
-                                >
-                                  {isCardExpanded ? (
-                                    <ChevronUp size={14} />
-                                  ) : (
-                                    <ChevronDown size={14} />
-                                  )}
-                                </button>
                               </div>
-
-                              {(callbackInfo.isOpen || lastLog) && (
-                                <div className="leads-card-status-strip">
-                                  {callbackInfo.isOpen && (
-                                    <div
-                                      className="leads-card-reminder"
-                                      data-urgency={
-                                        callbackInfo.isUnscheduled
-                                          ? "unscheduled"
-                                          : callbackInfo.urgency
-                                      }
-                                    >
-                                      <CalendarClock size={12} />
-                                      <span>{callbackInfo.reminderLabel}</span>
-                                    </div>
-                                  )}
-                                  {lastLog && (
-                                    <div className="leads-card-lastlog">
-                                      {followUpCount} log{followUpCount > 1 ? "s" : ""} · Last:{" "}
-                                      {lastLog.channel} ({lastLog.outcome})
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-
-                              <div className="leads-card-meta-row">
-                                <span className="leads-card-owner">
-                                  <span className="leads-card-owner-dot" aria-hidden="true">
-                                    {getLeadInitials(lead.assignedTo || lead.source)}
-                                  </span>
-                                  <span>
-                                    {lead.assignedTo ? `Owner: ${lead.assignedTo}` : "Unassigned"}
-                                  </span>
-                                </span>
-                                <span className="leads-card-source-tag">{lead.source}</span>
-                              </div>
-
-                              {isGroupLead && (
-                                <div className="leads-card-group-strip">
-                                  <span className="lead-group-badge">
-                                    <Users size={11} />
-                                    {linkedBatch
-                                      ? `${linkedBatch.id} · ${linkedBatch.title}`
-                                      : lead.groupTripId
-                                        ? lead.groupTripId
-                                        : "Group Trip"}
-                                  </span>
-                                  {lead.roomPreference && (
-                                    <span className="leads-card-room-tag">
-                                      {lead.roomPreference}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
 
                               {isCardExpanded && (
                                 <div className="leads-card-expanded">
+                                  {(callbackInfo.isOpen || lastLog) && (
+                                    <div className="leads-card-status-strip">
+                                      {callbackInfo.isOpen && (
+                                        <div
+                                          className="leads-card-reminder"
+                                          data-urgency={
+                                            callbackInfo.isUnscheduled
+                                              ? "unscheduled"
+                                              : callbackInfo.urgency
+                                          }
+                                        >
+                                          <CalendarClock size={12} />
+                                          <span>{callbackInfo.reminderLabel}</span>
+                                        </div>
+                                      )}
+                                      {lastLog && (
+                                        <div className="leads-card-lastlog">
+                                          {followUpCount} log{followUpCount > 1 ? "s" : ""} · Last:{" "}
+                                          {lastLog.channel} ({lastLog.outcome})
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  <div className="leads-card-meta-row">
+                                    <span className="leads-card-owner">
+                                      <span className="leads-card-owner-dot" aria-hidden="true">
+                                        {getLeadInitials(lead.assignedTo || lead.source)}
+                                      </span>
+                                      <span>
+                                        {lead.assignedTo ? `Owner: ${lead.assignedTo}` : "Unassigned"}
+                                      </span>
+                                    </span>
+                                    <span className="leads-card-source-tag">{lead.source}</span>
+                                  </div>
+
+                                  {isGroupLead && (
+                                    <div className="leads-card-group-strip">
+                                      <span className="lead-group-badge">
+                                        <Users size={11} />
+                                        {linkedBatch
+                                          ? `${linkedBatch.id} · ${linkedBatch.title}`
+                                          : lead.groupTripId
+                                            ? lead.groupTripId
+                                            : "Group Trip"}
+                                      </span>
+                                      {lead.roomPreference && (
+                                        <span className="leads-card-room-tag">
+                                          {lead.roomPreference}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+
                                   {lead.phone && (
                                     <a
                                       href={telUrl || "#"}
@@ -1269,15 +1478,17 @@ export function LeadsModule({
                                     </button>
                                   )}
                                   {callbackInfo.isOpen &&
-                                    (isGroupLead && onJoinGroupTripFromLead ? (
+                                    (isGroupLead ? (
                                       <button
                                         type="button"
                                         className="leads-card-confirm-btn"
                                         aria-label={`Join batch for lead ${lead.name}`}
                                         onClick={() =>
-                                          onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                          onJoinGroupTripFromLead
+                                            ? onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                            : onBookLead(lead)
                                         }
-                                        title="Add lead to group batch"
+                                        title="Move to Won & join group batch"
                                       >
                                         <Users size={12} />
                                         <span>Join Batch</span>
@@ -1288,7 +1499,7 @@ export function LeadsModule({
                                         className="leads-card-confirm-btn"
                                         aria-label={`Confirm and book lead ${lead.name}`}
                                         onClick={() => onBookLead(lead)}
-                                        title="Confirm & Book Trip"
+                                        title="Move to Won"
                                       >
                                         <CheckCircle2 size={12} />
                                         <span>Confirm</span>
@@ -1322,6 +1533,20 @@ export function LeadsModule({
                                       <span>Quote &amp; Reopen</span>
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    className="leads-card-icon-btn leads-card-expand-btn"
+                                    aria-expanded={isCardExpanded}
+                                    aria-label={`${isCardExpanded ? "Collapse" : "Expand"} details for ${lead.name}`}
+                                    title={isCardExpanded ? "Hide details" : "Show more details"}
+                                    onClick={() => onToggleExpandLead(lead.id)}
+                                  >
+                                    {isCardExpanded ? (
+                                      <ChevronUp size={14} />
+                                    ) : (
+                                      <ChevronDown size={14} />
+                                    )}
+                                  </button>
                                 </div>
                               </div>
                             </article>
@@ -1740,15 +1965,17 @@ export function LeadsModule({
                                     )}
                                     {lead.status !== "Won" &&
                                       lead.status !== "Lost" &&
-                                      (isGroupLead && onJoinGroupTripFromLead ? (
+                                      (isGroupLead ? (
                                         <Button
                                           className="row-action"
                                           variant="ghost"
                                           size="sm"
                                           onClick={() =>
-                                            onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                            onJoinGroupTripFromLead
+                                              ? onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                              : onBookLead(lead)
                                           }
-                                          title="Add lead to group batch"
+                                          title="Move to Won & join group batch"
                                         >
                                           Join Batch <Users size={13} />
                                         </Button>
@@ -1758,9 +1985,9 @@ export function LeadsModule({
                                           variant="ghost"
                                           size="sm"
                                           onClick={() => onBookLead(lead)}
-                                          title="Book this lead in 3 steps"
+                                          title="Move to Won"
                                         >
-                                          Book now <Plane size={13} />
+                                          Confirm <CheckCircle2 size={13} />
                                         </Button>
                                       ))}
                                     <Button
@@ -2131,12 +2358,16 @@ export function LeadsModule({
                         >
                           <CalendarClock size={13} /> Follow up
                         </Button>
-                        {isGroupLead && onJoinGroupTripFromLead ? (
+                        {isGroupLead ? (
                           <Button
                             type="button"
                             size="sm"
                             className="button-hero"
-                            onClick={() => onJoinGroupTripFromLead(lead, lead.groupTripId)}
+                            onClick={() =>
+                              onJoinGroupTripFromLead
+                                ? onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                : onBookLead(lead)
+                            }
                             aria-label={`Join batch for lead ${lead.name}`}
                           >
                             <Users size={13} /> Join Batch
@@ -2149,7 +2380,7 @@ export function LeadsModule({
                             onClick={() => onBookLead(lead)}
                             aria-label={`Confirm and book lead ${lead.name}`}
                           >
-                            <CheckCircle2 size={13} /> Confirm &amp; Book
+                            <CheckCircle2 size={13} /> Confirm
                           </Button>
                         )}
                       </div>

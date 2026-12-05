@@ -4,12 +4,15 @@ import type {
   Booking,
   BookingStatus,
   Customer,
+  GroupTrip,
   Lead,
   LeadStatus,
   Payment,
   PaymentMethod,
   Quote,
+  QuoteKind,
   QuoteStatus,
+  TravelPackage,
   TravellerMember,
 } from "@/lib/travel-data";
 import {
@@ -679,5 +682,70 @@ export function removePaymentForDeletedTransaction(params: {
     payments: nextPayments,
     bookings: nextBookings,
     customers: nextCustomers,
+  };
+}
+
+export type QuoteTypeMeta = {
+  kind: QuoteKind;
+  label: string;
+  referenceId?: string;
+};
+
+/**
+ * Classifies a quote as Group Trip, Package, or Custom Trip for clear UI badges
+ * across Quotes table, Customer Workflow cards, and Won modal.
+ */
+export function getQuoteTypeMeta(
+  quote: Pick<
+    Quote,
+    "quoteKind" | "groupTripId" | "packageId" | "tripTitle" | "notes" | "expenseBreakdown" | "vendorId"
+  >,
+  packages: Pick<TravelPackage, "id" | "title">[] = [],
+  groupTrips: Pick<GroupTrip, "id" | "title">[] = [],
+): QuoteTypeMeta {
+  const normalizedTitle = (quote.tripTitle ?? "").trim().toLowerCase();
+  const matchedGroup = quote.groupTripId
+    ? groupTrips.find((trip) => trip.id === quote.groupTripId)
+    : normalizedTitle
+      ? groupTrips.find((trip) => trip.title.trim().toLowerCase() === normalizedTitle)
+      : undefined;
+
+  if (
+    quote.quoteKind === "group" ||
+    Boolean(quote.groupTripId) ||
+    Boolean(matchedGroup) ||
+    /group batch/i.test(quote.notes ?? "")
+  ) {
+    const ref = quote.groupTripId || matchedGroup?.id;
+    return {
+      kind: "group",
+      label: "Group Trip",
+      ...(ref ? { referenceId: ref } : {}),
+    };
+  }
+
+  const matchedPkg = quote.packageId
+    ? packages.find((pkg) => pkg.id === quote.packageId)
+    : normalizedTitle
+      ? packages.find((pkg) => pkg.title.trim().toLowerCase() === normalizedTitle)
+      : undefined;
+
+  if (
+    quote.quoteKind === "package" ||
+    Boolean(quote.packageId) ||
+    Boolean(matchedPkg) ||
+    /quoted from package/i.test(quote.notes ?? "")
+  ) {
+    const ref = quote.packageId || matchedPkg?.id;
+    return {
+      kind: "package",
+      label: "Package",
+      ...(ref ? { referenceId: ref } : {}),
+    };
+  }
+
+  return {
+    kind: "custom",
+    label: "Custom Trip",
   };
 }
