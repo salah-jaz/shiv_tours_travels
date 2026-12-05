@@ -624,18 +624,28 @@ describe("Customer Journey Workflow Bar on Edit pages", () => {
     fireEvent.click(within(deleteQuoteDialog).getByRole("button", { name: /Delete/i }));
     expect(within(viewPage).queryByText("Goa Weekend")).not.toBeInTheDocument();
 
-    // Convert remaining Goa Beach Villa quote to Trip -> confirm dialog -> creates booking and jumps to Booking tab
-    fireEvent.click(within(viewPage).getAllByRole("button", { name: /Convert to Trip/i })[0]!);
-    const convertDialog = screen.getByRole("dialog");
-    expect(within(convertDialog).getByText(/Convert Goa trip to booking\?/i)).toBeInTheDocument();
-    fireEvent.click(within(convertDialog).getByRole("button", { name: /Confirm & Book/i }));
-    expect(within(viewPage).getByText("SH-9001")).toBeInTheDocument();
-
     // Delete booking SH-9001 directly from Booking tab inside Lead View
+    fireEvent.click(within(viewWorkflow).getByRole("button", { name: /Booking/i }));
+    expect(within(viewPage).getByText("SH-9001")).toBeInTheDocument();
     fireEvent.click(within(viewPage).getByRole("button", { name: "Delete booking SH-9001" }));
     const deleteBookingDialog = screen.getByRole("dialog");
     fireEvent.click(within(deleteBookingDialog).getByRole("button", { name: /Delete/i }));
     expect(within(viewPage).queryByText("SH-9001")).not.toBeInTheDocument();
+
+    // Convert remaining Goa Beach Villa quote to Trip -> opens pre-filled Book a Trip form (does NOT auto-create booking)
+    fireEvent.click(within(viewWorkflow).getByRole("button", { name: /Quote/i }));
+    fireEvent.click(within(viewPage).getAllByRole("button", { name: /Convert to Trip/i })[0]!);
+    const bookWizard = screen.getByRole("region", { name: "Book a Trip" });
+    expect(within(bookWizard).getByText(/Goa Beach Villa/i)).toBeInTheDocument();
+    fireEvent.click(within(bookWizard).getByRole("button", { name: /Next/i }));
+    expect(within(bookWizard).getByLabelText("Destination")).toHaveValue("Goa");
+    expect(within(bookWizard).getByLabelText(/Total trip price/i)).toHaveValue(72000);
+    fireEvent.click(within(bookWizard).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(bookWizard).getByRole("button", { name: /Confirm Booking/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Book a Trip" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Other Guest")).toBeInTheDocument();
   }, 30000);
 
   it("renders Booking and Lead tabs as structured summary cards (without form-like view-detail-grid) in Bookings View and Edit", async () => {
@@ -912,6 +922,14 @@ describe("Customer Journey Workflow Bar on Edit pages", () => {
     expect(within(batch1Section).getByText("Bali 4-Star Option")).toBeInTheDocument();
     expect(within(batch1Section).getByText("Bali Luxury Resort")).toBeInTheDocument();
 
+    // Batch switcher header shows total trip batches and supports Collapse All / Expand All
+    expect(within(recordPage).getByText("2 Trip Batches")).toBeInTheDocument();
+    fireEvent.click(within(recordPage).getByRole("button", { name: /Collapse All/i }));
+    expect(within(batch2Section).queryByText("Dubai City & Desert")).not.toBeInTheDocument();
+    fireEvent.click(within(recordPage).getByRole("button", { name: /Expand All/i }));
+    expect(within(batch2Section).getByText("Dubai City & Desert")).toBeInTheDocument();
+    expect(within(batch1Section).getByText("Bali Pool Villa Final")).toBeInTheDocument();
+
     // Quotes listing page also supports Batch view toggle
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     fireEvent.click(screen.getByRole("button", { name: "Batch view" }));
@@ -921,5 +939,15 @@ describe("Customer Journey Workflow Bar on Edit pages", () => {
     expect(
       screen.getByRole("region", { name: "Mohamed Irfan Batch #1" }),
     ).toBeInTheDocument();
+
+    // Viewing a lead when the customer has 2 leads immediately shows BOTH Lead #1 and Lead #2 clearly
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    const irfanViewBtns = screen.getAllByRole("button", { name: "View lead Mohamed Irfan" });
+    fireEvent.click(irfanViewBtns[0]!);
+    const multiLeadPage = screen.getByRole("region", { name: "Record Details" });
+    expect(within(multiLeadPage).getByText(/Lead #1 of 2/i)).toBeInTheDocument();
+    expect(within(multiLeadPage).getByText(/Lead #2 of 2/i)).toBeInTheDocument();
+    expect(within(multiLeadPage).getByRole("button", { name: /Lead #1 · LD-501/i })).toBeInTheDocument();
+    expect(within(multiLeadPage).getByRole("button", { name: /Lead #2 · LD-502/i })).toBeInTheDocument();
   }, 20000);
 });

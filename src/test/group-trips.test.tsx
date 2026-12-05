@@ -576,22 +576,28 @@ describe("group trip lead management", () => {
     expect(await screen.findByText("Private Client")).toBeInTheDocument();
     expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: /Quick view options/i }));
     fireEvent.click(screen.getByRole("button", { name: /Group Trips 1/i }));
     expect(screen.queryByText("Private Client")).not.toBeInTheDocument();
     expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
 
-    // Join Batch directly from the group lead card
+    // Join Batch directly from the group lead card -> opens Move to Won modal -> create quote -> Convert to Trip opens pre-filled Book a Trip
     fireEvent.click(screen.getByRole("button", { name: /Join batch for lead Nawas Group Lead/i }));
-    const joinPage = await screen.findByRole("region", { name: "Join Strangers Trip" });
-    expect(within(joinPage).getByLabelText("Traveller Name")).toHaveValue("Nawas Group Lead");
-    expect(within(joinPage).getByLabelText("Room Preference")).toHaveValue("Triple Sharing");
-
-    fireEvent.click(within(joinPage).getByRole("button", { name: /Add to Batch/i }));
+    const wonDialog = await screen.findByRole("dialog");
+    expect(within(wonDialog).getByText(/Book Trip for Nawas Group Lead/i)).toBeInTheDocument();
+    fireEvent.click(within(wonDialog).getByRole("button", { name: /Send Quote/i }));
+    fireEvent.click(within(wonDialog).getByRole("button", { name: /Convert to Trip/i }));
 
     await waitFor(() => {
-      expect(
-        screen.queryByRole("region", { name: "Join Strangers Trip" }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    const bookWizard = await screen.findByRole("region", { name: "Book a Trip" });
+    fireEvent.click(within(bookWizard).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(bookWizard).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(bookWizard).getByRole("button", { name: /Confirm Booking/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Book a Trip" })).not.toBeInTheDocument();
     });
 
     // Verify Group Trips batch updated with 2 seats & booking synced
@@ -661,15 +667,23 @@ describe("group trip lead management", () => {
     });
 
     expect(await screen.findByText("Ramesh Batch Client")).toBeInTheDocument();
-    expect(screen.getByText(/Group GT-726 · Triple Sharing/i)).toBeInTheDocument();
+    expect(screen.getByText(/Group Trip · GT-726/i)).toBeInTheDocument();
+    expect(screen.getByText("Triple Sharing")).toBeInTheDocument();
 
-    // Convert quote to booking and verify auto-join into GT-726
+    // Convert quote opens pre-filled Booking form -> Confirm Booking auto-joins GT-726
     fireEvent.click(screen.getByRole("button", { name: /Convert to Trip/i }));
-    const confirmDialog = await screen.findByRole("dialog");
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: /Confirm & Book/i }));
+    const rameshBook = await screen.findByRole("region", { name: "Book a Trip" });
+    fireEvent.change(within(rameshBook).getByLabelText("Phone"), {
+      target: { value: "+91 98400 72600" },
+    });
+    fireEvent.click(within(rameshBook).getByRole("button", { name: /Next/i }));
+    expect(within(rameshBook).getByLabelText("Destination")).toHaveValue("Kashmir");
+    expect(within(rameshBook).getByLabelText(/Total trip price/i)).toHaveValue(75000);
+    fireEvent.click(within(rameshBook).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(rameshBook).getByRole("button", { name: /Confirm Booking/i }));
 
     await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Book a Trip" })).not.toBeInTheDocument();
     });
 
     fireEvent.click(within(nav).getByRole("button", { name: "Group Trips" }));
@@ -798,12 +812,14 @@ describe("group trip lead management", () => {
       ),
     ).toBeInTheDocument();
 
-    // Convert quote -> Won + joins batch -> delete booking -> reverts to Proposal sent & clears batch member
+    // Convert quote -> opens pre-filled Book a Trip form -> Confirm Booking joins batch -> delete booking -> reverts to Proposal sent & clears batch member
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     fireEvent.click(screen.getByRole("button", { name: /Convert to Trip/i }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Confirm & Book/i }));
+    const anithaBook = await screen.findByRole("region", { name: "Book a Trip" });
+    fireEvent.click(within(anithaBook).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(anithaBook).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(anithaBook).getByRole("button", { name: /Confirm Booking/i }));
 
-    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
     const bookingDeleteBtn = await screen.findByRole("button", { name: /Delete booking SH-/i });
     fireEvent.click(bookingDeleteBtn);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));

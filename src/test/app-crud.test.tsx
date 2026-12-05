@@ -589,6 +589,8 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
       expect(screen.queryByRole("region", { name: "New lead" })).not.toBeInTheDocument();
     });
     expect(screen.getByText("Karthik Raja")).toBeInTheDocument();
+    expect(screen.queryByText("Owner: Irfan")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand details for Karthik Raja" }));
     expect(screen.getByText("Owner: Irfan")).toBeInTheDocument();
 
     // 2. Log a follow-up for the lead
