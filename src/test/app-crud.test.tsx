@@ -975,4 +975,31 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(within(updatedViewPage).getByText(/Old Goa Heritage/)).toBeInTheDocument();
     expect(within(updatedViewPage).queryByText("Early flight arrival")).not.toBeInTheDocument();
   }, 25000);
+
+  it("prints a structured booking confirmation and payment statement from Bookings", async () => {
+    const printSpy = vi.fn();
+    Object.defineProperty(window, "print", {
+      writable: true,
+      value: printSpy,
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Print booking SH-1001" }));
+
+    await waitFor(() => {
+      const sheet = screen.getByRole("region", { name: "Printable booking SH-1001" });
+      expect(sheet).toBeInTheDocument();
+      expect(within(sheet).getAllByText("Asiq Rahman").length).toBeGreaterThanOrEqual(1);
+      expect(within(sheet).getByText("PY-1001")).toBeInTheDocument();
+      expect(within(sheet).getByText(/Payment Receipts & Settlement/i)).toBeInTheDocument();
+      expect(printSpy).toHaveBeenCalled();
+    });
+  }, 15000);
 });

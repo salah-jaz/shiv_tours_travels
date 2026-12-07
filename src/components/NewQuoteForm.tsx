@@ -78,13 +78,16 @@ type NewQuoteFormProps = {
   defaultTravelDate: string;
   initialPackageId?: string | undefined;
   initialGroupTripId?: string | undefined;
+  initialQuoteMode?: "package" | "group" | undefined;
   initialLeadId?: string | undefined;
-  initialCustomer?: {
-    id?: string | undefined;
-    name: string;
-    email?: string | undefined;
-    phone?: string | undefined;
-  } | undefined;
+  initialCustomer?:
+    | {
+        id?: string | undefined;
+        name: string;
+        email?: string | undefined;
+        phone?: string | undefined;
+      }
+    | undefined;
   initialTravelDate?: string | undefined;
   moveLeadOnSend?: boolean | undefined;
   onSaveQuote: (payload: NewPackageQuotePayload) => void;
@@ -104,6 +107,7 @@ export function NewQuoteForm({
   defaultTravelDate,
   initialPackageId,
   initialGroupTripId,
+  initialQuoteMode,
   initialLeadId,
   initialCustomer,
   initialTravelDate,
@@ -140,8 +144,8 @@ export function NewQuoteForm({
     ? packagePriceMultiplier(initialPackage.pricingBasis, initialPax)
     : 1;
 
-  const [quoteMode, setQuoteMode] = useState<"package" | "group">(() =>
-    initialGroupTrip ? "group" : "package",
+  const [quoteMode, setQuoteMode] = useState<"package" | "group">(
+    () => initialQuoteMode ?? (initialGroupTrip ? "group" : "package"),
   );
   const [groupTripId, setGroupTripId] = useState(initialGroupTrip?.id ?? "");
   const [roomPreference, setRoomPreference] = useState<RoomPreference>(
@@ -200,7 +204,7 @@ export function NewQuoteForm({
   const [showContactFields, setShowContactFields] = useState(() =>
     Boolean(
       (initialLead && (initialLead.email?.trim() || initialLead.phone?.trim())) ||
-        (initialCustomer && (initialCustomer.email?.trim() || initialCustomer.phone?.trim())),
+      (initialCustomer && (initialCustomer.email?.trim() || initialCustomer.phone?.trim())),
     ),
   );
 
@@ -268,7 +272,8 @@ export function NewQuoteForm({
     const nextPax = Math.max(1, Number(nextRaw) || 1);
     if (quoteMode === "group") {
       const rate =
-        Number(pricePerPerson) || (activeGroupTrip ? Math.round(activeGroupTrip.pricePerPerson) : 0);
+        Number(pricePerPerson) ||
+        (activeGroupTrip ? Math.round(activeGroupTrip.pricePerPerson) : 0);
       if (rate > 0) {
         setSellingPrice(String(Math.round(rate * nextPax)));
       }
@@ -532,8 +537,9 @@ export function NewQuoteForm({
                         <span>
                           <strong>{trip.title}</strong>
                           <span className="person-subline">
-                            {trip.id} · {trip.destination} · {formatGroupDateShort(trip.departureDate)} ·{" "}
-                            {stats.availableSeats}/{stats.totalSeats} seats
+                            {trip.id} · {trip.destination} ·{" "}
+                            {formatGroupDateShort(trip.departureDate)} · {stats.availableSeats}/
+                            {stats.totalSeats} seats
                           </span>
                           <span className="wizard-package-price">
                             {formatCurrency(trip.pricePerPerson)} / seat
@@ -614,7 +620,8 @@ export function NewQuoteForm({
                 </div>
               ) : (
                 <div className="empty-state">
-                  No packages in catalogue yet. Switch to Custom Trip Builder or enter details below.
+                  No packages in catalogue yet. Switch to Custom Trip Builder or enter details
+                  below.
                 </div>
               )}
             </section>
@@ -849,7 +856,9 @@ export function NewQuoteForm({
               {quoteMode === "group" && (
                 <>
                   <div className="quote-margin-row">
-                    <span>Per Seat ({paxCount} {paxCount === 1 ? "seat" : "seats"})</span>
+                    <span>
+                      Per Seat ({paxCount} {paxCount === 1 ? "seat" : "seats"})
+                    </span>
                     <strong>{formatCurrency(numericPerPerson)}</strong>
                   </div>
                   {numericToken > 0 && (

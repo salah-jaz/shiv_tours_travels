@@ -12,6 +12,7 @@ import {
   Layers,
   Mail,
   MapPin,
+  MessageCircle,
   HandCoins,
   Pencil,
   Plane,
@@ -30,10 +31,7 @@ import { useState, type ReactNode } from "react";
 
 import { LeadDetailCard } from "@/components/RecordDetailCards";
 import { Button } from "@/components/ui/button";
-import {
-  countCustomerDocuments,
-  getBookingDocsProgress,
-} from "@/lib/customer-documents";
+import { countCustomerDocuments, getBookingDocsProgress } from "@/lib/customer-documents";
 import type { CustomerJourneyData, JourneyStep, TripBatch } from "@/lib/customer-journey";
 import type {
   Booking,
@@ -63,6 +61,7 @@ type CustomerJourneyPanelProps = {
   onBookLead: (lead: Lead) => void;
   onEditQuote: (quote: Quote) => void;
   onPrintQuote?: (quote: Quote) => void;
+  onShareQuoteWhatsApp?: (quote: Quote) => void;
   onAcceptQuote: (quote: Quote) => void;
   onChangeQuoteStatus: (quote: Quote, status: QuoteStatus) => void;
   onDeleteQuote: (quote: Quote) => void;
@@ -72,6 +71,7 @@ type CustomerJourneyPanelProps = {
   onCreateCustomerVault: (journey: CustomerJourneyData) => void;
   onBookForCustomer: (journey: CustomerJourneyData) => void;
   onEditBooking: (booking: Booking) => void;
+  onPrintBooking?: (booking: Booking) => void;
   onDeleteBooking: (booking: Booking) => void;
   onOpenBookingVault: (booking: Booking) => void;
   onOpenPayment: (booking: Booking, payment?: Payment) => void;
@@ -92,6 +92,7 @@ export function CustomerJourneyPanel({
   onBookLead,
   onEditQuote,
   onPrintQuote,
+  onShareQuoteWhatsApp,
   onAcceptQuote,
   onChangeQuoteStatus,
   onDeleteQuote,
@@ -101,6 +102,7 @@ export function CustomerJourneyPanel({
   onCreateCustomerVault,
   onBookForCustomer,
   onEditBooking,
+  onPrintBooking,
   onDeleteBooking,
   onOpenBookingVault,
   onOpenPayment,
@@ -190,17 +192,17 @@ export function CustomerJourneyPanel({
               Leads for {journey.customerName} ({journey.leads.length})
             </h2>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onNewLeadForCustomer(journey)}
-          >
+          <Button type="button" variant="outline" onClick={() => onNewLeadForCustomer(journey)}>
             <Plus size={14} /> New Lead
           </Button>
         </div>
 
         {orderedLeads.length > 1 && (
-          <div className="journey-batch-switcher" role="group" aria-label="Switch between customer leads">
+          <div
+            className="journey-batch-switcher"
+            role="group"
+            aria-label="Switch between customer leads"
+          >
             <div className="journey-batch-switcher-head">
               <span className="journey-batch-switcher-title">
                 <Layers size={14} /> {orderedLeads.length} Lead Enquiries
@@ -218,7 +220,9 @@ export function CustomerJourneyPanel({
                   <span className="journey-batch-switch-num">All Leads</span>
                   <span className="journey-batch-switch-count">{orderedLeads.length}</span>
                 </div>
-                <strong className="journey-batch-switch-dest">Show all {orderedLeads.length} leads</strong>
+                <strong className="journey-batch-switch-dest">
+                  Show all {orderedLeads.length} leads
+                </strong>
                 <span className="journey-batch-switch-meta">
                   Compare every inquiry side by side
                 </span>
@@ -295,9 +299,7 @@ export function CustomerJourneyPanel({
                           ? `Lead #${leadNumber} of ${orderedLeads.length}`
                           : `Batch #${batch?.batchNumber ?? 1}`}
                       </span>
-                      {orderedLeads.length > 1 && (
-                        <span className="booking-code">{lead.id}</span>
-                      )}
+                      {orderedLeads.length > 1 && <span className="booking-code">{lead.id}</span>}
                       {batch && (
                         <span className="journey-batch-strip-meta">
                           {orderedLeads.length > 1 ? `Batch #${batch.batchNumber} · ` : ""}
@@ -311,10 +313,7 @@ export function CustomerJourneyPanel({
                         <span className="journey-lead-current-pill">Current</span>
                       )}
                       {batch && (
-                        <span
-                          className="journey-batch-status"
-                          data-status={batch.status}
-                        >
+                        <span className="journey-batch-status" data-status={batch.status}>
                           {batch.status}
                         </span>
                       )}
@@ -420,9 +419,9 @@ export function CustomerJourneyPanel({
       const isFrontPinned = Boolean(frontPinnedCardIds[cardKey]);
       const isUnchosenAfterBooking = Boolean(
         batch.acceptedQuote &&
-          quote.id !== batch.acceptedQuote.id &&
-          quote.status !== "Accepted" &&
-          quote.status !== "Declined",
+        quote.id !== batch.acceptedQuote.id &&
+        quote.status !== "Accepted" &&
+        quote.status !== "Declined",
       );
       const canConvert =
         quote.status !== "Accepted" && quote.status !== "Declined" && !batch.isEnded;
@@ -484,9 +483,7 @@ export function CustomerJourneyPanel({
               <div className="quote-card-price-panel">
                 <div>
                   <span className="price-caption">Selling Price</span>
-                  <strong className="quote-card-price">
-                    {formatCurrency(quote.sellingPrice)}
-                  </strong>
+                  <strong className="quote-card-price">{formatCurrency(quote.sellingPrice)}</strong>
                 </div>
                 <div className="quote-card-margin-box">
                   <span className="price-caption">Cost / Margin</span>
@@ -541,6 +538,19 @@ export function CustomerJourneyPanel({
                       <Printer size={13} /> Print
                     </Button>
                   )}
+                  {onShareQuoteWhatsApp && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="icon-action-whatsapp"
+                      aria-label={`Share quote ${quote.id} on WhatsApp`}
+                      title={`Share ${quote.id} on WhatsApp`}
+                      onClick={() => onShareQuoteWhatsApp(quote)}
+                    >
+                      <MessageCircle size={13} /> WhatsApp
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -593,9 +603,7 @@ export function CustomerJourneyPanel({
                 </div>
                 <div className="quote-back-item quote-back-notes">
                   <span className="price-caption">Notes</span>
-                  <p className="muted-copy">
-                    {quote.notes || "No proposal remarks added."}
-                  </p>
+                  <p className="muted-copy">{quote.notes || "No proposal remarks added."}</p>
                 </div>
               </div>
 
@@ -660,6 +668,19 @@ export function CustomerJourneyPanel({
                       <Printer size={13} /> Print
                     </Button>
                   )}
+                  {onShareQuoteWhatsApp && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="icon-action-whatsapp"
+                      aria-label={`Share quote ${quote.id} on WhatsApp`}
+                      title={`Share ${quote.id} on WhatsApp`}
+                      onClick={() => onShareQuoteWhatsApp(quote)}
+                    >
+                      <MessageCircle size={13} /> WhatsApp
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -693,7 +714,8 @@ export function CustomerJourneyPanel({
             className="button-hero"
             onClick={() => onNewQuoteForCustomer(journey)}
           >
-            <Plus size={14} /> {hasOpenLead || journey.leads.length === 0 ? "New Quote" : "New Trip Quote"}
+            <Plus size={14} />{" "}
+            {hasOpenLead || journey.leads.length === 0 ? "New Quote" : "New Trip Quote"}
           </Button>
         </div>
 
@@ -713,9 +735,7 @@ export function CustomerJourneyPanel({
             </div>
             <div className="metric-item">
               <span className="metric-label">Total Quoted</span>
-              <strong className="metric-value">
-                {formatCurrency(journey.totalQuotedValue)}
-              </strong>
+              <strong className="metric-value">{formatCurrency(journey.totalQuotedValue)}</strong>
             </div>
             <div className="metric-item">
               <span className="metric-label">Estimated Margin</span>
@@ -763,7 +783,9 @@ export function CustomerJourneyPanel({
                   <span className="journey-batch-switch-num">All Batches</span>
                   <span className="journey-batch-switch-count">{quoteBatches.length}</span>
                 </div>
-                <strong className="journey-batch-switch-dest">All {quoteBatches.length} trips</strong>
+                <strong className="journey-batch-switch-dest">
+                  All {quoteBatches.length} trips
+                </strong>
                 <span className="journey-batch-switch-meta">
                   {journey.quotes.length} total quotes
                 </span>
@@ -918,12 +940,13 @@ export function CustomerJourneyPanel({
   if (step === "client") {
     const customer = journey.customer;
     const stats = customer ? countCustomerDocuments(customer) : { memberCount: 0, docCount: 0 };
-    const fallbackInitials = journey.customerName
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() ?? "")
-      .join("") || "CL";
+    const fallbackInitials =
+      journey.customerName
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? "")
+        .join("") || "CL";
     const requiredDocs = customer?.requiredDocs ?? [];
     const members = customer?.members ?? [];
     const uploadedDocLabels = new Set(
@@ -946,11 +969,7 @@ export function CustomerJourneyPanel({
             </h2>
           </div>
           <div className="journey-record-actions">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onBookForCustomer(journey)}
-            >
+            <Button type="button" variant="outline" onClick={() => onBookForCustomer(journey)}>
               <Plus size={14} /> Book a Trip
             </Button>
             {customer ? (
@@ -1013,8 +1032,8 @@ export function CustomerJourneyPanel({
               </Button>
             </div>
             <p className="muted-copy client-unlinked-note">
-              Contact details are synced from the enquiry. Save the profile to store family
-              members, passport/ID documents, and reuse across bookings.
+              Contact details are synced from the enquiry. Save the profile to store family members,
+              passport/ID documents, and reuse across bookings.
             </p>
           </div>
         ) : (
@@ -1133,11 +1152,7 @@ export function CustomerJourneyPanel({
                     {requiredDocs.map((docName) => {
                       const isReady = uploadedDocLabels.has(docName.trim().toLowerCase());
                       return (
-                        <div
-                          key={docName}
-                          className="client-req-doc-chip"
-                          data-ready={isReady}
-                        >
+                        <div key={docName} className="client-req-doc-chip" data-ready={isReady}>
                           <span className="client-req-doc-check" aria-hidden="true">
                             <Check size={12} />
                           </span>
@@ -1171,12 +1186,13 @@ export function CustomerJourneyPanel({
                 ) : (
                   <div className="client-members-grid">
                     {members.map((member) => {
-                      const memberInitials = member.name
-                        .trim()
-                        .split(/\s+/)
-                        .slice(0, 2)
-                        .map((part) => part[0]?.toUpperCase() ?? "")
-                        .join("") || "TM";
+                      const memberInitials =
+                        member.name
+                          .trim()
+                          .split(/\s+/)
+                          .slice(0, 2)
+                          .map((part) => part[0]?.toUpperCase() ?? "")
+                          .join("") || "TM";
                       return (
                         <div className="client-member-card" key={member.id}>
                           <div className="client-member-top">
@@ -1250,11 +1266,7 @@ export function CustomerJourneyPanel({
             Bookings for {journey.customerName} ({journey.bookings.length})
           </h2>
         </div>
-        <Button
-          type="button"
-          className="button-hero"
-          onClick={() => onBookForCustomer(journey)}
-        >
+        <Button type="button" className="button-hero" onClick={() => onBookForCustomer(journey)}>
           <Plus size={14} /> Book a Trip
         </Button>
       </div>
@@ -1269,9 +1281,7 @@ export function CustomerJourneyPanel({
           </div>
           <div className="metric-item">
             <span className="metric-label">Contract Value</span>
-            <strong className="metric-value">
-              {formatCurrency(journey.totalBookedValue)}
-            </strong>
+            <strong className="metric-value">{formatCurrency(journey.totalBookedValue)}</strong>
           </div>
           <div className="metric-item">
             <span className="metric-label">Paid</span>
@@ -1286,14 +1296,8 @@ export function CustomerJourneyPanel({
 
       {journey.bookings.length === 0 ? (
         <div className="journey-empty-card">
-          <p className="muted-copy">
-            No bookings confirmed for {journey.customerName} yet.
-          </p>
-          <Button
-            type="button"
-            className="button-hero"
-            onClick={() => onBookForCustomer(journey)}
-          >
+          <p className="muted-copy">No bookings confirmed for {journey.customerName} yet.</p>
+          <Button type="button" className="button-hero" onClick={() => onBookForCustomer(journey)}>
             <Plus size={14} /> Book a Trip for {journey.customerName}
           </Button>
         </div>
@@ -1303,10 +1307,7 @@ export function CustomerJourneyPanel({
             const cardKey = `booking-${booking.id}`;
             const remaining = Math.max(booking.amount - booking.paid, 0);
             const bookingPayments = paymentsForBooking(journey.payments, booking.id);
-            const docsProgress = getBookingDocsProgress(
-              booking,
-              journey.customer ?? undefined,
-            );
+            const docsProgress = getBookingDocsProgress(booking, journey.customer ?? undefined);
             const linkedQuote = booking.quoteId
               ? journey.quotes.find((q) => q.id === booking.quoteId)
               : undefined;
@@ -1401,6 +1402,17 @@ export function CustomerJourneyPanel({
                         >
                           <FileText size={13} /> Docs &amp; Pax
                         </Button>
+                        {onPrintBooking && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Print booking ${booking.id}`}
+                            onClick={() => onPrintBooking(booking)}
+                          >
+                            <Printer size={13} /> Print
+                          </Button>
+                        )}
                         {canRecordPay && (
                           <Button
                             type="button"
@@ -1478,7 +1490,8 @@ export function CustomerJourneyPanel({
                           {bookingPayments.map((payment) => (
                             <div className="booking-back-payment-row" key={payment.id}>
                               <span className="booking-back-payment-meta">
-                                <strong>{payment.id}</strong> · {payment.paidAt} · {payment.method} ·{" "}
+                                <strong>{payment.id}</strong> · {payment.paidAt} · {payment.method}{" "}
+                                ·{" "}
                                 {payment.accountId
                                   ? (accountNameById[payment.accountId] ?? "Account")
                                   : "Unlinked"}
@@ -1514,6 +1527,17 @@ export function CustomerJourneyPanel({
                         >
                           <FileText size={13} /> Docs &amp; Pax
                         </Button>
+                        {onPrintBooking && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Print booking ${booking.id}`}
+                            onClick={() => onPrintBooking(booking)}
+                          >
+                            <Printer size={13} /> Print
+                          </Button>
+                        )}
                         {canRecordPay && (
                           <Button
                             type="button"

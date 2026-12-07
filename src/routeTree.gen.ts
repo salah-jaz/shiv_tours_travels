@@ -24,6 +24,7 @@ import { Route as StrangersTripsRouteImport } from './routes/strangers-trips'
 import { Route as TripBuilderRouteImport } from './routes/trip-builder'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as VendorsRouteImport } from './routes/vendors'
+import { Route as QQuoteIdRouteImport } from './routes/q/$quoteId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -100,6 +101,11 @@ const VendorsRoute = VendorsRouteImport.update({
   path: '/vendors',
   getParentRoute: () => rootRouteImport,
 } as any)
+const QQuoteIdRoute = QQuoteIdRouteImport.update({
+  id: '/q/$quoteId',
+  path: '/q/$quoteId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/trip-builder': typeof TripBuilderRoute
   '/users': typeof UsersRoute
   '/vendors': typeof VendorsRoute
+  '/q/$quoteId': typeof QQuoteIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -134,6 +141,7 @@ export interface FileRoutesByTo {
   '/trip-builder': typeof TripBuilderRoute
   '/users': typeof UsersRoute
   '/vendors': typeof VendorsRoute
+  '/q/$quoteId': typeof QQuoteIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -152,6 +160,7 @@ export interface FileRoutesById {
   '/trip-builder': typeof TripBuilderRoute
   '/users': typeof UsersRoute
   '/vendors': typeof VendorsRoute
+  '/q/$quoteId': typeof QQuoteIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -171,6 +180,7 @@ export interface FileRouteTypes {
     | '/trip-builder'
     | '/users'
     | '/vendors'
+    | '/q/$quoteId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -188,6 +198,7 @@ export interface FileRouteTypes {
     | '/trip-builder'
     | '/users'
     | '/vendors'
+    | '/q/$quoteId'
   id:
     | '__root__'
     | '/'
@@ -205,6 +216,7 @@ export interface FileRouteTypes {
     | '/trip-builder'
     | '/users'
     | '/vendors'
+    | '/q/$quoteId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -223,6 +235,7 @@ export interface RootRouteChildren {
   TripBuilderRoute: typeof TripBuilderRoute
   UsersRoute: typeof UsersRoute
   VendorsRoute: typeof VendorsRoute
+  QQuoteIdRoute: typeof QQuoteIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -332,6 +345,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VendorsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/q/$quoteId': {
+      id: '/q/$quoteId'
+      path: '/q/$quoteId'
+      fullPath: '/q/$quoteId'
+      preLoaderRoute: typeof QQuoteIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -351,6 +371,7 @@ const rootRouteChildren: RootRouteChildren = {
   TripBuilderRoute: TripBuilderRoute,
   UsersRoute: UsersRoute,
   VendorsRoute: VendorsRoute,
+  QQuoteIdRoute: QQuoteIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

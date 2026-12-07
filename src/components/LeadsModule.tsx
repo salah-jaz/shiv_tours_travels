@@ -14,6 +14,7 @@ import {
   List,
   Mail,
   MessageCircle,
+  Package,
   Pencil,
   Phone,
   Plane,
@@ -43,6 +44,7 @@ import {
   getLeadInitials,
   getPipelineColumn,
   isGroupTripLead,
+  isPackageLead,
   matchesCallbackRange,
   sortLeadsForCallbacks,
   type CallbackRangeKey,
@@ -53,7 +55,7 @@ import { formatCurrency } from "@/lib/travel-finance";
 
 export type LeadsSubTab = "pipeline" | "callbacks";
 export type LeadsViewMode = "board" | "list";
-export type LeadsTripKindFilter = "all" | "custom" | "group";
+export type LeadsTripKindFilter = "all" | "custom" | "package" | "group";
 type LeadsSortKey = "default" | "budget_desc" | "urgent" | "score_desc";
 
 type LeadsModuleProps = {
@@ -222,9 +224,9 @@ export function LeadsModule({
     leadId: string;
     position: "before" | "after";
   } | null>(null);
-  const [expandedColumns, setExpandedColumns] = useState<Partial<Record<PipelineColumnKey, boolean>>>(
-    {},
-  );
+  const [expandedColumns, setExpandedColumns] = useState<
+    Partial<Record<PipelineColumnKey, boolean>>
+  >({});
 
   const groupTripById = useMemo(
     () => new Map(groupTrips.map((trip) => [trip.id, trip])),
@@ -233,13 +235,19 @@ export function LeadsModule({
 
   const tripKindCounts = useMemo(() => {
     let group = 0;
+    let packageCount = 0;
     for (const lead of leads) {
-      if (isGroupTripLead(lead)) group += 1;
+      if (isGroupTripLead(lead)) {
+        group += 1;
+      } else if (isPackageLead(lead)) {
+        packageCount += 1;
+      }
     }
     return {
       all: leads.length,
+      package: packageCount,
       group,
-      custom: leads.length - group,
+      custom: leads.length - group - packageCount,
     };
   }, [leads]);
 
@@ -372,7 +380,11 @@ export function LeadsModule({
       const matchesSource = sourceFilter === "All" || lead.source === sourceFilter;
       const matchesTripKind =
         tripKindFilter === "all" ||
-        (tripKindFilter === "group" ? isGroupTripLead(lead) : !isGroupTripLead(lead));
+        (tripKindFilter === "group"
+          ? isGroupTripLead(lead)
+          : tripKindFilter === "package"
+            ? isPackageLead(lead)
+            : !isGroupTripLead(lead) && !isPackageLead(lead));
 
       return (
         matchesSearch &&
@@ -527,6 +539,7 @@ export function LeadsModule({
       parts.push(activeStageTab === "Proposal sent" ? "Proposal Sent" : activeStageTab);
     }
     if (tripKindFilter === "custom") parts.push("Custom");
+    if (tripKindFilter === "package") parts.push("Packages");
     if (tripKindFilter === "group") parts.push("Group Trips");
     if (sourceFilter !== "All") parts.push(sourceFilter);
     return parts.length > 0 ? parts.join(" · ") : "Quick Views";
@@ -866,54 +879,70 @@ export function LeadsModule({
           </div>
 
           {quickFiltersOpen && (
-            <div
-              className="leads-quick-strip"
-              role="region"
-              aria-label="Lead view options"
-            >
-              <div className="leads-qv-line">
-                <div className="leads-qv-group" role="group" aria-label="Stage quick filters">
+            <div className="leads-quick-strip" role="region" aria-label="Lead view options">
+              <div className="leads-qv-rows">
+                <div className="leads-qv-row">
                   <span className="leads-qv-label">Stage</span>
-                  {(
-                    [
-                      { key: "All", label: "All", count: leads.length },
-                      { key: "New", label: "New", count: pipelineSummary.colCounts.New },
-                      {
-                        key: "Contacted",
-                        label: "Contacted",
-                        count: pipelineSummary.colCounts.Contacted,
-                      },
-                      {
-                        key: "Proposal sent",
-                        label: "Proposal Sent",
-                        count: pipelineSummary.colCounts["Proposal sent"],
-                      },
-                      { key: "Won", label: "Won", count: pipelineSummary.colCounts.Won },
-                      { key: "Lost", label: "Lost", count: pipelineSummary.colCounts.Lost },
-                    ] as const
-                  ).map((tab) => (
+                  <div className="leads-qv-group" role="group" aria-label="Stage quick filters">
+                    {(
+                      [
+                        { key: "All", label: "All", count: leads.length },
+                        { key: "New", label: "New", count: pipelineSummary.colCounts.New },
+                        {
+                          key: "Contacted",
+                          label: "Contacted",
+                          count: pipelineSummary.colCounts.Contacted,
+                        },
+                        {
+                          key: "Proposal sent",
+                          label: "Proposal Sent",
+                          count: pipelineSummary.colCounts["Proposal sent"],
+                        },
+                        { key: "Won", label: "Won", count: pipelineSummary.colCounts.Won },
+                        { key: "Lost", label: "Lost", count: pipelineSummary.colCounts.Lost },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        className="leads-qv-item"
+                        data-stage={tab.key}
+                        data-active={activeStageTab === tab.key}
+                        onClick={() => handleStageTabClick(tab.key)}
+                      >
+                        {tab.key !== "All" && (
+                          <i className="leads-qv-dot" data-stage={tab.key} aria-hidden="true" />
+                        )}
+                        <span>{tab.label}</span>
+                        <b>{tab.count}</b>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="leads-qv-line-end">
+                    {activeQuickFilterCount > 0 && (
+                      <button
+                        type="button"
+                        className="leads-qv-reset-link"
+                        onClick={clearQuickFilters}
+                      >
+                        Reset
+                      </button>
+                    )}
                     <button
-                      key={tab.key}
                       type="button"
-                      className="leads-qv-item"
-                      data-stage={tab.key}
-                      data-active={activeStageTab === tab.key}
-                      onClick={() => handleStageTabClick(tab.key)}
+                      className="leads-qv-close-btn"
+                      aria-label="Close quick views"
+                      onClick={() => setQuickFiltersOpen(false)}
                     >
-                      {tab.key !== "All" && (
-                        <i className="leads-qv-dot" data-stage={tab.key} aria-hidden="true" />
-                      )}
-                      <span>{tab.label}</span>
-                      <b>{tab.count}</b>
+                      <X size={13} />
                     </button>
-                  ))}
+                  </div>
                 </div>
 
                 {(leads.length > 0 || groupTrips.length > 0) && (
-                  <>
-                    <span className="leads-qv-sep" aria-hidden="true" />
+                  <div className="leads-qv-row">
+                    <span className="leads-qv-label">Type</span>
                     <div className="leads-qv-group" role="group" aria-label="Filter by trip type">
-                      <span className="leads-qv-label">Type</span>
                       <button
                         type="button"
                         className="leads-qv-item"
@@ -935,6 +964,16 @@ export function LeadsModule({
                       <button
                         type="button"
                         className="leads-qv-item"
+                        data-active={tripKindFilter === "package"}
+                        onClick={() => setTripKindFilter("package")}
+                      >
+                        <Package size={12} />
+                        <span>Packages</span>
+                        <b>{tripKindCounts.package}</b>
+                      </button>
+                      <button
+                        type="button"
+                        className="leads-qv-item"
                         data-active={tripKindFilter === "group"}
                         onClick={() => setTripKindFilter("group")}
                       >
@@ -943,14 +982,13 @@ export function LeadsModule({
                         <b>{tripKindCounts.group}</b>
                       </button>
                     </div>
-                  </>
+                  </div>
                 )}
 
                 {sourceBreakdown.length > 0 && (
-                  <>
-                    <span className="leads-qv-sep" aria-hidden="true" />
+                  <div className="leads-qv-row">
+                    <span className="leads-qv-label">Sources</span>
                     <div className="leads-qv-group" role="group" aria-label="Filter by source">
-                      <span className="leads-qv-label">Sources</span>
                       <button
                         type="button"
                         className="leads-qv-item"
@@ -967,9 +1005,7 @@ export function LeadsModule({
                           className="leads-qv-item"
                           data-active={sourceFilter === item.source}
                           onClick={() =>
-                            setSourceFilter((prev) =>
-                              prev === item.source ? "All" : item.source,
-                            )
+                            setSourceFilter((prev) => (prev === item.source ? "All" : item.source))
                           }
                         >
                           <span>{item.source}</span>
@@ -977,28 +1013,8 @@ export function LeadsModule({
                         </button>
                       ))}
                     </div>
-                  </>
+                  </div>
                 )}
-
-                <div className="leads-qv-line-end">
-                  {activeQuickFilterCount > 0 && (
-                    <button
-                      type="button"
-                      className="leads-qv-reset-link"
-                      onClick={clearQuickFilters}
-                    >
-                      Reset
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="leads-qv-close-btn"
-                    aria-label="Close quick views"
-                    onClick={() => setQuickFiltersOpen(false)}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
               </div>
             </div>
           )}
@@ -1128,9 +1144,7 @@ export function LeadsModule({
                 const isColumnExpanded = Boolean(expandedColumns[column.key]);
                 const hasMoreCards = items.length > KANBAN_INITIAL_LIMIT;
                 const visibleItems =
-                  hasMoreCards && !isColumnExpanded
-                    ? items.slice(0, KANBAN_INITIAL_LIMIT)
-                    : items;
+                  hasMoreCards && !isColumnExpanded ? items.slice(0, KANBAN_INITIAL_LIMIT) : items;
                 const hiddenCount = Math.max(0, items.length - KANBAN_INITIAL_LIMIT);
 
                 return (
@@ -1236,7 +1250,9 @@ export function LeadsModule({
                                   position =
                                     event.clientY < rect.top + rect.height / 2 ? "before" : "after";
                                 } else if (draggingLeadId) {
-                                  const draggedIdx = items.findIndex((i) => i.id === draggingLeadId);
+                                  const draggedIdx = items.findIndex(
+                                    (i) => i.id === draggingLeadId,
+                                  );
                                   const targetIdx = items.findIndex((i) => i.id === lead.id);
                                   if (draggedIdx !== -1 && targetIdx !== -1) {
                                     position = draggedIdx > targetIdx ? "before" : "after";
@@ -1345,7 +1361,9 @@ export function LeadsModule({
                                         {getLeadInitials(lead.assignedTo || lead.source)}
                                       </span>
                                       <span>
-                                        {lead.assignedTo ? `Owner: ${lead.assignedTo}` : "Unassigned"}
+                                        {lead.assignedTo
+                                          ? `Owner: ${lead.assignedTo}`
+                                          : "Unassigned"}
                                       </span>
                                     </span>
                                     <span className="leads-card-source-tag">{lead.source}</span>

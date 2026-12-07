@@ -6899,6 +6899,25 @@
   color: #dc2626;
 }
 
+.icon-action-whatsapp {
+  color: #15803d;
+}
+
+.icon-action-whatsapp:hover {
+  border-color: color-mix(in srgb, #16a34a 45%, var(--color-border));
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #15803d;
+}
+
+.dark .icon-action-whatsapp {
+  color: #4ade80;
+}
+
+.dark .icon-action-whatsapp:hover {
+  background: color-mix(in srgb, #22c55e 18%, transparent);
+  color: #86efac;
+}
+
 .crud-icon-group {
   display: inline-flex;
   align-items: center;
@@ -9199,111 +9218,126 @@
 }
 
 .leads-quick-strip {
-  border-top: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
-  padding: 3px 0;
-  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 0.95rem;
+  padding: 10px 14px;
+  background: #faf8f6;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
 }
 
-.leads-qv-line {
-  display: flex;
+.dark .leads-quick-strip {
+  background: #181011;
+}
+
+.leads-qv-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.leads-qv-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
   align-items: center;
-  flex-wrap: nowrap;
   gap: 10px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
-.leads-qv-line::-webkit-scrollbar {
-  display: none;
+.leads-qv-row + .leads-qv-row {
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
 }
 
 .leads-qv-group {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex: 0 0 auto;
-  gap: 2px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .leads-qv-label {
-  margin-right: 4px;
   color: var(--color-muted-foreground);
   font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   white-space: nowrap;
-}
-
-.leads-qv-sep {
-  flex: 0 0 auto;
-  width: 1px;
-  height: 15px;
-  background: var(--color-border);
 }
 
 .leads-qv-item {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 0.45rem;
-  background: transparent;
+  gap: 6px;
+  height: 29px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+  background: var(--color-card);
   color: var(--color-muted-foreground);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
 }
 
 .leads-qv-item:hover {
-  background: color-mix(in srgb, var(--color-muted) 65%, transparent);
+  border-color: color-mix(in srgb, #f97316 45%, var(--color-border));
+  background: #fff7ed;
   color: var(--color-ink);
 }
 
+.dark .leads-qv-item:hover {
+  background: rgba(249, 115, 22, 0.12);
+}
+
 .leads-qv-item b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: var(--color-muted);
   color: var(--color-muted-foreground);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  opacity: 0.8;
 }
 
 .leads-qv-item[data-active="true"] {
+  border-color: #ea580c;
+  background: #fff7ed;
   color: #c2410c;
   font-weight: 600;
 }
 
-.leads-qv-item[data-active="true"]::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 1px;
-  height: 2px;
-  border-radius: 9999px;
-  background: #ea580c;
-}
-
 .leads-qv-item[data-active="true"] b {
-  color: #ea580c;
-  opacity: 1;
+  background: #ffedd5;
+  color: #c2410c;
 }
 
 .dark .leads-qv-item[data-active="true"] {
+  border-color: #fb923c;
+  background: rgba(249, 115, 22, 0.16);
   color: #fdba74;
 }
 
-.dark .leads-qv-item[data-active="true"]::after {
-  background: #fb923c;
+.dark .leads-qv-item[data-active="true"] b {
+  background: rgba(249, 115, 22, 0.25);
+  color: #fed7aa;
 }
 
-.dark .leads-qv-item[data-active="true"] b {
-  color: #fb923c;
+@media (max-width: 680px) {
+  .leads-qv-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .leads-qv-row .leads-qv-group {
+    grid-column: 1 / -1;
+    order: 2;
+  }
 }
 
 .leads-qv-dot {
@@ -15720,7 +15754,12 @@
 @media print {
   @page {
     size: A4;
-    margin: 14mm;
+    margin: 12mm;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   html,
@@ -15751,115 +15790,238 @@
     background: #ffffff;
   }
 
+  .quote-print-accent-bar {
+    height: 4px;
+    width: 100%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #ea580c 0%, #f97316 55%, #0f172a 100%);
+    margin-bottom: 14px;
+  }
+
   .quote-print-header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 20px;
-    padding-bottom: 16px;
-    border-bottom: 2px solid #0f172a;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .quote-print-brand {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .quote-print-logo {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 auto;
+    border-radius: 10px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    color: #ea580c;
   }
 
   .quote-print-brand-kicker {
     display: inline-block;
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
-    color: #4f46e5;
-    margin-bottom: 4px;
+    color: #ea580c;
+    margin-bottom: 2px;
   }
 
   .quote-print-header h1 {
     margin: 0;
+    font-family: var(--font-display, Georgia, serif);
     font-size: 24px;
-    line-height: 1.15;
+    font-weight: 700;
+    line-height: 1.1;
     color: #0f172a;
   }
 
   .quote-print-sub {
-    margin: 4px 0 0;
-    font-size: 12px;
+    margin: 3px 0 0;
+    font-size: 11.5px;
     color: #475569;
   }
 
   .quote-print-meta-box {
-    min-width: 190px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    padding: 10px 12px;
+    min-width: 205px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 9px 12px;
     background: #f8fafc;
   }
 
   .quote-print-meta-row {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 12px;
-    font-size: 12px;
-    line-height: 1.6;
+    font-size: 11.5px;
+    line-height: 1.65;
   }
 
   .quote-print-meta-row span {
     color: #64748b;
   }
 
+  .quote-print-status-tag {
+    padding: 1px 7px;
+    border-radius: 9999px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    color: #c2410c;
+    font-size: 10.5px;
+  }
+
   .quote-print-title-band {
-    margin: 18px 0 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    margin: 14px 0;
     padding: 14px 16px;
-    border-radius: 8px;
-    background: #f1f5f9;
-    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+    border: 1px solid #fed7aa;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .quote-print-title-copy {
+    min-width: 0;
   }
 
   .quote-print-eyebrow {
     display: block;
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 10px;
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: #475569;
+    color: #c2410c;
   }
 
   .quote-print-title-band h2 {
-    margin: 4px 0 0;
+    margin: 3px 0 6px;
+    font-family: var(--font-display, Georgia, serif);
     font-size: 20px;
+    line-height: 1.2;
     color: #0f172a;
+  }
+
+  .quote-print-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #475569;
+  }
+
+  .quote-print-pill-row span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    background: #ffffff;
+    border: 1px solid #fed7aa;
+  }
+
+  .quote-print-pill-row svg {
+    color: #ea580c;
+  }
+
+  .quote-print-hero-price {
+    flex: 0 0 auto;
+    text-align: right;
+    padding-left: 14px;
+    border-left: 1px dashed #fdba74;
+  }
+
+  .quote-print-hero-price span {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #9a3412;
+  }
+
+  .quote-print-hero-price strong {
+    display: block;
+    font-size: 20px;
+    font-weight: 800;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .quote-print-hero-price small {
+    display: block;
+    font-size: 10.5px;
+    color: #7c2d12;
   }
 
   .quote-print-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 14px;
-    margin-bottom: 16px;
+    gap: 12px;
+    margin-bottom: 12px;
   }
 
-  .quote-print-card {
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    padding: 12px 14px;
+  .quote-print-grid-single {
+    grid-template-columns: 1fr;
+  }
+
+  .quote-print-card,
+  .quote-print-section {
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 11px 14px;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .quote-print-itinerary-section {
+    break-inside: auto;
+    page-break-inside: auto;
+    margin-bottom: 12px;
+  }
+
+  .quote-print-notes-box {
+    margin-bottom: 12px;
   }
 
   .quote-print-card h3,
   .quote-print-section h3 {
     margin: 0 0 8px;
-    font-size: 12px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 10.5px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.08em;
     color: #334155;
   }
 
   .quote-print-dl {
     margin: 0;
     display: grid;
-    gap: 6px;
+    gap: 5px;
   }
 
   .quote-print-dl > div {
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
   .quote-print-dl dt {
@@ -15873,27 +16035,31 @@
     text-align: right;
   }
 
-  .quote-print-section {
-    margin-bottom: 16px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    padding: 12px 14px;
-  }
-
-  .quote-print-inclusions {
+  .quote-print-inclusions,
+  .quote-print-exclusions {
     margin: 0;
     padding: 0;
     list-style: none;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 14px;
-    font-size: 12px;
+    gap: 5px;
+    font-size: 11.5px;
   }
 
-  .quote-print-inclusions li {
+  .quote-print-inclusions li,
+  .quote-print-exclusions li {
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .quote-print-inclusions svg {
+    color: #059669;
+    flex-shrink: 0;
+  }
+
+  .quote-print-exclusions svg {
+    color: #dc2626;
+    flex-shrink: 0;
   }
 
   .quote-print-itinerary {
@@ -15902,25 +16068,38 @@
   }
 
   .quote-print-day {
-    padding-top: 8px;
-    border-top: 1px dashed #cbd5e1;
-  }
-
-  .quote-print-day:first-child {
-    padding-top: 0;
-    border-top: 0;
+    padding: 8px 10px;
+    border: 1px solid #f1f5f9;
+    border-left: 3px solid #f97316;
+    border-radius: 6px;
+    background: #fafafa;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .quote-print-day-head {
     display: flex;
+    align-items: center;
     gap: 8px;
-    font-size: 13px;
-    margin-bottom: 4px;
+    font-size: 12.5px;
+    margin-bottom: 3px;
+  }
+
+  .quote-print-day-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 9999px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    color: #c2410c;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
   }
 
   .quote-print-day-detail {
     margin: 2px 0 4px;
-    font-size: 12px;
+    font-size: 11.5px;
     color: #475569;
   }
 
@@ -15930,7 +16109,7 @@
     list-style: none;
     display: grid;
     gap: 3px;
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
   .quote-print-slots li {
@@ -15941,12 +16120,12 @@
   .quote-print-slots time {
     min-width: 68px;
     font-weight: 600;
-    color: #475569;
+    color: #ea580c;
   }
 
   .quote-print-notes {
     margin: 0;
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.5;
     color: #334155;
   }
@@ -15955,17 +16134,19 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 14px 16px;
-    border-radius: 8px;
+    padding: 13px 16px;
+    border-radius: 10px;
     background: #0f172a;
     color: #ffffff;
-    margin-top: 14px;
+    margin-top: 12px;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .quote-print-total-bar span {
     display: block;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
   }
 
   .quote-print-total-bar small {
@@ -15976,18 +16157,22 @@
 
   .quote-print-total-bar strong {
     font-size: 20px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
   }
 
   .quote-print-footer {
-    margin-top: 22px;
-    padding-top: 12px;
+    margin-top: 16px;
+    padding-top: 10px;
     border-top: 1px solid #cbd5e1;
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
     gap: 16px;
-    font-size: 11px;
+    font-size: 10.5px;
     color: #64748b;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .quote-print-footer p {
@@ -15996,12 +16181,87 @@
   }
 
   .quote-print-sign {
-    min-width: 150px;
+    min-width: 155px;
     text-align: center;
-    padding-top: 24px;
+    padding-top: 22px;
     border-top: 1px solid #64748b;
     font-weight: 600;
     color: #0f172a;
+  }
+
+  .quote-print-sign span {
+    display: block;
+  }
+
+  .quote-print-sign small {
+    display: block;
+    font-weight: 500;
+    font-size: 10px;
+    color: #64748b;
+  }
+
+  .booking-print-block {
+    margin-bottom: 12px;
+  }
+
+  .booking-print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+
+  .booking-print-table th {
+    text-align: left;
+    padding: 5px 8px;
+    border-bottom: 1px solid #cbd5e1;
+    color: #475569;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    background: #f8fafc;
+  }
+
+  .booking-print-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid #f1f5f9;
+    color: #0f172a;
+    vertical-align: top;
+  }
+
+  .booking-print-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .booking-print-num {
+    text-align: right !important;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .booking-print-summary-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .booking-print-summary-bar > div span {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #cbd5e1;
+  }
+
+  .booking-print-summary-bar > div strong {
+    font-size: 16px;
+  }
+
+  .booking-print-balance {
+    text-align: right;
+  }
+
+  .booking-print-balance strong {
+    color: #fdba74;
   }
 }
 
@@ -16155,6 +16415,399 @@
   }
 
   .won-quote-price-box {
+    justify-items: start;
+  }
+}
+
+/* Public Shared Client Quotation Page */
+
+.public-quote-page {
+  min-height: 100vh;
+  background: #faf8f6;
+  padding: 24px 16px 48px;
+}
+
+.dark .public-quote-page {
+  background: #140c0d;
+}
+
+.public-quote-shell {
+  max-width: 880px;
+  margin: 0 auto;
+  display: grid;
+  gap: 16px;
+}
+
+.public-quote-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.public-quote-topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.public-quote-topbar-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 0.7rem;
+  background: linear-gradient(135deg, #ea580c 0%, #f97316 100%);
+  color: #ffffff;
+}
+
+.public-quote-topbar-brand strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--color-ink);
+  line-height: 1.1;
+}
+
+.public-quote-topbar-brand span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--color-muted-foreground);
+}
+
+.public-quote-card {
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 1.15rem;
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  position: relative;
+}
+
+.public-quote-accent {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #ea580c 0%, #f97316 55%, #0f172a 100%);
+}
+
+.public-quote-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px 18px;
+  border: 1px solid #fed7aa;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+}
+
+.dark .public-quote-head {
+  border-color: #4a251c;
+  background: linear-gradient(135deg, #281312 0%, #1d0e10 100%);
+}
+
+.public-quote-kicker {
+  display: inline-block;
+  color: #c2410c;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.dark .public-quote-kicker {
+  color: #fdba74;
+}
+
+.public-quote-head h1 {
+  margin: 4px 0 8px;
+  font-family: var(--font-display);
+  font-size: clamp(22px, 3vw, 28px);
+  line-height: 1.15;
+  color: var(--color-ink);
+}
+
+.public-quote-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.public-quote-pills span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid #fed7aa;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.public-quote-pills svg {
+  color: #ea580c;
+}
+
+.dark .public-quote-pills span {
+  background: #181011;
+  border-color: #4a251c;
+  color: #e2e8f0;
+}
+
+.public-quote-price-box {
+  min-width: 190px;
+  text-align: right;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.public-quote-status {
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 1px solid #fed7aa;
+  color: #c2410c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.public-quote-price-label {
+  margin-top: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9a3412;
+}
+
+.dark .public-quote-price-label {
+  color: #fdba74;
+}
+
+.public-quote-price-box strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.public-quote-price-box small {
+  font-size: 11.5px;
+  color: #7c2d12;
+}
+
+.dark .public-quote-price-box small {
+  color: #fed7aa;
+}
+
+.public-quote-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.public-quote-grid-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.public-quote-panel {
+  border: 1px solid var(--color-border);
+  border-radius: 0.9rem;
+  padding: 14px 16px;
+  background: var(--color-card);
+}
+
+.public-quote-panel h2 {
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-muted-foreground);
+}
+
+.public-quote-panel dl {
+  margin: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.public-quote-panel dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.public-quote-panel dt {
+  color: var(--color-muted-foreground);
+}
+
+.public-quote-panel dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--color-ink);
+  text-align: right;
+}
+
+.public-quote-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.public-quote-list li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.public-quote-list.is-inclusions svg {
+  color: #059669;
+  flex-shrink: 0;
+}
+
+.public-quote-list.is-exclusions svg {
+  color: #dc2626;
+  flex-shrink: 0;
+}
+
+.public-quote-itinerary {
+  display: grid;
+  gap: 10px;
+}
+
+.public-quote-day {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid #f97316;
+  border-radius: 0.65rem;
+  background: #faf8f6;
+}
+
+.dark .public-quote-day {
+  background: #181011;
+}
+
+.public-quote-day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.public-quote-day-badge {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #c2410c;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.public-quote-day-detail {
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  color: var(--color-muted-foreground);
+}
+
+.public-quote-slots {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.public-quote-slots li {
+  display: flex;
+  gap: 10px;
+}
+
+.public-quote-slots time {
+  min-width: 72px;
+  font-weight: 600;
+  color: #ea580c;
+}
+
+.public-quote-notes {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-ink);
+}
+
+.public-quote-total-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 18px;
+  border-radius: 0.9rem;
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.public-quote-total-bar span {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.public-quote-total-bar small {
+  display: block;
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+.public-quote-total-bar strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.public-quote-state {
+  max-width: 440px;
+  margin: 64px auto;
+  padding: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: var(--color-card);
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .public-quote-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .public-quote-price-box {
+    text-align: left;
     justify-items: start;
   }
 }

@@ -1,4 +1,13 @@
-import type { Lead, LeadFollowUpChannel, LeadPriority, LeadSource, LeadStatus } from "@/lib/travel-data";
+import type {
+  Lead,
+  LeadFollowUpChannel,
+  LeadPriority,
+  LeadSource,
+  LeadStatus,
+  Quote,
+  TravelPackage,
+} from "@/lib/travel-data";
+import { formatCurrency } from "@/lib/travel-finance";
 import { nextScopedId } from "@/lib/travel-pipeline";
 
 const MONTHS: Record<string, number> = {
@@ -22,6 +31,10 @@ export type CallbackRangeKey = "overdue" | "today" | "this_week" | "next_30_days
 
 export function isGroupTripLead(lead: Pick<Lead, "groupTripId" | "tripType">): boolean {
   return Boolean(lead.groupTripId?.trim()) || lead.tripType === "Group Tour";
+}
+
+export function isPackageLead(lead: Pick<Lead, "groupTripId" | "tripType" | "packageId">): boolean {
+  return !isGroupTripLead(lead) && Boolean(lead.packageId?.trim());
 }
 
 export function getPipelineColumn(status: LeadStatus): PipelineColumnKey {
@@ -206,10 +219,7 @@ export function matchesCallbackRange(
   }
 }
 
-export function sortLeadsForCallbacks(
-  leads: Lead[],
-  referenceDate: Date = new Date(),
-): Lead[] {
+export function sortLeadsForCallbacks(leads: Lead[], referenceDate: Date = new Date()): Lead[] {
   return [...leads].sort((a, b) => {
     const infoA = getLeadCallbackInfo(a, referenceDate);
     const infoB = getLeadCallbackInfo(b, referenceDate);
@@ -267,6 +277,172 @@ export function buildWhatsAppFollowUpUrl(
   const dest = lead.destination.trim() || "your upcoming trip";
   const message = `Hi ${firstName}, following up on your ${dest} trip inquiry from Shiv Tours & Travels. Let me know a good time to discuss options!`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+export type SharedQuoteData = {
+  id: string;
+  customerName: string;
+  destination: string;
+  travelDate: string;
+  travellers: number;
+  tripTitle: string;
+  sellingPrice: number;
+  status: Quote["status"];
+  notes: string;
+  createdAt: string;
+  pricePerPerson?: number;
+  tokenAmount?: number;
+  roomPreference?: Quote["roomPreference"];
+  groupTripId?: string;
+  days?: number;
+  nights?: number;
+  hotelCategory?: string;
+  mealPlan?: string;
+  inclusions?: string[];
+  exclusions?: string[];
+  itinerary?: Quote["itinerary"];
+};
+
+function toBase64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function fromBase64Url(encoded: string): string {
+  const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+const SHARED_QUOTES_STORAGE_KEY = "shiv_shared_quotes_v1";
+
+export function buildSharedQuoteData(
+  quote: Quote,
+  matchedPackage?: TravelPackage,
+): SharedQuoteData {
+  return {
+    id: quote.id,
+    customerName: quote.customerName,
+    destination: quote.destination,
+    travelDate: quote.travelDate,
+    travellers: quote.travellers,
+    tripTitle: quote.tripTitle,
+    sellingPrice: quote.sellingPrice,
+    status: quote.status,
+    notes: quote.notes,
+    createdAt: quote.createdAt,
+    ...(quote.pricePerPerson && quote.pricePerPerson > 0
+      ? { pricePerPerson: quote.pricePerPerson }
+      : {}),
+    ...(quote.tokenAmount && quote.tokenAmount > 0 ? { tokenAmount: quote.tokenAmount } : {}),
+    ...(quote.roomPreference ? { roomPreference: quote.roomPreference } : {}),
+    ...(quote.groupTripId ? { groupTripId: quote.groupTripId } : {}),
+    ...(matchedPackage?.days ? { days: matchedPackage.days, nights: matchedPackage.nights } : {}),
+    ...(matchedPackage?.hotelCategory ? { hotelCategory: matchedPackage.hotelCategory } : {}),
+    ...(matchedPackage?.mealPlan ? { mealPlan: matchedPackage.mealPlan } : {}),
+    ...(matchedPackage?.inclusions?.length ? { inclusions: matchedPackage.inclusions } : {}),
+    ...(matchedPackage?.exclusions?.length ? { exclusions: matchedPackage.exclusions } : {}),
+    ...(quote.itinerary?.length
+      ? { itinerary: quote.itinerary }
+      : matchedPackage?.itinerary?.length
+        ? { itinerary: matchedPackage.itinerary }
+        : {}),
+  };
+}
+
+export function saveSharedQuoteCache(quote: Quote, matchedPackage?: TravelPackage): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const raw = window.localStorage.getItem(SHARED_QUOTES_STORAGE_KEY);
+    const map = (raw ? JSON.parse(raw) : {}) as Record<string, SharedQuoteData>;
+    map[quote.id] = buildSharedQuoteData(quote, matchedPackage);
+    window.localStorage.setItem(SHARED_QUOTES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or serialization errors
+  }
+}
+
+export function readSharedQuoteCache(quoteId: string): SharedQuoteData | null {
+  if (typeof window === "undefined" || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(SHARED_QUOTES_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, SharedQuoteData>;
+    const direct = map[quoteId];
+    if (direct) return direct;
+    const lower = quoteId.toLowerCase();
+    const matchedKey = Object.keys(map).find((key) => key.toLowerCase() === lower);
+    return matchedKey ? (map[matchedKey] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeQuoteSharePayload(quote: Quote, matchedPackage?: TravelPackage): string {
+  return toBase64Url(JSON.stringify(buildSharedQuoteData(quote, matchedPackage)));
+}
+
+export function decodeQuoteSharePayload(encoded?: string | null): SharedQuoteData | null {
+  if (!encoded?.trim()) return null;
+  try {
+    const parsed = JSON.parse(fromBase64Url(encoded.trim())) as SharedQuoteData;
+    if (!parsed || typeof parsed !== "object" || !parsed.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function buildQuoteShareUrl(
+  quote: Pick<Quote, "id">,
+  _matchedPackage?: TravelPackage,
+  origin?: string,
+): string {
+  const resolvedOrigin =
+    origin ??
+    (typeof window !== "undefined" && window.location?.origin ? window.location.origin : "");
+  return `${resolvedOrigin}/q/${encodeURIComponent(quote.id)}`;
+}
+
+export function buildQuoteWhatsAppUrl(
+  quote: Quote,
+  matchedPackage?: TravelPackage,
+  fallbackPhone?: string,
+  origin?: string,
+): string {
+  const digits = normalizeDialDigits(quote.phone || fallbackPhone);
+  const firstName = quote.customerName.trim().split(/\s+/)[0] || "there";
+  const tripName = quote.tripTitle?.trim() || `Trip to ${quote.destination}`;
+  const shareUrl = buildQuoteShareUrl(quote, matchedPackage, origin);
+
+  const lines: string[] = [
+    `Hello ${firstName},`,
+    `Here is your travel quotation from *SHIV Travels*:`,
+    "",
+    `*Quote ID:* ${quote.id}`,
+    `*Trip:* ${tripName}`,
+    `*Destination:* ${quote.destination}`,
+    `*Travel Date:* ${quote.travelDate}`,
+    `*Travellers:* ${quote.travellers} pax`,
+    `*Total Quote:* ${formatCurrency(quote.sellingPrice)}`,
+    "",
+    `View full quotation, inclusions & day-by-day itinerary:`,
+    shareUrl,
+    "",
+    "— SHIV Travels Desk",
+  ];
+
+  const encoded = encodeURIComponent(lines.join("\n"));
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
 export function buildTelUrl(phone?: string): string {

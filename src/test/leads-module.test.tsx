@@ -2,8 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeskSnapshot } from "@/lib/desk-api";
+import { PublicQuoteView } from "@/components/PublicQuoteView";
 import {
   addDaysToIsoDate,
+  encodeQuoteSharePayload,
   exportLeadsCsv,
   getLeadCallbackInfo,
   getPipelineColumn,
@@ -823,8 +825,20 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       within(screen.getByRole("region", { name: "Won column" })).getByText("Sneha Rao"),
     ).toBeInTheDocument();
 
-    // 3. Print quote in Quotes module
+    // 3. Print quote & Share on WhatsApp in Quotes module
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    fireEvent.click(screen.getByRole("button", { name: "Share quote QT-772 on WhatsApp" }));
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    const waUrl = String(openSpy.mock.calls[0]?.[0] ?? "");
+    const decodedWa = decodeURIComponent(waUrl);
+    expect(waUrl).toContain("https://wa.me/");
+    expect(decodedWa).toContain("QT-772");
+    expect(decodedWa).toContain("Dubai 5 Days Package");
+    expect(decodedWa).toContain("/q/QT-772");
+    expect(decodedWa).not.toContain("&d=");
+    openSpy.mockRestore();
+
     const printBtn = screen.getByRole("button", { name: "Print quote QT-772" });
     fireEvent.click(printBtn);
     await waitFor(() => {
@@ -1645,4 +1659,49 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     expect(within(wonCol).getByText("Karthik Raja")).toBeInTheDocument();
     expect(within(wonCol).getByText("Karthik Raja").closest("article")).toHaveTextContent(/Booked · SH-\d+/);
   }, 20000);
+
+  it("renders PublicQuoteView from a WhatsApp share link without login", () => {
+    const encoded = encodeQuoteSharePayload(
+      {
+        id: "QT-888",
+        leadId: "LD-888",
+        customerName: "Ananya Verma",
+        email: "ananya@example.com",
+        phone: "+91 98111 22334",
+        destination: "Bali",
+        travellers: 2,
+        travelDate: "15 May 2027",
+        tripTitle: "Bali Cliffside Villa Escape",
+        sellingPrice: 145000,
+        costTotal: 112000,
+        status: "Sent",
+        notes: "Includes airport pickup and floating breakfast.",
+        createdAt: "05 Dec 2026",
+      },
+      {
+        id: "PK-101",
+        country: "Bali",
+        title: "Bali Cliffside Villa",
+        nights: 5,
+        days: 6,
+        price: 72500,
+        bookings: 4,
+        status: "Published",
+        image: "/bali.webp",
+        inclusions: ["Private Villa", "Airport Transfers"],
+        exclusions: ["Personal shopping"],
+        hotelCategory: "5-Star",
+        mealPlan: "CP (Breakfast)",
+      },
+    );
+
+    render(<PublicQuoteView quoteId="QT-888" encodedPayload={encoded} />);
+    const region = screen.getByRole("region", { name: "Shared quotation QT-888" });
+    expect(within(region).getByText("Bali Cliffside Villa Escape")).toBeInTheDocument();
+    expect(within(region).getByText("Ananya Verma")).toBeInTheDocument();
+    expect(within(region).getByText("Private Villa")).toBeInTheDocument();
+    expect(within(region).getByText("Personal shopping")).toBeInTheDocument();
+    expect(within(region).getAllByText("₹1,45,000").length).toBeGreaterThanOrEqual(1);
+    expect(within(region).queryByText("₹1,12,000")).not.toBeInTheDocument();
+  });
 });
