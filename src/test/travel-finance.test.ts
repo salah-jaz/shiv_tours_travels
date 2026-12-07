@@ -6,14 +6,19 @@ import {
   calculateTripTotals,
   computeAccountBalance,
   computeMonthlyRevenueTrend,
+  computeRevenueTrend,
   createBankAccount,
   emptyExpenseBreakdown,
   emptyPackageCharges,
   emptyPackageExpenses,
   ensureDefaultCashAccount,
+  getBookingEffectiveIsoDate,
   groupCurrencyAmounts,
+  isIsoDateInRange,
   packageUnitCost,
+  parseDeskIsoDate,
   removeAccountTransaction,
+  resolveHeroDateRange,
   syncAccountBalances,
   upsertAccountTransaction,
   type ExpenseBreakdown,
@@ -316,5 +321,88 @@ describe("accounts and transactions", () => {
         charges: { gst: 1900 },
       }),
     ).toBe(39900);
+  });
+
+  it("parses desk dates, resolves hero date ranges, and computes daily/monthly trends", () => {
+    expect(parseDeskIsoDate("07 Dec 2026")).toBe("2026-12-07");
+    expect(parseDeskIsoDate("2026-11-15")).toBe("2026-11-15");
+    expect(parseDeskIsoDate("31 Feb 2026")).toBeNull();
+    expect(parseDeskIsoDate("Live DB")).toBeNull();
+
+    const ref = new Date(2026, 11, 7, 12, 0, 0, 0);
+    expect(resolveHeroDateRange("month", "", "", ref)).toEqual({
+      timeframe: "month",
+      startIso: "2026-12-01",
+      endIso: "2026-12-31",
+      dayCount: 31,
+      label: "Dec 2026",
+      granularity: "day",
+    });
+
+    expect(resolveHeroDateRange("six_months", "", "", ref)).toEqual({
+      timeframe: "six_months",
+      startIso: "2026-07-01",
+      endIso: "2026-12-31",
+      dayCount: 184,
+      label: "Jul – Dec 2026",
+      granularity: "month",
+    });
+
+    expect(resolveHeroDateRange("custom", "2026-12-05", "2026-12-01", ref)).toEqual({
+      timeframe: "custom",
+      startIso: "2026-12-01",
+      endIso: "2026-12-05",
+      dayCount: 5,
+      label: "01 Dec – 05 Dec 2026",
+      granularity: "day",
+    });
+
+    expect(isIsoDateInRange("2026-12-03", "2026-12-01", "2026-12-05")).toBe(true);
+    expect(isIsoDateInRange("2026-11-30", "2026-12-01", "2026-12-05")).toBe(false);
+    expect(isIsoDateInRange(null, "2026-12-01", "2026-12-05")).toBe(false);
+
+    const bookings: Booking[] = [
+      {
+        id: "SH-1",
+        customer: "A",
+        initials: "A",
+        destination: "Bali",
+        travelDate: "15 Dec 2026",
+        travellers: 2,
+        amount: 100000,
+        paid: 50000,
+        status: "Partially paid",
+      },
+    ];
+    const payments: Payment[] = [
+      {
+        id: "PY-2",
+        bookingId: "SH-1",
+        amount: 25000,
+        method: "UPI",
+        paidAt: "06 Dec 2026",
+        note: "Second",
+      },
+      {
+        id: "PY-1",
+        bookingId: "SH-1",
+        amount: 25000,
+        method: "UPI",
+        paidAt: "02 Dec 2026",
+        note: "First",
+      },
+    ];
+
+    expect(getBookingEffectiveIsoDate(bookings[0]!, [], payments)).toBe("2026-12-02");
+    expect(computeRevenueTrend(bookings, [], payments, { granularity: "day" })).toEqual([
+      {
+        key: "2026-12-02",
+        month: "02 Dec",
+        sales: 100000,
+        profit: 0,
+        collected: 50000,
+        marginPct: 0,
+      },
+    ]);
   });
 });

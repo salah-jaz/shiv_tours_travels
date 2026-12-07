@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { OverviewDashboard } from "@/components/dashboard/OverviewDashboard";
@@ -256,4 +256,236 @@ describe("OverviewDashboard", () => {
     fireEvent.click(screen.getByRole("button", { name: /Test Client/i }));
     expect(onViewRecord).toHaveBeenCalledWith({ kind: "booking", id: "SH-101" });
   }, 15_000);
+
+  it("recalculates KPIs and charts accurately for This Month, 6 Months, All Time, and Custom date ranges", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 7, 12, 0, 0, 0));
+    try {
+      const multiLeads: Lead[] = [
+        {
+          id: "LD-DEC",
+          name: "Dec Lead",
+          email: "dec@example.com",
+          phone: "9000000001",
+          destination: "Bali",
+          budget: 120000,
+          travellers: 2,
+          source: "Website",
+          status: "Qualified",
+          notes: "",
+          createdAt: "04 Dec 2026",
+          followUp: "10 Dec 2026",
+        },
+        {
+          id: "LD-NOV",
+          name: "Nov Lead",
+          email: "nov@example.com",
+          phone: "9000000002",
+          destination: "Dubai",
+          budget: 200000,
+          travellers: 2,
+          source: "Referral",
+          status: "New",
+          notes: "",
+          createdAt: "15 Nov 2026",
+          followUp: "20 Nov 2026",
+        },
+        {
+          id: "LD-JAN",
+          name: "Jan Lead",
+          email: "jan@example.com",
+          phone: "9000000003",
+          destination: "Swiss",
+          budget: 400000,
+          travellers: 2,
+          source: "Instagram",
+          status: "Won",
+          notes: "",
+          createdAt: "10 Jan 2026",
+          followUp: "15 Jan 2026",
+        },
+      ];
+
+      const multiQuotes: Quote[] = [
+        {
+          id: "QT-DEC",
+          leadId: "LD-DEC",
+          customerName: "Dec Client",
+          email: "",
+          phone: "",
+          destination: "Bali",
+          travellers: 2,
+          travelDate: "20 Dec 2026",
+          tripTitle: "Bali Dec",
+          sellingPrice: 100000,
+          costTotal: 75000,
+          status: "Accepted",
+          notes: "",
+          createdAt: "03 Dec 2026",
+          bookingId: "SH-DEC",
+        },
+        {
+          id: "QT-NOV",
+          leadId: "LD-NOV",
+          customerName: "Nov Client",
+          email: "",
+          phone: "",
+          destination: "Dubai",
+          travellers: 2,
+          travelDate: "25 Nov 2026",
+          tripTitle: "Dubai Nov",
+          sellingPrice: 200000,
+          costTotal: 150000,
+          status: "Sent",
+          notes: "",
+          createdAt: "15 Nov 2026",
+          bookingId: "SH-NOV",
+        },
+        {
+          id: "QT-JAN",
+          leadId: "LD-JAN",
+          customerName: "Jan Client",
+          email: "",
+          phone: "",
+          destination: "Swiss",
+          travellers: 2,
+          travelDate: "20 Jan 2026",
+          tripTitle: "Swiss Jan",
+          sellingPrice: 400000,
+          costTotal: 320000,
+          status: "Accepted",
+          notes: "",
+          createdAt: "10 Jan 2026",
+          bookingId: "SH-JAN",
+        },
+      ];
+
+      const multiBookings: Booking[] = [
+        {
+          id: "SH-DEC",
+          customer: "Dec Client",
+          initials: "DC",
+          destination: "Bali",
+          travelDate: "20 Dec 2026",
+          travellers: 2,
+          amount: 100000,
+          paid: 40000,
+          status: "Partially paid",
+          quoteId: "QT-DEC",
+        },
+        {
+          id: "SH-NOV",
+          customer: "Nov Client",
+          initials: "NC",
+          destination: "Dubai",
+          travelDate: "25 Nov 2026",
+          travellers: 2,
+          amount: 200000,
+          paid: 100000,
+          status: "Partially paid",
+          quoteId: "QT-NOV",
+        },
+        {
+          id: "SH-JAN",
+          customer: "Jan Client",
+          initials: "JC",
+          destination: "Swiss",
+          travelDate: "20 Jan 2026",
+          travellers: 2,
+          amount: 400000,
+          paid: 400000,
+          status: "Confirmed",
+          quoteId: "QT-JAN",
+        },
+      ];
+
+      const multiPayments: Payment[] = [
+        {
+          id: "PY-DEC",
+          bookingId: "SH-DEC",
+          amount: 40000,
+          method: "UPI",
+          paidAt: "04 Dec 2026",
+          note: "Dec advance",
+        },
+        {
+          id: "PY-NOV",
+          bookingId: "SH-NOV",
+          amount: 100000,
+          method: "Bank transfer",
+          paidAt: "16 Nov 2026",
+          note: "Nov advance",
+        },
+        {
+          id: "PY-JAN",
+          bookingId: "SH-JAN",
+          amount: 400000,
+          method: "Card",
+          paidAt: "12 Jan 2026",
+          note: "Jan full",
+        },
+      ];
+
+      const allPipeline = computePipelineCounts(multiLeads, multiQuotes, multiBookings);
+      const allGrossSales = multiBookings.reduce((sum, b) => sum + b.amount, 0);
+      const allCollected = multiPayments.reduce((sum, p) => sum + p.amount, 0);
+      const allOpenPipeline = multiLeads
+        .filter((l) => l.status !== "Lost" && l.status !== "Won")
+        .reduce((sum, l) => sum + l.budget, 0);
+
+      render(
+        <OverviewDashboard
+          bookings={multiBookings}
+          leads={multiLeads}
+          quotes={multiQuotes}
+          payments={multiPayments}
+          pipeline={allPipeline}
+          grossSales={allGrossSales}
+          collectedPayments={allCollected}
+          pendingCustomerPayments={allPipeline.outstanding}
+          leadPipelineValue={allOpenPipeline}
+          totalCashOnHand={540000}
+          pendingVendorSummary="₹0"
+          onOpenBookTrip={vi.fn()}
+          onNavigate={vi.fn()}
+        />,
+      );
+
+      const kpiGrid = screen.getByRole("region", { name: "Key business metrics" });
+
+      // Default 6 Months (Jul - Dec 2026): includes Nov + Dec, excludes Jan
+      expect(within(kpiGrid).getByText("₹3,00,000")).toBeInTheDocument(); // Booked Revenue: 1L + 2L
+      expect(within(kpiGrid).getByText("₹1,40,000")).toBeInTheDocument(); // Cash Collected: 40K + 1L
+      expect(within(kpiGrid).getByText("₹1,60,000")).toBeInTheDocument(); // Receivables Due: 60K + 1L
+      expect(within(kpiGrid).getByText("₹3,20,000")).toBeInTheDocument(); // Open Pipeline: 1.2L + 2L
+      expect(screen.getByText("Jul – Dec 2026")).toBeInTheDocument();
+
+      // Switch to This Month (Dec 2026 only)
+      fireEvent.click(screen.getByRole("button", { name: "This Month" }));
+      expect(within(kpiGrid).getByText("₹1,00,000")).toBeInTheDocument(); // Booked Revenue: 1L
+      expect(within(kpiGrid).getByText("₹40,000")).toBeInTheDocument(); // Cash Collected: 40K
+      expect(within(kpiGrid).getByText("₹60,000")).toBeInTheDocument(); // Receivables Due: 60K
+      expect(within(kpiGrid).getByText("₹1,20,000")).toBeInTheDocument(); // Open Pipeline: 1.2L
+      expect(screen.getByText("Dec 2026")).toBeInTheDocument();
+
+      // Switch to All Time (Jan + Nov + Dec)
+      fireEvent.click(screen.getByRole("button", { name: "All Time" }));
+      expect(within(kpiGrid).getByText("₹7,00,000")).toBeInTheDocument(); // Booked Revenue: 1L + 2L + 4L
+      expect(within(kpiGrid).getByText("₹5,40,000")).toBeInTheDocument(); // Cash Collected: 40K + 1L + 4L
+
+      // Switch to Custom and choose Nov 1 - Nov 30, 2026
+      fireEvent.click(screen.getByRole("button", { name: /Custom/i }));
+      const fromInput = screen.getByLabelText("Custom from date");
+      const toInput = screen.getByLabelText("Custom to date");
+      fireEvent.change(fromInput, { target: { value: "2026-11-01" } });
+      fireEvent.change(toInput, { target: { value: "2026-11-30" } });
+
+      expect(screen.getByText("30 days")).toBeInTheDocument();
+      expect(screen.getAllByText("01 Nov – 30 Nov 2026").length).toBeGreaterThanOrEqual(1);
+      expect(within(kpiGrid).getAllByText("₹2,00,000")).toHaveLength(2); // Booked Revenue & Open Pipeline
+      expect(within(kpiGrid).getAllByText("₹1,00,000")).toHaveLength(2); // Cash Collected & Receivables Due
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

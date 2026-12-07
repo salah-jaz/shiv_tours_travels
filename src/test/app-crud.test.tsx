@@ -1002,4 +1002,62 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
       expect(printSpy).toHaveBeenCalled();
     });
   }, 15000);
+
+  it("supports Adult/Child selector in Add Customer & Documents and new fields in Custom Trip Builder", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // 1. Add Customer & Documents -> verify Traveller Type (Adult / Child)
+    fireEvent.click(within(nav).getByRole("button", { name: "Clients" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add Customer/i }));
+    const vaultPage = screen.getByRole("region", { name: "Add Customer & Documents" });
+    expect(within(vaultPage).getByLabelText("Traveller Type")).toHaveValue("Adult");
+    fireEvent.change(within(vaultPage).getByLabelText("Traveller Type"), {
+      target: { value: "Child" },
+    });
+    expect(within(vaultPage).getByLabelText("Traveller Type")).toHaveValue("Child");
+    expect(within(vaultPage).getByText(/Self · Child/)).toBeInTheDocument();
+    fireEvent.click(within(vaultPage).getByRole("button", { name: "Cancel" }));
+
+    // 2. Custom Trip Builder -> verify Passengers, Booked/Departure/Return Date, Days/Nights & slot heading+desc
+    fireEvent.click(within(nav).getByRole("button", { name: "Trip Builder" }));
+    fireEvent.click(screen.getByRole("button", { name: /Build Trip/i }));
+
+    expect(screen.getByLabelText("Passengers")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Pax$/i)).not.toBeInTheDocument();
+
+    const bookedInput = screen.getByLabelText("Booked Date") as HTMLInputElement;
+    const depInput = screen.getByLabelText("Departure Date") as HTMLInputElement;
+    const returnInput = screen.getByLabelText("Return Date") as HTMLInputElement;
+    const daysInput = screen.getByLabelText("Days") as HTMLInputElement;
+    const nightsInput = screen.getByLabelText("Nights") as HTMLInputElement;
+
+    fireEvent.change(bookedInput, { target: { value: "2026-12-07" } });
+    fireEvent.change(depInput, { target: { value: "2026-12-10" } });
+    fireEvent.change(returnInput, { target: { value: "2026-12-14" } });
+
+    expect(daysInput.value).toBe("5");
+    expect(nightsInput.value).toBe("4");
+
+    fireEvent.change(daysInput, { target: { value: "6" } });
+    expect(nightsInput.value).toBe("5");
+    expect(returnInput.value).toBe("2026-12-15");
+
+    // Day-by-Day Itinerary slot has both Heading and Description
+    fireEvent.click(screen.getByRole("button", { name: /Add day/i }));
+    fireEvent.change(screen.getByLabelText("Day 01 10:00 AM heading"), {
+      target: { value: "Airport Arrival" },
+    });
+    fireEvent.change(screen.getByLabelText("Day 01 10:00 AM activity"), {
+      target: { value: "Meet & greet at Bali airport" },
+    });
+    expect(screen.getByLabelText("Day 01 10:00 AM heading")).toHaveValue("Airport Arrival");
+    expect(screen.getByLabelText("Day 01 10:00 AM activity")).toHaveValue(
+      "Meet & greet at Bali airport",
+    );
+  }, 20000);
 });

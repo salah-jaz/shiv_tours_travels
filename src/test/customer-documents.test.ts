@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createEmptyMember,
   findMatchingCustomer,
   getBookingDocsProgress,
   getPassportExpiryStatus,
@@ -231,5 +232,21 @@ describe("customer traveller vault and reusable documents", () => {
     expect(getPassportExpiryStatus("2026-10-01", ref)).toBe("expired");
     expect(getPassportExpiryStatus("2027-03-01", ref)).toBe("expiring_soon");
     expect(getPassportExpiryStatus("2030-05-01", ref)).toBeNull();
+  });
+
+  it("supports Adult and Child passengerType on members", () => {
+    const adult = createEmptyMember([], { name: "Rohan", relation: "Self" });
+    expect(adult.passengerType).toBe("Adult");
+
+    const childByRelation = createEmptyMember([adult.id], { name: "Aryan", relation: "Child" });
+    expect(childByRelation.passengerType).toBe("Child");
+
+    const explicitChild = createEmptyMember([adult.id], {
+      name: "Meera",
+      relation: "Family",
+      passengerType: "Child",
+    });
+    const merged = mergeCustomerMembers([explicitChild], [{ ...explicitChild, phone: "9999999999" }]);
+    expect(merged[0]?.passengerType).toBe("Child");
   });
 });

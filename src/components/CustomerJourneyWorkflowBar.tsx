@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import {
+  Building2,
   CalendarDays,
   Check,
   ClipboardList,
@@ -17,6 +18,8 @@ type CustomerWorkflowProps = {
   subtitle?: string;
   counts: {
     leads: number;
+    hasVendor?: boolean;
+    vendorBadge?: string;
     quotes: number;
     hasClient: boolean;
     clientId?: string;
@@ -30,6 +33,7 @@ type ModuleWorkflowProps = {
   onSelectStep: (step: JourneyStep) => void;
   counts: {
     leads: number;
+    vendors?: number;
     quotes: number;
     clients: number;
     bookings: number;
@@ -58,6 +62,14 @@ export function CustomerJourneyWorkflowBar(props: CustomerJourneyWorkflowBarProp
             icon: Target,
           },
           {
+            key: "vendor",
+            label: "Vendor & Commission",
+            badge:
+              props.counts.vendorBadge ||
+              (props.counts.hasVendor ? "Assigned" : "Select"),
+            icon: Building2,
+          },
+          {
             key: "quote",
             label: "Quote",
             badge: String(props.counts.quotes),
@@ -82,6 +94,12 @@ export function CustomerJourneyWorkflowBar(props: CustomerJourneyWorkflowBarProp
             label: "Leads",
             badge: String(props.counts.leads),
             icon: Target,
+          },
+          {
+            key: "vendor",
+            label: "Vendor & Commission",
+            badge: String(props.counts.vendors ?? 0),
+            icon: Building2,
           },
           {
             key: "quote",

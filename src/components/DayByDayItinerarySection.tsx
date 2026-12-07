@@ -2,7 +2,9 @@ import { ArrowUpDown, CalendarDays, Clock, Plus, X } from "lucide-react";
 
 import { PackageFormSection } from "@/components/PackageThemePrimitives";
 import { Button } from "@/components/ui/button";
+import { formatShortDeskDate } from "@/lib/travel-finance";
 import {
+  addDaysToIsoDate,
   addTimeSlotToDay,
   areSlotsSorted,
   createItineraryDay,
@@ -16,6 +18,7 @@ import {
 
 type DayByDayItinerarySectionProps = {
   step?: number | string;
+  startDate?: string;
   itinerary: ItineraryDay[];
   onUpdate: (updater: (current: ItineraryDay[]) => ItineraryDay[]) => void;
 };
@@ -23,6 +26,7 @@ type DayByDayItinerarySectionProps = {
 /** Editable day-by-day itinerary builder with per-day titles, experiences, and timed activity slots. */
 export function DayByDayItinerarySection({
   step = 3,
+  startDate,
   itinerary,
   onUpdate,
 }: DayByDayItinerarySectionProps) {
@@ -49,12 +53,20 @@ export function DayByDayItinerarySection({
       }
     >
       <div className="itinerary-list">
-        {itinerary.map((item) => {
+        {itinerary.map((item, dayIndex) => {
           const slotsSorted = areSlotsSorted(item.slots);
+          const dayIsoDate = startDate ? addDaysToIsoDate(startDate, dayIndex) : "";
           return (
             <div className="itinerary-item" key={item.id}>
               <div className="itinerary-day-header">
-                <span className="itinerary-day">{item.day}</span>
+                <div className="itinerary-day-badge">
+                  <span className="itinerary-day">{item.day}</span>
+                  {dayIsoDate && (
+                    <span className="itinerary-day-date">
+                      {formatShortDeskDate(dayIsoDate, false)}
+                    </span>
+                  )}
+                </div>
                 <div className="itinerary-edit">
                   <input
                     aria-label={`${item.day} title`}
@@ -111,20 +123,36 @@ export function DayByDayItinerarySection({
                         }
                       />
                     </label>
-                    <input
-                      type="text"
-                      className="itinerary-slot-activity"
-                      aria-label={`${item.day} ${formatItineraryTime(slot.time)} activity`}
-                      placeholder="Where to go / activity (e.g. Goes to...)"
-                      value={slot.activity}
-                      onChange={(event) =>
-                        onUpdate((current) =>
-                          updateTimeSlotInDay(current, item.id, slot.id, {
-                            activity: event.target.value,
-                          }),
-                        )
-                      }
-                    />
+                    <div className="itinerary-slot-edit">
+                      <input
+                        type="text"
+                        className="itinerary-slot-title"
+                        aria-label={`${item.day} ${formatItineraryTime(slot.time)} heading`}
+                        placeholder="Heading (e.g. Airport pickup, City tour)"
+                        value={slot.title ?? ""}
+                        onChange={(event) =>
+                          onUpdate((current) =>
+                            updateTimeSlotInDay(current, item.id, slot.id, {
+                              title: event.target.value,
+                            }),
+                          )
+                        }
+                      />
+                      <input
+                        type="text"
+                        className="itinerary-slot-activity"
+                        aria-label={`${item.day} ${formatItineraryTime(slot.time)} activity`}
+                        placeholder="Description (e.g. Where to go / activity details)"
+                        value={slot.activity}
+                        onChange={(event) =>
+                          onUpdate((current) =>
+                            updateTimeSlotInDay(current, item.id, slot.id, {
+                              activity: event.target.value,
+                            }),
+                          )
+                        }
+                      />
+                    </div>
                     <Button
                       type="button"
                       variant="ghost"

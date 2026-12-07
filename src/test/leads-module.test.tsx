@@ -844,7 +844,16 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     await waitFor(() => {
       const sheet = screen.getByRole("region", { name: "Printable quotation QT-772" });
       expect(sheet).toBeInTheDocument();
-      expect(within(sheet).getByText("Dubai 5 Days Package")).toBeInTheDocument();
+      expect(within(sheet).getByRole("heading", { name: "Dubai 5 Days Package" })).toBeInTheDocument();
+      expect(within(sheet).getByText("Summary Sheet")).toBeInTheDocument();
+      expect(within(sheet).getByText("Day-by-Day Itinerary")).toBeInTheDocument();
+      expect(within(sheet).getByText("Package Investment")).toBeInTheDocument();
+      expect(within(sheet).getByText("Terms and Conditions")).toBeInTheDocument();
+      expect(within(sheet).getByText("Account Details")).toBeInTheDocument();
+      expect(within(sheet).getByText("THE SHIV STANDARD")).toBeInTheDocument();
+      expect(within(sheet).queryByText(/FEW OF OUR CLIENTS/i)).not.toBeInTheDocument();
+      expect(within(sheet).queryByText(/GT HOLIDAYS/i)).not.toBeInTheDocument();
+      expect(within(sheet).queryByText(/travel, world class/i)).not.toBeInTheDocument();
       expect(printSpy).toHaveBeenCalled();
     });
 
@@ -1284,6 +1293,107 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
 
     dragCardToColumn("Arjun Kapoor", "Contacted column", "Proposal sent column");
     expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
+        "Arjun Kapoor",
+      ),
+    ).toBeInTheDocument();
+  }, 30000);
+
+  it("opens Custom Trip Builder form inline within Leads when dragging a 0-quote lead to Proposal sent without navigating to the Trip Builder module", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    const dragCardToColumn = (cardText: string, sourceColName: string, targetColName: string) => {
+      const sourceCol = screen.getByRole("region", { name: sourceColName });
+      const card = within(sourceCol).getByText(cardText).closest("article");
+      expect(card).not.toBeNull();
+      const targetCol = screen.getByRole("region", { name: targetColName });
+      const dataTransfer = {
+        data: {} as Record<string, string>,
+        setData(key: string, val: string) {
+          this.data[key] = val;
+        },
+        getData(key: string) {
+          return this.data[key] ?? "";
+        },
+        effectAllowed: "move",
+      };
+      fireEvent.dragStart(card!, { dataTransfer });
+      fireEvent.dragOver(targetCol, { dataTransfer });
+      fireEvent.drop(targetCol, { dataTransfer });
+    };
+
+    // 1. Drag Arjun Kapoor (0 quotes) to Proposal sent -> opens New Quote -> click Custom Trip Builder
+    dragCardToColumn("Arjun Kapoor", "New column", "Proposal sent column");
+    const newQuotePage = screen.getByRole("region", { name: "New Quote" });
+    fireEvent.click(within(newQuotePage).getByRole("button", { name: /Custom Trip Builder/i }));
+
+    // Stays in Leads module and opens Build Custom Trip form inline
+    expect(within(nav).getByRole("button", { name: "Leads" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(nav).getByRole("button", { name: "Trip Builder" })).not.toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const builderPage = screen.getByRole("region", { name: "Build Custom Trip" });
+    expect(within(builderPage).getByLabelText("Name")).toHaveValue("Arjun Kapoor");
+    expect(within(builderPage).getByLabelText("Linked pipeline records")).toHaveTextContent(
+      /LD-201/,
+    );
+
+    // 2. Switching back to From Package stays in Leads New Quote, then back to Custom Trip Builder
+    fireEvent.click(within(builderPage).getByRole("button", { name: /From Package/i }));
+    const returnedQuotePage = screen.getByRole("region", { name: "New Quote" });
+    expect(within(nav).getByRole("button", { name: "Leads" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    fireEvent.click(within(returnedQuotePage).getByRole("button", { name: /Custom Trip Builder/i }));
+
+    const builderPage2 = screen.getByRole("region", { name: "Build Custom Trip" });
+
+    // 3. Preview works inline and Close returns to Build Custom Trip form
+    fireEvent.click(within(builderPage2).getByRole("button", { name: /Preview/i }));
+    expect(within(builderPage2).getByText(/Proposal Total/i)).toBeInTheDocument();
+    fireEvent.click(within(builderPage2).getByRole("button", { name: /^Close$/i }));
+    expect(within(builderPage2).getByLabelText("Name")).toHaveValue("Arjun Kapoor");
+
+    // 4. Cancel returns to Leads board with Arjun Kapoor still in New
+    fireEvent.click(within(builderPage2).getByRole("button", { name: "Cancel" }));
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Arjun Kapoor"),
+    ).toBeInTheDocument();
+
+    // 5. Drag again -> Custom Trip Builder -> fill & Send -> creates quote, moves lead to Proposal sent, stays on Leads
+    dragCardToColumn("Arjun Kapoor", "New column", "Proposal sent column");
+    const quotePage3 = screen.getByRole("region", { name: "New Quote" });
+    fireEvent.click(within(quotePage3).getByRole("button", { name: /Custom Trip Builder/i }));
+
+    const builderPage3 = screen.getByRole("region", { name: "Build Custom Trip" });
+    fireEvent.change(within(builderPage3).getByLabelText("Title"), {
+      target: { value: "Tokyo Custom Tour" },
+    });
+    fireEvent.change(within(builderPage3).getByLabelText("Destination"), {
+      target: { value: "Japan" },
+    });
+    fireEvent.change(within(builderPage3).getByLabelText(/Sell price/i), {
+      target: { value: "160000" },
+    });
+    const [sendBtn] = within(builderPage3).getAllByRole("button", { name: /^Send$/i });
+    fireEvent.click(sendBtn!);
+
+    expect(within(nav).getByRole("button", { name: "Leads" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(
       within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
         "Arjun Kapoor",

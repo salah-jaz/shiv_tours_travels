@@ -125,10 +125,13 @@ export type TravellerDocument = {
   notes?: string;
 };
 
+export type TravellerAgeCategory = "Adult" | "Child";
+
 export type TravellerMember = {
   id: string;
   name: string;
   relation: string;
+  passengerType?: TravellerAgeCategory;
   phone?: string;
   email?: string;
   dob?: string;
@@ -148,6 +151,10 @@ export type Booking = {
   initials: string;
   destination: string;
   travelDate: string;
+  bookedDate?: string;
+  returnDate?: string;
+  days?: number;
+  nights?: number;
   travellers: number;
   amount: number;
   paid: number;
@@ -155,11 +162,57 @@ export type Booking = {
   leadId?: string;
   quoteId?: string;
   customerId?: string;
+  vendorId?: string;
+  adults?: number;
+  children?: number;
+  vendorPricing?: QuoteVendorPricing;
   groupTripId?: string;
   memberIds?: string[];
   requiredDocs?: string[];
   closedAt?: string;
   createdByUserId?: string;
+};
+
+export type VendorCommissionType = "percentage" | "flat";
+
+export type LeadVendorSelection = {
+  country: string;
+  vendorId: string;
+  vendorName?: string;
+  vendorCompany?: string;
+  currency: string;
+  adultRate: number;
+  childRate: number;
+  sameChildRate?: boolean;
+  commissionType: VendorCommissionType;
+  commissionValue: number;
+  exchangeRate: number;
+  updatedAt?: string;
+};
+
+export type QuoteVendorPricing = {
+  vendorId: string;
+  vendorName: string;
+  vendorCompany?: string;
+  country: string;
+  currency: string;
+  exchangeRate: number;
+  adults: number;
+  children: number;
+  adultRate: number;
+  childRate: number;
+  commissionType: VendorCommissionType;
+  commissionValue: number;
+  adultCostLocal: number;
+  childCostLocal: number;
+  commissionLocal: number;
+  totalVendorCostLocal: number;
+  totalWithCommissionLocal?: number;
+  adultCostInr: number;
+  childCostInr: number;
+  commissionInr: number;
+  totalVendorCostInr: number;
+  totalWithCommissionInr?: number;
 };
 
 export type Vendor = {
@@ -169,16 +222,21 @@ export type Vendor = {
   email?: string;
   phone?: string;
   rateCard?: {
+    flights?: number;
     hotels?: number;
     food?: number;
     transport?: number;
     activities?: number;
+    other?: number;
   };
   city: string;
   country: string;
   services: string[];
   currency: string;
   rate: number;
+  adultRate?: number;
+  childRate?: number;
+  sameChildRate?: boolean;
   terms: string;
   pending: number;
   rating: string;
@@ -289,6 +347,7 @@ export type Lead = {
   quoteId?: string;
   bookingId?: string;
   customerId?: string;
+  vendorSelection?: LeadVendorSelection;
 };
 
 export type QuoteStatus = "Draft" | "Sent" | "Interested" | "Accepted" | "Declined";
@@ -303,6 +362,10 @@ export type Quote = {
   destination: string;
   travellers: number;
   travelDate: string;
+  bookedDate?: string;
+  returnDate?: string;
+  days?: number;
+  nights?: number;
   tripTitle: string;
   sellingPrice: number;
   costTotal: number;
@@ -313,6 +376,9 @@ export type Quote = {
   packageId?: string;
   quoteKind?: QuoteKind;
   vendorId?: string;
+  adults?: number;
+  children?: number;
+  vendorPricing?: QuoteVendorPricing;
   serviceCharge?: number;
   expenseBreakdown?: ExpenseBreakdown;
   itinerary?: ItineraryDay[];

@@ -230,6 +230,8 @@ export function TravellerVaultModal({
     });
   };
 
+  const adultsCount = members.filter((member) => (member.passengerType ?? "Adult") === "Adult").length;
+  const childrenCount = members.filter((member) => member.passengerType === "Child").length;
   const readyMembersCount = members.filter((member) =>
     requiredDocs.every((doc) => memberHasDocument(member, doc)),
   ).length;
@@ -262,7 +264,11 @@ export function TravellerVaultModal({
           </strong>
           <span className="lead-summary-meta">
             {profile.phone.trim() || "No phone"} · {profile.email.trim() || "No email"} ·{" "}
-            {members.length} traveller{members.length === 1 ? "" : "s"} · {totalStoredDocs} file
+            {adultsCount} adult{adultsCount === 1 ? "" : "s"}
+            {childrenCount > 0
+              ? `, ${childrenCount} ${childrenCount === 1 ? "child" : "children"}`
+              : ""}{" "}
+            · {totalStoredDocs} file
             {totalStoredDocs === 1 ? "" : "s"} stored
           </span>
         </div>

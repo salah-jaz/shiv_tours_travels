@@ -30,6 +30,7 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { LeadDetailCard } from "@/components/RecordDetailCards";
+import { VendorCommissionPanel } from "@/components/VendorCommissionPanel";
 import { Button } from "@/components/ui/button";
 import { countCustomerDocuments, getBookingDocsProgress } from "@/lib/customer-documents";
 import type { CustomerJourneyData, JourneyStep, TripBatch } from "@/lib/customer-journey";
@@ -38,13 +39,16 @@ import type {
   Customer,
   GroupTrip,
   Lead,
+  LeadVendorSelection,
   Payment,
   Quote,
   QuoteStatus,
   TravelPackage,
   TravellerDocument,
+  Vendor,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
+import { formatVendorCurrency } from "@/lib/vendor-pricing";
 import { getQuoteTypeMeta, paymentsForBooking } from "@/lib/travel-pipeline";
 
 type CustomerJourneyPanelProps = {
@@ -52,8 +56,16 @@ type CustomerJourneyPanelProps = {
   journey: CustomerJourneyData;
   packages: TravelPackage[];
   groupTrips?: GroupTrip[];
+  vendors?: Vendor[];
   accountNameById: Record<string, string>;
   renderStatusPill: (status: string) => ReactNode;
+  onSaveLeadVendorSelection?: (
+    leadId: string,
+    selection: LeadVendorSelection | undefined,
+    pax?: { adults: number; children: number },
+  ) => void;
+  onProceedVendorToQuote?: (lead: Lead) => void;
+  onNotify?: (message: string) => void;
   onEditLead: (lead: Lead) => void;
   onOpenFollowUp: (lead: Lead) => void;
   onNewLeadForCustomer: (journey: CustomerJourneyData) => void;
@@ -83,8 +95,12 @@ export function CustomerJourneyPanel({
   journey,
   packages,
   groupTrips = [],
+  vendors = [],
   accountNameById,
   renderStatusPill,
+  onSaveLeadVendorSelection,
+  onProceedVendorToQuote,
+  onNotify,
   onEditLead,
   onOpenFollowUp,
   onNewLeadForCustomer,
@@ -373,6 +389,24 @@ export function CustomerJourneyPanel({
     );
   }
 
+  if (step === "vendor") {
+    const preferredLeadId =
+      journey.anchor.kind === "lead" ? journey.anchor.id : undefined;
+    return (
+      <VendorCommissionPanel
+        leads={journey.leads}
+        preferredLeadId={preferredLeadId}
+        vendors={vendors}
+        customerName={journey.customerName}
+        onSaveVendorSelection={(leadId, selection, pax) =>
+          onSaveLeadVendorSelection?.(leadId, selection, pax)
+        }
+        {...(onProceedVendorToQuote ? { onProceedToQuote: onProceedVendorToQuote } : {})}
+        {...(onNotify ? { onNotify } : {})}
+      />
+    );
+  }
+
   if (step === "quote") {
     const totalMargin = journey.quotes.reduce(
       (sum, q) => sum + ((q.sellingPrice || 0) - (q.costTotal || 0)),
@@ -601,6 +635,20 @@ export function CustomerJourneyPanel({
                     {quote.createdAt} · {quote.leadId || "—"}
                   </strong>
                 </div>
+                {quote.vendorPricing && (
+                  <div className="quote-back-item">
+                    <span className="price-caption">Vendor &amp; Company Commission</span>
+                    <strong>
+                      {quote.vendorPricing.vendorCompany || quote.vendorPricing.vendorName} · Cost{" "}
+                      {formatVendorCurrency(
+                        quote.vendorPricing.totalVendorCostLocal,
+                        quote.vendorPricing.currency,
+                      )}{" "}
+                      ({formatCurrency(quote.vendorPricing.totalVendorCostInr, "INR")}) · Comm{" "}
+                      {formatCurrency(quote.vendorPricing.commissionInr, "INR")}
+                    </strong>
+                  </div>
+                )}
                 <div className="quote-back-item quote-back-notes">
                   <span className="price-caption">Notes</span>
                   <p className="muted-copy">{quote.notes || "No proposal remarks added."}</p>
@@ -1477,6 +1525,21 @@ export function CustomerJourneyPanel({
                             "Direct booking"}
                         </strong>
                       </div>
+                      {booking.vendorPricing && (
+                        <div className="quote-back-item">
+                          <span className="price-caption">Vendor &amp; Company Commission</span>
+                          <strong>
+                            {booking.vendorPricing.vendorCompany || booking.vendorPricing.vendorName}{" "}
+                            · Cost{" "}
+                            {formatVendorCurrency(
+                              booking.vendorPricing.totalVendorCostLocal,
+                              booking.vendorPricing.currency,
+                            )}{" "}
+                            ({formatCurrency(booking.vendorPricing.totalVendorCostInr, "INR")}) · Comm{" "}
+                            {formatCurrency(booking.vendorPricing.commissionInr, "INR")}
+                          </strong>
+                        </div>
+                      )}
                     </div>
 
                     <div className="booking-back-payments">
