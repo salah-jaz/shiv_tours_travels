@@ -296,7 +296,9 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
               <div className="public-quote-itinerary">
                 {itinerary.map((day) => {
                   const filledSlots = sortSlotsChronologically(
-                    day.slots.filter((slot) => slot.activity.trim().length > 0),
+                    day.slots.filter(
+                      (slot) => (slot.title ?? "").trim().length > 0 || slot.activity.trim().length > 0,
+                    ),
                   );
                   return (
                     <div className="public-quote-day" key={day.id}>
@@ -307,12 +309,20 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
                       {day.detail && <p className="public-quote-day-detail">{day.detail}</p>}
                       {filledSlots.length > 0 && (
                         <ul className="public-quote-slots">
-                          {filledSlots.map((slot) => (
-                            <li key={slot.id}>
-                              <time>{formatItineraryTime(slot.time)}</time>
-                              <span>{slot.activity.trim()}</span>
-                            </li>
-                          ))}
+                          {filledSlots.map((slot) => {
+                            const slotTitle = (slot.title ?? "").trim();
+                            const slotDesc = slot.activity.trim();
+                            return (
+                              <li key={slot.id}>
+                                <time>{formatItineraryTime(slot.time)}</time>
+                                <span>
+                                  {slotTitle && <strong>{slotTitle}</strong>}
+                                  {slotTitle && slotDesc ? " — " : ""}
+                                  {slotDesc}
+                                </span>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </div>

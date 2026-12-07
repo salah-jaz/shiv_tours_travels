@@ -7,6 +7,7 @@ import {
   CalendarCheck2,
   CalendarClock,
   CalendarDays,
+  CalendarRange,
   CheckCircle2,
   CircleDollarSign,
   Compass,
@@ -60,8 +61,17 @@ import type {
   Payment,
   Quote,
 } from "@/lib/travel-data";
-import { computeMonthlyRevenueTrend, formatCurrency } from "@/lib/travel-finance";
-import type { PipelineCounts } from "@/lib/travel-pipeline";
+import {
+  computeRevenueTrend,
+  formatCurrency,
+  formatLocalIsoDate,
+  getBookingEffectiveIsoDate,
+  isIsoDateInRange,
+  parseDeskIsoDate,
+  resolveHeroDateRange,
+  type HeroTimeframe,
+} from "@/lib/travel-finance";
+import { computePipelineCounts, type PipelineCounts } from "@/lib/travel-pipeline";
 
 export type DashboardSection = Section;
 
@@ -70,8 +80,6 @@ export type OverviewViewTarget =
   | { kind: "lead"; id: string }
   | { kind: "customer"; id: string }
   | { kind: "quote"; id: string };
-
-type HeroTimeframe = "month" | "six_months" | "all";
 
 type OverviewDashboardProps = {
   bookings: Booking[];
@@ -168,16 +176,20 @@ export function RevenueAnalyticsChart({
   bookings,
   quotes,
   payments,
+  granularity = "month",
+  periodLabel,
 }: {
   bookings: Booking[];
   quotes: Quote[];
   payments: Payment[];
+  granularity?: "day" | "month";
+  periodLabel?: string;
 }) {
   const [chartMode, setChartMode] = useState<"volume" | "margin">("volume");
 
   const chartData = useMemo(
-    () => computeMonthlyRevenueTrend(bookings, quotes, payments),
-    [bookings, quotes, payments],
+    () => computeRevenueTrend(bookings, quotes, payments, { granularity, limit: null }),
+    [bookings, granularity, payments, quotes],
   );
 
   const totalSales = chartData.reduce((sum, item) => sum + item.sales, 0);
@@ -196,7 +208,11 @@ export function RevenueAnalyticsChart({
         <div className="chart-summary-metrics">
           <div>
             <span className="metric-label">
-              {chartData.length > 0 ? `${chartData.length}-Month Gross Invoiced` : "Gross Invoiced"}
+              {periodLabel
+                ? `${periodLabel} · Gross Invoiced`
+                : chartData.length > 0
+                  ? `${chartData.length}-Month Gross Invoiced`
+                  : "Gross Invoiced"}
             </span>
             <div className="chart-total-row">
               <strong className="chart-total">{formatCompactINR(totalSales)}</strong>
@@ -382,22 +398,126 @@ export function OverviewDashboard({
   onNavigate,
 }: OverviewDashboardProps) {
   const [timeframe, setTimeframe] = useState<HeroTimeframe>("six_months");
+  const [customFrom, setCustomFrom] = useState<string>(() => {
+    const now = new Date();
+    return formatLocalIsoDate(new Date(now.getFullYear(), now.getMonth(), 1, 12, 0, 0, 0));
+  });
+  const [customTo, setCustomTo] = useState<string>(() => formatLocalIsoDate(new Date()));
   const [homeQuery, setHomeQuery] = useState("");
 
-  const collectionRate = grossSales > 0 ? Math.round((collectedPayments / grossSales) * 100) : 0;
-  const wonLeads = leads.filter((lead) => lead.status === "Won").length;
-  const leadConversionRate = leads.length > 0 ? Math.round((wonLeads / leads.length) * 100) : 0;
-
-  const monthlyTrend = useMemo(
-    () => computeMonthlyRevenueTrend(bookings, quotes, payments),
-    [bookings, quotes, payments],
+  const dateRange = useMemo(
+    () => resolveHeroDateRange(timeframe, customFrom, customTo),
+    [customFrom, customTo, timeframe],
   );
 
-  const visibleTrend = useMemo(() => {
-    if (timeframe === "month") return monthlyTrend.slice(-2);
-    if (timeframe === "six_months") return monthlyTrend.slice(-6);
-    return monthlyTrend;
-  }, [monthlyTrend, timeframe]);
+  const isAllTime = timeframe === "all";
+
+  const filteredBookings = useMemo(() => {
+    if (isAllTime) return bookings;
+    return bookings.filter((booking) =>
+      isIsoDateInRange(
+        getBookingEffectiveIsoDate(booking, quotes, payments),
+        dateRange.startIso,
+        dateRange.endIso,
+      ),
+    );
+  }, [bookings, dateRange.endIso, dateRange.startIso, isAllTime, payments, quotes]);
+
+  const filteredLeads = useMemo(() => {
+    if (isAllTime) return leads;
+    return leads.filter((lead) =>
+      isIsoDateInRange(
+        parseDeskIsoDate(lead.createdAt) ??
+          parseDeskIsoDate(lead.travelDate) ??
+          parseDeskIsoDate(lead.followUp),
+        dateRange.startIso,
+        dateRange.endIso,
+      ),
+    );
+  }, [dateRange.endIso, dateRange.startIso, isAllTime, leads]);
+
+  const filteredQuotes = useMemo(() => {
+    if (isAllTime) return quotes;
+    return quotes.filter((quote) =>
+      isIsoDateInRange(
+        parseDeskIsoDate(quote.createdAt) ?? parseDeskIsoDate(quote.travelDate),
+        dateRange.startIso,
+        dateRange.endIso,
+      ),
+    );
+  }, [dateRange.endIso, dateRange.startIso, isAllTime, quotes]);
+
+  const filteredPayments = useMemo(() => {
+    if (isAllTime) return payments;
+    return payments.filter((payment) =>
+      isIsoDateInRange(parseDeskIsoDate(payment.paidAt), dateRange.startIso, dateRange.endIso),
+    );
+  }, [dateRange.endIso, dateRange.startIso, isAllTime, payments]);
+
+  const periodPipeline = useMemo(
+    () =>
+      isAllTime
+        ? pipeline
+        : computePipelineCounts(filteredLeads, filteredQuotes, filteredBookings),
+    [filteredBookings, filteredLeads, filteredQuotes, isAllTime, pipeline],
+  );
+
+  const periodGrossSales = useMemo(
+    () =>
+      isAllTime
+        ? grossSales
+        : filteredBookings.reduce((sum, booking) => sum + booking.amount, 0),
+    [filteredBookings, grossSales, isAllTime],
+  );
+
+  const periodCollectedPayments = useMemo(
+    () =>
+      isAllTime
+        ? collectedPayments
+        : filteredPayments.reduce((sum, payment) => sum + payment.amount, 0),
+    [collectedPayments, filteredPayments, isAllTime],
+  );
+
+  const periodPendingCustomerPayments = isAllTime
+    ? pendingCustomerPayments
+    : periodPipeline.outstanding;
+
+  const periodLeadPipelineValue = useMemo(
+    () =>
+      isAllTime
+        ? leadPipelineValue
+        : filteredLeads
+            .filter((lead) => lead.status !== "Lost" && lead.status !== "Won")
+            .reduce((sum, lead) => sum + lead.budget, 0),
+    [filteredLeads, isAllTime, leadPipelineValue],
+  );
+
+  const periodBookedPaid = useMemo(
+    () => filteredBookings.reduce((sum, booking) => sum + booking.paid, 0),
+    [filteredBookings],
+  );
+
+  const collectionRate =
+    periodGrossSales > 0
+      ? Math.min(
+          100,
+          Math.round(
+            ((isAllTime ? periodCollectedPayments : periodBookedPaid) / periodGrossSales) * 100,
+          ),
+        )
+      : 0;
+  const wonLeads = filteredLeads.filter((lead) => lead.status === "Won").length;
+  const leadConversionRate =
+    filteredLeads.length > 0 ? Math.round((wonLeads / filteredLeads.length) * 100) : 0;
+
+  const visibleTrend = useMemo(
+    () =>
+      computeRevenueTrend(filteredBookings, quotes, payments, {
+        granularity: dateRange.granularity,
+        limit: null,
+      }),
+    [dateRange.granularity, filteredBookings, payments, quotes],
+  );
 
   const peakMonth = useMemo(() => {
     if (visibleTrend.length === 0) return null;
@@ -415,11 +535,25 @@ export function OverviewDashboard({
       : collectionRate;
 
   const activeQuotesCount = useMemo(
+    () =>
+      filteredQuotes.filter((quote) => quote.status === "Sent" || quote.status === "Draft").length,
+    [filteredQuotes],
+  );
+
+  const quoteAcceptanceValue = useMemo(
+    () =>
+      filteredQuotes
+        .filter((quote) => quote.status === "Sent" || quote.status === "Draft")
+        .reduce((sum, quote) => sum + quote.sellingPrice, 0),
+    [filteredQuotes],
+  );
+
+  const liveActiveQuotesCount = useMemo(
     () => quotes.filter((quote) => quote.status === "Sent" || quote.status === "Draft").length,
     [quotes],
   );
 
-  const quoteAcceptanceValue = useMemo(
+  const liveQuoteAcceptanceValue = useMemo(
     () =>
       quotes
         .filter((quote) => quote.status === "Sent" || quote.status === "Draft")
@@ -429,13 +563,13 @@ export function OverviewDashboard({
 
   const salesFunnelTiers = useMemo(() => {
     const groups = {
-      New: leads.filter((lead) => getPipelineColumn(lead.status) === "New"),
-      Contacted: leads.filter((lead) => getPipelineColumn(lead.status) === "Contacted"),
-      "Proposal Sent": leads.filter(
+      New: filteredLeads.filter((lead) => getPipelineColumn(lead.status) === "New"),
+      Contacted: filteredLeads.filter((lead) => getPipelineColumn(lead.status) === "Contacted"),
+      "Proposal Sent": filteredLeads.filter(
         (lead) => getPipelineColumn(lead.status) === "Proposal sent",
       ),
-      Won: leads.filter((lead) => getPipelineColumn(lead.status) === "Won"),
-      Lost: leads.filter((lead) => getPipelineColumn(lead.status) === "Lost"),
+      Won: filteredLeads.filter((lead) => getPipelineColumn(lead.status) === "Won"),
+      Lost: filteredLeads.filter((lead) => getPipelineColumn(lead.status) === "Lost"),
     };
 
     const specs = [
@@ -454,7 +588,7 @@ export function OverviewDashboard({
         budget: items.reduce((sum, lead) => sum + (lead.budget || 0), 0),
       };
     });
-  }, [leads]);
+  }, [filteredLeads]);
 
   const followUpQueue = useMemo(() => {
     const open = leads
@@ -627,7 +761,7 @@ export function OverviewDashboard({
     const statuses: BookingStatus[] = ["Confirmed", "Partially paid", "Awaiting payment", "Closed"];
     return statuses
       .map((status) => {
-        const items = bookings.filter((booking) => booking.status === status);
+        const items = filteredBookings.filter((booking) => booking.status === status);
         return {
           status,
           key: status.replace(/\s+/g, "-"),
@@ -637,7 +771,7 @@ export function OverviewDashboard({
         };
       })
       .filter((item) => item.count > 0);
-  }, [bookings]);
+  }, [filteredBookings]);
 
   const destinationPerformance = useMemo(() => {
     const map = new Map<
@@ -652,7 +786,7 @@ export function OverviewDashboard({
       }
     >();
 
-    for (const booking of bookings) {
+    for (const booking of filteredBookings) {
       const label = booking.destination.split(",")[0]?.trim() || booking.destination;
       const current = map.get(label) ?? {
         destination: label,
@@ -674,12 +808,12 @@ export function OverviewDashboard({
     return Array.from(map.values())
       .sort((a, b) => b.total - a.total)
       .slice(0, 6);
-  }, [bookings]);
+  }, [filteredBookings]);
 
   const leadFunnelStages = useMemo(() => {
     const stages = ["New", "Contacted", "Qualified", "Proposal sent", "Won"] as const;
     const rows = stages.map((stage) => {
-      const matched = leads.filter((lead) => lead.status === stage);
+      const matched = filteredLeads.filter((lead) => lead.status === stage);
       return {
         stage,
         count: matched.length,
@@ -691,21 +825,22 @@ export function OverviewDashboard({
       ...row,
       widthPct: Math.max((row.count / maxCount) * 100, row.count > 0 ? 14 : 4),
     }));
-  }, [leads]);
+  }, [filteredLeads]);
 
   const paymentMethodMix = useMemo(() => {
     const totals = new Map<string, number>();
-    for (const payment of payments) {
+    for (const payment of filteredPayments) {
       totals.set(payment.method, (totals.get(payment.method) ?? 0) + payment.amount);
     }
     return Array.from(totals.entries())
       .map(([method, amount]) => ({
         method,
         amount,
-        share: collectedPayments > 0 ? Math.round((amount / collectedPayments) * 100) : 0,
+        share:
+          periodCollectedPayments > 0 ? Math.round((amount / periodCollectedPayments) * 100) : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [collectedPayments, payments]);
+  }, [filteredPayments, periodCollectedPayments]);
 
   const upcomingDepartures = useMemo(
     () => bookings.filter((booking) => booking.status !== "Closed").slice(0, 4),
@@ -833,19 +968,70 @@ export function OverviewDashboard({
               >
                 All Time
               </button>
+              <button
+                type="button"
+                data-active={timeframe === "custom"}
+                onClick={() => setTimeframe("custom")}
+              >
+                <CalendarRange size={12} /> Custom
+              </button>
             </div>
+            {timeframe === "custom" && (
+              <div className="dash-custom-date-bar" role="group" aria-label="Custom date range">
+                <label className="dash-custom-date-field">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    aria-label="Custom from date"
+                    value={customFrom}
+                    max={customTo || undefined}
+                    onChange={(event) => {
+                      const nextFrom = event.target.value;
+                      setCustomFrom(nextFrom);
+                      if (nextFrom && customTo && nextFrom > customTo) {
+                        setCustomTo(nextFrom);
+                      }
+                    }}
+                  />
+                </label>
+                <span className="dash-custom-date-sep" aria-hidden="true">
+                  →
+                </span>
+                <label className="dash-custom-date-field">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    aria-label="Custom to date"
+                    value={customTo}
+                    min={customFrom || undefined}
+                    onChange={(event) => {
+                      const nextTo = event.target.value;
+                      setCustomTo(nextTo);
+                      if (nextTo && customFrom && nextTo < customFrom) {
+                        setCustomFrom(nextTo);
+                      }
+                    }}
+                  />
+                </label>
+                {dateRange.dayCount !== null && (
+                  <span className="dash-custom-date-span">
+                    {dateRange.dayCount} {dateRange.dayCount === 1 ? "day" : "days"}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="dash-hero-pulse-grid">
               <div className="dash-hero-pulse-pill">
                 <CalendarDays size={13} />
-                <span>{trendLatest?.month ?? "Live DB"}</span>
+                <span>{dateRange.label}</span>
               </div>
               <div className="dash-hero-pulse-pill">
                 <Target size={13} />
-                <span>{pipeline.leadsOpen} open leads</span>
+                <span>{periodPipeline.leadsOpen} open leads</span>
               </div>
               <div className="dash-hero-pulse-pill">
                 <Compass size={13} />
-                <span>{pipeline.bookingsOpen} active trips</span>
+                <span>{periodPipeline.bookingsOpen} active trips</span>
               </div>
             </div>
           </div>
@@ -865,11 +1051,11 @@ export function OverviewDashboard({
             </span>
             <div className="dash-kpi-head-copy">
               <span className="dash-kpi-label">Open Pipeline</span>
-              <strong className="dash-kpi-value">{formatCurrency(leadPipelineValue)}</strong>
+              <strong className="dash-kpi-value">{formatCurrency(periodLeadPipelineValue)}</strong>
             </div>
           </div>
           <div className="dash-kpi-foot">
-            <span className="dash-pill blue">{leads.length} total leads</span>
+            <span className="dash-pill blue">{filteredLeads.length} total leads</span>
             <span className="dash-kpi-hint">{leadConversionRate}% win rate</span>
           </div>
         </button>
@@ -885,7 +1071,7 @@ export function OverviewDashboard({
             </span>
             <div className="dash-kpi-head-copy">
               <span className="dash-kpi-label">Booked Revenue</span>
-              <strong className="dash-kpi-value">{formatCurrency(grossSales)}</strong>
+              <strong className="dash-kpi-value">{formatCurrency(periodGrossSales)}</strong>
             </div>
           </div>
           <div className="dash-kpi-progress">
@@ -897,7 +1083,7 @@ export function OverviewDashboard({
             </div>
             <span className="dash-kpi-meta">
               <span>{collectionRate}% collected</span>
-              <span>{bookings.length} files</span>
+              <span>{filteredBookings.length} files</span>
             </span>
           </div>
         </button>
@@ -913,13 +1099,14 @@ export function OverviewDashboard({
             </span>
             <div className="dash-kpi-head-copy">
               <span className="dash-kpi-label">Cash Collected</span>
-              <strong className="dash-kpi-value">{formatCurrency(collectedPayments)}</strong>
+              <strong className="dash-kpi-value">{formatCurrency(periodCollectedPayments)}</strong>
             </div>
           </div>
           <div className="dash-kpi-foot">
             <span className="dash-pill purple">{activeQuotesCount} active quotes</span>
             <span className="dash-kpi-hint">
-              {payments.length} receipts · {formatCompactINR(pipeline.quoteMargin)} margin
+              {filteredPayments.length} receipts · {formatCompactINR(periodPipeline.quoteMargin)}{" "}
+              margin
             </span>
           </div>
         </button>
@@ -935,15 +1122,17 @@ export function OverviewDashboard({
             </span>
             <div className="dash-kpi-head-copy">
               <span className="dash-kpi-label">Receivables Due</span>
-              <strong className="dash-kpi-value">{formatCurrency(pendingCustomerPayments)}</strong>
+              <strong className="dash-kpi-value">
+                {formatCurrency(periodPendingCustomerPayments)}
+              </strong>
             </div>
           </div>
           <div className="dash-kpi-foot">
             <span className="dash-pill warning">
-              {pipeline.awaitingPayment + pipeline.partiallyPaid} files due
+              {periodPipeline.awaitingPayment + periodPipeline.partiallyPaid} files due
             </span>
             <span className="dash-kpi-hint">
-              {pipeline.awaitingPayment} unpaid · {pipeline.partiallyPaid} partial
+              {periodPipeline.awaitingPayment} unpaid · {periodPipeline.partiallyPaid} partial
             </span>
           </div>
         </button>
@@ -1036,7 +1225,7 @@ export function OverviewDashboard({
           >
             <Send size={14} />
             <span>
-              {activeQuotesCount} Quotes ({formatCompactINR(quoteAcceptanceValue)})
+              {liveActiveQuotesCount} Quotes ({formatCompactINR(liveQuoteAcceptanceValue)})
             </span>
           </button>
           <button
@@ -1113,7 +1302,9 @@ export function OverviewDashboard({
                   ? "This Month"
                   : timeframe === "six_months"
                     ? "6-Month Trajectory"
-                    : "Full History"}
+                    : timeframe === "custom"
+                      ? dateRange.label
+                      : "Full History"}
               </span>
               <h2>Revenue Overview</h2>
             </div>
@@ -1125,7 +1316,7 @@ export function OverviewDashboard({
           </div>
 
           <div className="dash-curve-headline">
-            <strong>{formatCompactINR(grossSales)}</strong>
+            <strong>{formatCompactINR(periodGrossSales)}</strong>
             <span className="dash-pill positive">
               <TrendingUp size={12} />{" "}
               {trendDeltaPct >= 0 ? `+${trendDeltaPct}%` : `${trendDeltaPct}%`}
@@ -1365,7 +1556,13 @@ export function OverviewDashboard({
               Reports <ArrowRight size={14} />
             </Button>
           </div>
-          <RevenueAnalyticsChart bookings={bookings} quotes={quotes} payments={payments} />
+          <RevenueAnalyticsChart
+            bookings={filteredBookings}
+            quotes={quotes}
+            payments={filteredPayments}
+            granularity={dateRange.granularity}
+            periodLabel={dateRange.label}
+          />
         </div>
 
         <div className="section-card dash-status-card">
@@ -1573,7 +1770,7 @@ export function OverviewDashboard({
           <div className="dash-mix-block">
             <div className="dash-mix-header">
               <span>Payment Channels</span>
-              <strong>{formatCurrency(collectedPayments)}</strong>
+              <strong>{formatCurrency(periodCollectedPayments)}</strong>
             </div>
             {paymentMethodMix.length === 0 ? (
               <span className="muted-copy">No payments recorded yet.</span>

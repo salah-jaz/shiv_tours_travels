@@ -22,6 +22,7 @@ import type {
   Lead,
   Quote,
   TravelPackage,
+  Vendor,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
 import { getQuoteTypeMeta } from "@/lib/travel-pipeline";
@@ -31,6 +32,7 @@ type WonBookingModalProps = {
   quotes: Quote[];
   packages: TravelPackage[];
   groupTrips: GroupTrip[];
+  vendors?: Vendor[] | undefined;
   customers: Customer[];
   leads: Lead[];
   destinationSuggestions: string[];
@@ -54,6 +56,7 @@ export function WonBookingModal({
   quotes,
   packages,
   groupTrips,
+  vendors = [],
   customers,
   leads,
   destinationSuggestions,
@@ -267,6 +270,7 @@ export function WonBookingModal({
               key={`${lead.id}-${formResetKey}`}
               packages={packages}
               groupTrips={groupTrips}
+              vendors={vendors}
               customers={customers}
               leads={leads}
               destinationSuggestions={destinationSuggestions}

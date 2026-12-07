@@ -8,7 +8,7 @@ import type {
   Quote,
 } from "@/lib/travel-data";
 
-export type JourneyStep = "lead" | "quote" | "client" | "booking";
+export type JourneyStep = "lead" | "vendor" | "quote" | "client" | "booking";
 
 export type JourneyAnchor =
   | { kind: "lead"; id: string }

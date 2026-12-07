@@ -317,7 +317,9 @@ export function PrintableBookingSheet({
           <div className="quote-print-itinerary">
             {itinerary.map((day) => {
               const filledSlots = sortSlotsChronologically(
-                day.slots.filter((slot) => slot.activity.trim().length > 0),
+                day.slots.filter(
+                  (slot) => (slot.title ?? "").trim().length > 0 || slot.activity.trim().length > 0,
+                ),
               );
               return (
                 <div className="quote-print-day" key={day.id}>
@@ -328,12 +330,20 @@ export function PrintableBookingSheet({
                   {day.detail && <p className="quote-print-day-detail">{day.detail}</p>}
                   {filledSlots.length > 0 && (
                     <ul className="quote-print-slots">
-                      {filledSlots.map((slot) => (
-                        <li key={slot.id}>
-                          <time>{formatItineraryTime(slot.time)}</time>
-                          <span>{slot.activity.trim()}</span>
-                        </li>
-                      ))}
+                      {filledSlots.map((slot) => {
+                        const slotTitle = (slot.title ?? "").trim();
+                        const slotDesc = slot.activity.trim();
+                        return (
+                          <li key={slot.id}>
+                            <time>{formatItineraryTime(slot.time)}</time>
+                            <span>
+                              {slotTitle && <strong>{slotTitle}</strong>}
+                              {slotTitle && slotDesc ? " — " : ""}
+                              {slotDesc}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>

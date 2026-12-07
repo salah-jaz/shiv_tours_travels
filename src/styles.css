@@ -1800,6 +1800,7 @@
 
 .dash-timeframe-pills {
   display: inline-flex;
+  flex-wrap: wrap;
   padding: 3px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.88);
@@ -1813,6 +1814,9 @@
 }
 
 .dash-timeframe-pills button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 5px 12px;
   border: 0;
   border-radius: 9999px;
@@ -1845,6 +1849,89 @@
   background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(234, 88, 12, 0.35);
+}
+
+.dash-custom-date-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(234, 88, 12, 0.24);
+  box-shadow: 0 6px 16px -10px rgba(234, 88, 12, 0.28);
+  backdrop-filter: blur(8px);
+}
+
+.dark .dash-custom-date-bar {
+  background: rgba(28, 15, 16, 0.72);
+  border-color: rgba(251, 146, 60, 0.24);
+}
+
+.dash-custom-date-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #78716c;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dark .dash-custom-date-field {
+  color: #d6d3d1;
+}
+
+.dash-custom-date-field input[type="date"] {
+  border: 1px solid rgba(234, 88, 12, 0.22);
+  border-radius: 8px;
+  background: rgba(255, 247, 237, 0.65);
+  color: #1c1917;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 7px;
+  outline: none;
+  cursor: pointer;
+}
+
+.dash-custom-date-field input[type="date"]:focus {
+  border-color: #ea580c;
+  box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.16);
+}
+
+.dark .dash-custom-date-field input[type="date"] {
+  background: rgba(15, 23, 42, 0.68);
+  border-color: rgba(251, 146, 60, 0.25);
+  color: #f5f5f4;
+  color-scheme: dark;
+}
+
+.dash-custom-date-sep {
+  color: #c2410c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dark .dash-custom-date-sep {
+  color: #fdba74;
+}
+
+.dash-custom-date-span {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(234, 88, 12, 0.12);
+  color: #c2410c;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dark .dash-custom-date-span {
+  background: rgba(251, 146, 60, 0.18);
+  color: #fdba74;
 }
 
 .dash-hero-pulse-grid {
@@ -4732,8 +4819,35 @@
 .itinerary-slot {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: start;
   gap: 10px;
+}
+
+.itinerary-slot-edit {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.itinerary-slot-title {
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.itinerary-slot-title::placeholder {
+  color: var(--color-muted-foreground);
+  font-weight: 500;
+  opacity: 0.72;
+}
+
+.itinerary-slot-title:focus-visible {
+  box-shadow: 0 1px var(--color-ring);
 }
 
 .itinerary-slot-time-wrap {
@@ -4765,11 +4879,11 @@
 
 .itinerary-slot-activity {
   min-width: 0;
-  padding: 4px 0;
+  padding: 2px 0;
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--color-ink);
+  color: var(--color-muted-foreground);
   font-size: 13px;
 }
 
@@ -4804,12 +4918,23 @@
   font-size: 12px;
 }
 
+.itinerary-day-badge {
+  display: grid;
+  gap: 2px;
+}
+
 .itinerary-day {
   color: var(--accent-ink);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.itinerary-day-date {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .itinerary-edit {
@@ -12009,7 +12134,7 @@
 .journey-workflow-steps {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--step-count, 4), minmax(0, 1fr));
   gap: 0;
   padding: 5px;
   border-radius: 0.9rem;
@@ -16263,6 +16388,1082 @@
   .booking-print-balance strong {
     color: #fdba74;
   }
+
+  /* Royal Emerald & Champagne Gold Concierge Folio (.sh-folio) */
+  .sh-folio {
+    max-width: 100%;
+    margin: 0;
+    font-family: "IBM Plex Sans", var(--font-sans, system-ui, sans-serif);
+    color: #1c1917;
+  }
+
+  .sh-folio .is-mono {
+    font-family: "IBM Plex Mono", var(--font-mono, monospace);
+  }
+
+  .sh-folio-page {
+    position: relative;
+    background: #faf8f3;
+    color: #1c1917;
+    break-after: page;
+    page-break-after: always;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .sh-folio-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  /* Page 1: Asymmetrical Emerald Spine & Full-Bleed Destination Showcase */
+  .sh-folio-cover {
+    min-height: 266mm;
+    display: grid;
+    grid-template-columns: 40% 60%;
+    border: 1px solid #d6cbb5;
+    background: #faf8f3;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-cover-spine {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 26px 22px;
+    background: linear-gradient(175deg, #022c22 0%, #064e3b 62%, #042f2e 100%);
+    border-right: 2px solid #c59b4b;
+    color: #faf8f3;
+  }
+
+  .sh-folio-crest-block {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .sh-folio-crest-svg {
+    width: 54px;
+    height: 54px;
+  }
+
+  .sh-folio-crest-text strong {
+    display: block;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    line-height: 1;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-crest-text span {
+    display: block;
+    margin-top: 5px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    color: #d6cbb5;
+  }
+
+  .sh-folio-crest-text small {
+    display: block;
+    margin-top: 3px;
+    font-size: 10px;
+    font-style: italic;
+    color: #c59b4b;
+  }
+
+  .sh-folio-spine-meta {
+    display: grid;
+    gap: 16px;
+    margin: auto 0;
+    padding: 20px 0;
+  }
+
+  .sh-folio-spine-divider {
+    width: 44px;
+    height: 1px;
+    background: #c59b4b;
+  }
+
+  .sh-folio-spine-field span {
+    display: block;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #c59b4b;
+  }
+
+  .sh-folio-spine-field strong {
+    display: block;
+    margin-top: 3px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  .sh-folio-spine-field strong.is-serif-guest {
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 21px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-spine-field small {
+    display: block;
+    margin-top: 2px;
+    font-size: 10px;
+    color: #cbd5e1;
+  }
+
+  .sh-folio-spine-quote-box {
+    padding: 13px 14px;
+    border: 1px solid rgba(212, 175, 55, 0.55);
+    background: rgba(2, 44, 34, 0.72);
+  }
+
+  .sh-folio-spine-quote-box span {
+    display: block;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #c59b4b;
+  }
+
+  .sh-folio-spine-quote-box strong {
+    display: block;
+    margin-top: 4px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: #f5e6b3;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sh-folio-spine-quote-box small {
+    display: block;
+    margin-top: 3px;
+    font-size: 9.5px;
+    color: #d1fae5;
+  }
+
+  .sh-folio-cover-stage {
+    display: flex;
+    flex-direction: column;
+    background: #faf8f3;
+  }
+
+  .sh-folio-cover-photo-wrap {
+    margin: 0;
+    position: relative;
+    background: #022c22;
+  }
+
+  .sh-folio-cover-photo {
+    display: block;
+    width: 100%;
+    height: 158mm;
+    object-fit: cover;
+  }
+
+  .sh-folio-cover-photo-plate {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 18px;
+    background: #042f2e;
+    border-top: 1px solid #c59b4b;
+    border-bottom: 1.5px solid #c59b4b;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-cover-editorial {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 20px 22px 22px;
+  }
+
+  .sh-folio-cover-kicker {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #b45309;
+  }
+
+  .sh-folio-cover-editorial h1 {
+    margin: 6px 0 0;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    color: #022c22;
+  }
+
+  .sh-folio-gold-rule {
+    width: 64px;
+    height: 2px;
+    margin: 12px 0 14px;
+    background: linear-gradient(90deg, #b45309 0%, #d4af37 100%);
+  }
+
+  .sh-folio-cover-specs {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid #d6cbb5;
+  }
+
+  .sh-folio-cover-specs > div {
+    padding: 9px 10px 9px 0;
+    border-bottom: 1px solid #e7dfd0;
+  }
+
+  .sh-folio-cover-specs > div:nth-child(even) {
+    padding-left: 12px;
+    border-left: 1px solid #e7dfd0;
+  }
+
+  .sh-folio-cover-specs dt {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #78716c;
+  }
+
+  .sh-folio-cover-specs dt svg {
+    color: #064e3b;
+  }
+
+  .sh-folio-cover-specs dd {
+    margin: 3px 0 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #1c1917;
+  }
+
+  /* Pages 2–5: Warm Ivory Folio Stationery */
+  .sh-folio-ivory-page {
+    padding: 20px 24px;
+    border: 1px solid #dfd5c2;
+    background: #faf8f3;
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .sh-folio-reg-tl,
+  .sh-folio-reg-br {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+  }
+
+  .sh-folio-reg-tl {
+    top: 8px;
+    left: 8px;
+    border-top: 1.5px solid #c59b4b;
+    border-left: 1.5px solid #c59b4b;
+  }
+
+  .sh-folio-reg-br {
+    bottom: 8px;
+    right: 8px;
+    border-bottom: 1.5px solid #c59b4b;
+    border-right: 1.5px solid #c59b4b;
+  }
+
+  .sh-folio-page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 8px;
+    margin-bottom: 14px;
+    border-bottom: 1.5px solid #c59b4b;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #57534e;
+  }
+
+  .sh-folio-header-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #022c22;
+  }
+
+  .sh-folio-header-brand svg {
+    color: #b45309;
+  }
+
+  .sh-folio-heading {
+    margin: 0 0 10px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #022c22;
+  }
+
+  /* Page 2: Hairline Summary Ledger & Keycard Sleeve */
+  .sh-folio-ledger-grid {
+    margin: 0 0 12px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid #d6cbb5;
+    background: #ffffff;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-ledger-grid > div {
+    padding: 7px 11px;
+    border-bottom: 1px solid #e7dfd0;
+    border-right: 1px solid #e7dfd0;
+  }
+
+  .sh-folio-ledger-grid > div:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .sh-folio-ledger-grid > div.is-span {
+    grid-column: 1 / -1;
+    border-right: 0;
+    background: #f5f1e8;
+  }
+
+  .sh-folio-ledger-grid dt {
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #78716c;
+  }
+
+  .sh-folio-ledger-grid dd {
+    margin: 2px 0 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: #1c1917;
+    line-height: 1.4;
+  }
+
+  .sh-folio-keycard-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+    background: linear-gradient(135deg, #022c22 0%, #064e3b 100%);
+    border-left: 3px solid #c59b4b;
+    color: #faf8f3;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-keycard-strip span {
+    display: block;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #c59b4b;
+  }
+
+  .sh-folio-keycard-strip strong {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #ffffff;
+  }
+
+  /* Vertical Gold Spine Itinerary Timeline */
+  .sh-folio-itinerary-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #d6cbb5;
+  }
+
+  .sh-folio-itinerary-header h3 {
+    margin: 0;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 16px;
+    font-weight: 700;
+    color: #022c22;
+  }
+
+  .sh-folio-itinerary-header span {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    color: #b45309;
+  }
+
+  .sh-folio-empty-state {
+    margin: 0;
+    padding: 12px 14px;
+    border-left: 2px solid #c59b4b;
+    background: #ffffff;
+    font-size: 11px;
+    color: #57534e;
+  }
+
+  .sh-folio-timeline {
+    position: relative;
+    padding-left: 14px;
+    border-left: 1.5px solid #c59b4b;
+    display: grid;
+    gap: 12px;
+  }
+
+  .sh-folio-day-entry {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 10px;
+    padding: 9px 12px;
+    background: #ffffff;
+    border: 1px solid #e7dfd0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-day-marker {
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    background: #042f2e;
+    border: 1.5px solid #c59b4b;
+    color: #f5e6b3;
+    display: grid;
+    place-items: center;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  .sh-folio-day-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    color: #022c22;
+  }
+
+  .sh-folio-day-head span {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #b45309;
+  }
+
+  .sh-folio-day-head strong {
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+
+  .sh-folio-day-detail {
+    margin: 4px 0 0;
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: #57534e;
+  }
+
+  .sh-folio-slot-rows {
+    margin: 7px 0 0;
+    padding: 6px 0 0;
+    border-top: 1px solid #f0eadc;
+    list-style: none;
+    display: grid;
+    gap: 4px;
+    font-size: 10.5px;
+    line-height: 1.45;
+  }
+
+  .sh-folio-slot-rows li {
+    display: grid;
+    grid-template-columns: 64px 1fr;
+    gap: 8px;
+  }
+
+  .sh-folio-slot-rows time {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #064e3b;
+  }
+
+  /* Page 3: Emerald Investment Plaque & Hairline Columns */
+  .sh-folio-investment-plaque {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+    background: linear-gradient(135deg, #022c22 0%, #064e3b 100%);
+    border-top: 2px solid #c59b4b;
+    border-bottom: 2px solid #c59b4b;
+    color: #faf8f3;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-invest-primary span,
+  .sh-folio-invest-metrics span {
+    display: block;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #c59b4b;
+  }
+
+  .sh-folio-invest-primary strong {
+    display: block;
+    margin-top: 4px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 28px;
+    font-weight: 700;
+    color: #f5e6b3;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sh-folio-invest-metrics {
+    display: flex;
+    gap: 20px;
+    padding-left: 20px;
+    border-left: 1px solid rgba(212, 175, 55, 0.4);
+    text-align: right;
+  }
+
+  .sh-folio-invest-metrics strong {
+    display: block;
+    margin-top: 3px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 16px;
+    font-weight: 600;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sh-folio-scope-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: #ffffff;
+    border: 1px solid #e7dfd0;
+    margin-bottom: 16px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-scope-col {
+    padding: 14px 16px;
+  }
+
+  .sh-folio-scope-col.is-include {
+    border-right: 1px solid #d6cbb5;
+  }
+
+  .sh-folio-scope-col h3 {
+    margin: 0 0 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #d6cbb5;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #022c22;
+  }
+
+  .sh-folio-scope-col ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+    font-size: 11px;
+    line-height: 1.45;
+    color: #292524;
+  }
+
+  .sh-folio-scope-col li {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+  }
+
+  .sh-folio-scope-col.is-include svg {
+    color: #064e3b;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .sh-folio-scope-col.is-exclude svg {
+    color: #b45309;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .sh-folio-advisory-band {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-advisory-col {
+    padding: 13px 15px;
+    background: #f5f1e8;
+    border-top: 2px solid #b45309;
+  }
+
+  .sh-folio-advisory-col h3 {
+    margin: 0 0 8px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #022c22;
+  }
+
+  .sh-folio-advisory-col ol,
+  .sh-folio-advisory-col ul {
+    margin: 0;
+    padding-left: 16px;
+    display: grid;
+    gap: 5px;
+    font-size: 10.5px;
+    line-height: 1.48;
+    color: #44403c;
+  }
+
+  /* Page 4: Terms, Private Bank Ledger & Emerald Confirm Pass */
+  .sh-folio-terms-list {
+    padding: 13px 16px;
+    margin-bottom: 16px;
+    background: #ffffff;
+    border: 1px solid #e7dfd0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-terms-list ol {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 6px;
+    font-size: 10.8px;
+    line-height: 1.5;
+    color: #292524;
+  }
+
+  .sh-folio-settlement-row {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    gap: 14px;
+    margin-bottom: 16px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-bank-ledger {
+    padding: 14px 16px;
+    background: #ffffff;
+    border: 1px solid #d6cbb5;
+    border-top: 2px solid #064e3b;
+  }
+
+  .sh-folio-bank-ledger h3 {
+    margin: 0 0 10px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 15px;
+    font-weight: 700;
+    color: #022c22;
+  }
+
+  .sh-folio-bank-ledger dl {
+    margin: 0;
+    display: grid;
+    gap: 7px;
+  }
+
+  .sh-folio-bank-ledger dl > div {
+    display: grid;
+    grid-template-columns: 38% 1fr;
+    padding-bottom: 5px;
+    border-bottom: 1px solid #f0eadc;
+    font-size: 11px;
+  }
+
+  .sh-folio-bank-ledger dl > div:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .sh-folio-bank-ledger dt {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #78716c;
+  }
+
+  .sh-folio-bank-ledger dd {
+    margin: 0;
+    font-weight: 600;
+    color: #1c1917;
+  }
+
+  .sh-folio-confirm-plaque {
+    padding: 14px;
+    background: linear-gradient(160deg, #022c22 0%, #064e3b 100%);
+    border: 1px solid #c59b4b;
+    color: #faf8f3;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 7px;
+    text-align: center;
+  }
+
+  .sh-folio-confirm-kicker {
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-qr-svg {
+    width: 108px;
+    height: 108px;
+    border: 2px solid #c59b4b;
+    border-radius: 6px;
+  }
+
+  .sh-folio-confirm-plaque strong {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #ffffff;
+  }
+
+  .sh-folio-confirm-plaque small {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 9.5px;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-curator-signoff {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 13px 16px;
+    background: #f5f1e8;
+    border-left: 3px solid #064e3b;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-curator-signoff strong {
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 13.5px;
+    color: #022c22;
+  }
+
+  .sh-folio-curator-signoff p {
+    margin: 3px 0 0;
+    font-size: 10.5px;
+    color: #57534e;
+    max-width: 390px;
+  }
+
+  .sh-folio-curator-badge {
+    display: grid;
+    justify-items: end;
+    gap: 2px;
+    text-align: right;
+    font-size: 10.5px;
+    color: #064e3b;
+  }
+
+  .sh-folio-curator-badge span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+  }
+
+  /* Page 5: THE SHIV STANDARD, Guest Endorsements & Destination Desk */
+  .sh-folio-back-folio {
+    min-height: 266mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sh-folio-emerald-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 20px;
+    background: linear-gradient(135deg, #022c22 0%, #064e3b 100%);
+    border-bottom: 2px solid #c59b4b;
+    color: #faf8f3;
+  }
+
+  .sh-folio-banner-kicker {
+    display: block;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #c59b4b;
+  }
+
+  .sh-folio-emerald-banner h2 {
+    margin: 4px 0 5px;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-emerald-banner p {
+    margin: 0;
+    font-size: 10.8px;
+    line-height: 1.5;
+    color: #e2e8f0;
+    max-width: 390px;
+  }
+
+  .sh-folio-seal-metrics {
+    display: flex;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .sh-folio-seal-item {
+    padding: 10px 12px;
+    border: 1px solid rgba(212, 175, 55, 0.5);
+    background: rgba(2, 44, 34, 0.65);
+    text-align: center;
+    min-width: 100px;
+  }
+
+  .sh-folio-stars {
+    display: flex;
+    justify-content: center;
+    gap: 2px;
+    margin-bottom: 3px;
+  }
+
+  .sh-folio-seal-item strong {
+    display: block;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 16px;
+    font-weight: 700;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-seal-item span {
+    display: block;
+    margin-top: 2px;
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #d1fae5;
+  }
+
+  .sh-folio-pillars-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .sh-folio-pillar {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #ffffff;
+    border: 1px solid #e7dfd0;
+    border-top: 2px solid #c59b4b;
+  }
+
+  .sh-folio-pillar svg {
+    color: #064e3b;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .sh-folio-pillar h3 {
+    margin: 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #022c22;
+  }
+
+  .sh-folio-pillar p {
+    margin: 3px 0 0;
+    font-size: 10px;
+    line-height: 1.45;
+    color: #57534e;
+  }
+
+  .sh-folio-sublabel {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: #064e3b;
+  }
+
+  .sh-folio-sublabel svg {
+    color: #b45309;
+  }
+
+  .sh-folio-quotes-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .sh-folio-pullquote {
+    margin: 0;
+    padding: 11px 13px;
+    background: #ffffff;
+    border: 1px solid #e7dfd0;
+    border-left: 2px solid #064e3b;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sh-folio-pullquote p {
+    margin: 0;
+    font-size: 10.3px;
+    line-height: 1.48;
+    color: #44403c;
+  }
+
+  .sh-folio-pullquote footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sh-folio-monogram-chip {
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    background: #022c22;
+    border: 1px solid #c59b4b;
+    color: #f5e6b3;
+    display: grid;
+    place-items: center;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 10px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .sh-folio-pullquote footer strong {
+    display: block;
+    font-size: 10.5px;
+    color: #1c1917;
+  }
+
+  .sh-folio-pullquote footer small {
+    display: block;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #b45309;
+  }
+
+  .sh-folio-dest-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .sh-folio-dest-cell {
+    padding: 7px 9px;
+    background: #ffffff;
+    border: 1px solid #e7dfd0;
+    border-bottom: 2px solid #c59b4b;
+  }
+
+  .sh-folio-dest-cell strong {
+    display: block;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #022c22;
+  }
+
+  .sh-folio-dest-cell span {
+    display: block;
+    margin-top: 1px;
+    font-size: 8.8px;
+    color: #57534e;
+  }
+
+  .sh-folio-closing-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 11px 16px;
+    background: #022c22;
+    border-top: 2px solid #c59b4b;
+    color: #faf8f3;
+  }
+
+  .sh-folio-closing-bar strong {
+    display: block;
+    font-family: "Fraunces", Georgia, serif;
+    font-size: 13px;
+    letter-spacing: 0.1em;
+    color: #f5e6b3;
+  }
+
+  .sh-folio-closing-bar span {
+    font-size: 9.5px;
+    color: #d6cbb5;
+  }
+
+  .sh-folio-closing-right {
+    display: flex;
+    gap: 14px;
+    font-weight: 600;
+  }
 }
 
 /* Won Booking / Quotation Picker Modal */
@@ -16809,5 +18010,245 @@
   .public-quote-price-box {
     text-align: left;
     justify-items: start;
+  }
+}
+
+/* Country-Based Vendor Pricing & Lead Vendor Commission Workflow */
+
+.vendor-country-select {
+  width: auto;
+  min-width: 165px;
+  height: 36px;
+}
+
+.vendor-services-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.vendor-service-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.vendor-service-chip[data-active="true"] {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-card));
+  color: var(--color-ink);
+}
+
+.vendor-pax-rate-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-muted) 65%, var(--color-card));
+}
+
+.vendor-same-rate-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+.vendor-fx-hint {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.vendor-inr-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-muted-foreground);
+}
+
+.vendor-lead-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vendor-comm-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.vendor-comm-left,
+.vendor-comm-right {
+  min-width: 0;
+}
+
+.vendor-country-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.vendor-select-card {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 0.85rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  cursor: pointer;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+
+.vendor-select-card:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+}
+
+.vendor-select-card[data-active="true"] {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-card));
+  box-shadow: 0 8px 20px -12px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+.vendor-select-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vendor-select-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.vendor-select-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-muted-foreground);
+}
+
+.vendor-select-card[data-active="true"] .vendor-select-check {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+
+.vendor-select-rates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+}
+
+.vendor-select-rates > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vendor-select-contact {
+  display: grid;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--color-muted-foreground);
+}
+
+.vendor-select-contact span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vendor-comm-form-stack {
+  display: grid;
+  gap: 12px;
+}
+
+.vendor-comm-controls {
+  display: grid;
+  gap: 6px;
+}
+
+.vendor-comm-type-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vendor-fx-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vendor-comm-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.quote-vendor-breakdown {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--color-primary) 4%, var(--color-card));
+}
+
+.quote-vendor-breakdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.quote-vendor-breakdown-head > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 960px) {
+  .vendor-comm-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .vendor-select-rates {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

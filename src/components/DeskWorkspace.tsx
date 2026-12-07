@@ -214,10 +214,12 @@ import {
   type Lead,
   type LeadSource,
   type LeadStatus,
+  type LeadVendorSelection,
   type Payment,
   type PaymentMethod,
   type Quote,
   type QuoteStatus,
+  type QuoteVendorPricing,
   type RoomPreference,
   type TransactionDirection,
   type TravelPackage,
@@ -225,6 +227,13 @@ import {
   type TravellerMember,
   type Vendor,
 } from "@/lib/travel-data";
+import {
+  calculateVendorPricingBreakdown,
+  convertCurrencyToInr,
+  formatVendorCurrency,
+  getVendorAdultChildRates,
+  vendorRateCardToInrBreakdown,
+} from "@/lib/vendor-pricing";
 import {
   calculatePackageCostSummary,
   calculateTripTotals,
@@ -260,6 +269,8 @@ import {
   upsertCustomerFromLead,
 } from "@/lib/travel-pipeline";
 import {
+  addDaysToIsoDate,
+  diffDaysBetweenIsoDates,
   formatItineraryTime,
   sortSlotsChronologically,
   type ItineraryDay,
@@ -336,6 +347,7 @@ type ModalKind =
   | "vendor"
   | "quote"
   | "quoteCreate"
+  | "tripBuilder"
   | "quoteEdit"
   | "bookingEdit"
   | "destinationCreate"
@@ -429,6 +441,10 @@ const emptyBookForm = {
   emergencyContact: "",
   destination: "",
   packageId: "",
+  vendorId: "",
+  adults: undefined as number | undefined,
+  children: undefined as number | undefined,
+  vendorPricing: undefined as QuoteVendorPricing | undefined,
   travelDate: "",
   travellers: "1",
   sellPrice: "",
@@ -461,10 +477,16 @@ const emptyVendorForm: VendorFormState = {
   phone: "",
   currency: "INR",
   rate: "",
+  adultRate: "",
+  childRate: "",
+  sameChildRate: false,
+  services: ["Hotels", "Transfers", "Activities"],
+  flights: "",
   hotels: "",
   food: "",
   transport: "",
   activities: "",
+  other: "",
   terms: "Net 14 days",
   pending: "0",
 };
@@ -1260,7 +1282,17 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [vendorStatusFilter, setVendorStatusFilter] = useState<"all" | "verified" | "new" | "due">(
     "all",
   );
+  const [vendorCountryFilter, setVendorCountryFilter] = useState<string>("all");
   const [vendorViewMode, setVendorViewMode] = useState<"list" | "cards">("cards");
+  const [tripAdults, setTripAdults] = useState(1);
+  const [tripChildren, setTripChildren] = useState(0);
+  const [tripAdultRateOverride, setTripAdultRateOverride] = useState<number | undefined>(undefined);
+  const [tripChildRateOverride, setTripChildRateOverride] = useState<number | undefined>(undefined);
+  const [tripBookedDate, setTripBookedDate] = useState(todayIsoDate);
+  const [tripDays, setTripDays] = useState(2);
+  const [tripNights, setTripNights] = useState(1);
+  const [tripReturnDate, setTripReturnDate] = useState(() => addDaysToIsoDate(todayIsoDate(), 1));
+  const [loadedVendorRateCardInr, setLoadedVendorRateCardInr] = useState(0);
   const [expandedVendorIds, setExpandedVendorIds] = useState<Record<string, boolean>>({});
   const [accountStatusFilter, setAccountStatusFilter] = useState<"all" | "in" | "out" | "accounts">(
     "all",
@@ -1566,13 +1598,82 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     );
   }, [allLeadIdSet, currentUser, customers, isAdmin, scopedLeadIdSet]);
 
-  const totals = calculateTripTotals(expenseBreakdown, serviceCharge, sellingPrice);
+  const activeLead = leads.find((lead) => lead.id === activeLeadId) ?? null;
+  const activeQuote = quotes.find((quote) => quote.id === activeQuoteId) ?? null;
+  const tripVendorSelection = activeLead?.vendorSelection;
+  const tripSelectedVendor =
+    (tripVendorSelection?.vendorId
+      ? vendors.find((item) => item.id === tripVendorSelection.vendorId)
+      : undefined) ??
+    (selectedVendorId ? vendors.find((item) => item.id === selectedVendorId) : undefined);
+  const resolveTripVendorRates = (
+    vendor: Vendor,
+    selection?: LeadVendorSelection,
+  ): { adultRate: number; childRate: number } => {
+    const baseRates = getVendorAdultChildRates(vendor);
+    const matchesSelection = selection && selection.vendorId === vendor.id;
+    const adultRate =
+      tripAdultRateOverride !== undefined
+        ? Math.max(0, tripAdultRateOverride)
+        : matchesSelection && Number.isFinite(selection.adultRate)
+          ? Math.max(0, selection.adultRate)
+          : baseRates.adultRate;
+    const childRate =
+      tripChildRateOverride !== undefined
+        ? Math.max(0, tripChildRateOverride)
+        : matchesSelection && Number.isFinite(selection.childRate)
+          ? Math.max(0, selection.childRate)
+          : baseRates.childRate;
+    return { adultRate, childRate };
+  };
+
+  const tripVendorBreakdown = useMemo(() => {
+    if (!tripVendorSelection?.vendorId || !tripSelectedVendor) return null;
+    const rates = resolveTripVendorRates(tripSelectedVendor, tripVendorSelection);
+    return calculateVendorPricingBreakdown({
+      vendorId: tripSelectedVendor.id,
+      vendorName: tripSelectedVendor.name,
+      vendorCompany: tripSelectedVendor.company,
+      country: tripVendorSelection.country || tripSelectedVendor.country,
+      currency: tripSelectedVendor.currency,
+      exchangeRate: tripVendorSelection.exchangeRate,
+      adults: tripAdults,
+      children: tripChildren,
+      adultRate: rates.adultRate,
+      childRate: rates.childRate,
+      commissionType: tripVendorSelection.commissionType,
+      commissionValue: tripVendorSelection.commissionValue,
+    });
+  }, [
+    tripAdultRateOverride,
+    tripAdults,
+    tripChildRateOverride,
+    tripChildren,
+    tripSelectedVendor,
+    tripVendorSelection,
+  ]);
+
+  const baseTotals = calculateTripTotals(expenseBreakdown, serviceCharge, sellingPrice);
+  const tripVendorCostInr = tripVendorBreakdown?.totalVendorCostInr ?? 0;
+  const effectiveExtraExpenses =
+    tripVendorCostInr > 0
+      ? Math.max(0, baseTotals.totalExpenses - loadedVendorRateCardInr)
+      : baseTotals.totalExpenses;
+  const totalTripCost = tripVendorCostInr + effectiveExtraExpenses;
+  const totals = {
+    ...baseTotals,
+    totalExpenses: totalTripCost,
+    packageAmount: sellingPrice ?? totalTripCost + serviceCharge,
+    grossProfit: (sellingPrice ?? totalTripCost + serviceCharge) - totalTripCost,
+    profitMarginPercent: (() => {
+      const pkgAmt = sellingPrice ?? totalTripCost + serviceCharge;
+      return pkgAmt > 0 ? ((pkgAmt - totalTripCost) / pkgAmt) * 100 : 0;
+    })(),
+  };
   const pipeline = computePipelineCounts(scopedLeads, scopedQuotes, scopedBookings);
   const grossSales = scopedBookings.reduce((total, booking) => total + booking.amount, 0);
   const collectedPayments = payments.reduce((total, payment) => total + payment.amount, 0);
   const pendingCustomerPayments = pipeline.outstanding;
-  const activeLead = leads.find((lead) => lead.id === activeLeadId) ?? null;
-  const activeQuote = quotes.find((quote) => quote.id === activeQuoteId) ?? null;
   const paymentBooking = bookings.find((booking) => booking.id === paymentBookingId) ?? null;
   const vendorBalancesByCurrency = groupCurrencyAmounts(
     vendors
@@ -1937,6 +2038,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const closeModal = () => {
+    if (modal === "tripBuilder") {
+      resetTripBuilder();
+    }
     if (journeyReturnAnchor && modal !== "confirmDelete" && modal !== "view") {
       restoreJourneyOrigin(journeyReturnAnchor);
       return;
@@ -2039,6 +2143,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
   const renderJourneyWorkflowBar = () => {
     if (!activeJourneyData || !effectiveJourneyStep) return null;
+    const assignedLeadVendor = activeJourneyData.leads.find(
+      (item) => item.vendorSelection?.vendorId,
+    )?.vendorSelection;
     return (
       <CustomerJourneyWorkflowBar
         mode="customer"
@@ -2054,6 +2161,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           .join(" · ")}
         counts={{
           leads: activeJourneyData.leads.length,
+          hasVendor: Boolean(assignedLeadVendor),
+          ...(assignedLeadVendor?.vendorCompany || assignedLeadVendor?.vendorName
+            ? {
+                vendorBadge:
+                  assignedLeadVendor.vendorCompany || assignedLeadVendor.vendorName,
+              }
+            : {}),
           quotes: activeJourneyData.quotes.length,
           hasClient: Boolean(activeJourneyData.customer),
           ...(activeJourneyData.customer?.id ? { clientId: activeJourneyData.customer.id } : {}),
@@ -2125,6 +2239,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             key={`inline-${targetLead?.id ?? activeJourneyData.customer?.id ?? activeJourneyData.customerName}-${newQuoteInitialMode}`}
             packages={packages}
             groupTrips={groupTrips}
+            vendors={vendors}
             customers={scopedCustomers}
             leads={scopedLeads}
             destinationSuggestions={packageDestinationSuggestions}
@@ -2159,7 +2274,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 ? packages.find((item) => item.id === prefill.packageId)
                 : undefined;
               const destSource =
-                linkedPkg?.country ?? prefill?.destination ?? targetLead?.destination;
+                targetLead?.vendorSelection?.country ??
+                linkedPkg?.country ??
+                prefill?.destination ??
+                targetLead?.destination;
               if (destSource) {
                 const matched = dbDestinations.find(
                   (destination) =>
@@ -2171,7 +2289,60 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               setTravellerName(prefill?.customerName || activeJourneyData.customerName);
               setTravellerEmail(prefill?.email || activeJourneyData.email);
               setTravellerPhone(prefill?.phone || activeJourneyData.phone);
-              setTravellers(Math.max(1, prefill?.travellers || targetLead?.travellers || 1));
+              const nextAdults =
+                prefill?.adults ??
+                targetLead?.adults ??
+                Math.max(1, prefill?.travellers || targetLead?.travellers || 1);
+              const nextChildren = prefill?.children ?? targetLead?.children ?? 0;
+              setTripAdults(nextAdults);
+              setTripChildren(nextChildren);
+              setTravellers(
+                Math.max(1, prefill?.travellers || targetLead?.travellers || nextAdults + nextChildren || 1),
+              );
+              const prefillVendorId = prefill?.vendorId ?? targetLead?.vendorSelection?.vendorId;
+              const prefillVendor = prefillVendorId
+                ? vendors.find((item) => item.id === prefillVendorId)
+                : undefined;
+              if (prefillVendor) {
+                const sel = targetLead?.vendorSelection;
+                const baseRates = getVendorAdultChildRates(prefillVendor);
+                const effectiveAdultRate =
+                  sel && sel.vendorId === prefillVendor.id && Number.isFinite(sel.adultRate)
+                    ? Math.max(0, sel.adultRate)
+                    : baseRates.adultRate;
+                const effectiveChildRate =
+                  sel && sel.vendorId === prefillVendor.id && Number.isFinite(sel.childRate)
+                    ? Math.max(0, sel.childRate)
+                    : baseRates.childRate;
+                setTripAdultRateOverride(
+                  sel && sel.vendorId === prefillVendor.id ? effectiveAdultRate : undefined,
+                );
+                setTripChildRateOverride(
+                  sel && sel.vendorId === prefillVendor.id ? effectiveChildRate : undefined,
+                );
+                const bd = sel
+                  ? calculateVendorPricingBreakdown({
+                      vendorId: prefillVendor.id,
+                      vendorName: prefillVendor.name,
+                      vendorCompany: prefillVendor.company,
+                      country: sel.country || prefillVendor.country,
+                      currency: prefillVendor.currency,
+                      exchangeRate: sel.exchangeRate,
+                      adults: nextAdults,
+                      children: nextChildren,
+                      adultRate: effectiveAdultRate,
+                      childRate: effectiveChildRate,
+                      commissionType: sel.commissionType,
+                      commissionValue: sel.commissionValue,
+                    })
+                  : null;
+                applyVendorToTripBuilder(prefillVendor, {
+                  country: sel?.country || prefillVendor.country,
+                  ...(sel?.exchangeRate ? { exchangeRate: sel.exchangeRate } : {}),
+                  ...(bd ? { commissionInr: bd.commissionInr } : {}),
+                  fallbackPkg: linkedPkg,
+                });
+              }
               const fallbackDate =
                 prefill?.travelDate ||
                 (targetLead?.travelDate ? toIsoDateInput(targetLead.travelDate) : "");
@@ -2185,8 +2356,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               }
               if (prefill?.sellingPrice !== undefined) {
                 setSellingPrice(prefill.sellingPrice);
-              } else if (targetLead && targetLead.budget > 0) {
-                setSellingPrice(targetLead.budget);
+              } else {
+                setSellingPrice(undefined);
               }
               setInlineQuotePreview(false);
               setJourneyStepOverride("quote");
@@ -2212,8 +2383,57 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             journey={activeJourneyData}
             packages={packages}
             groupTrips={groupTrips}
+            vendors={vendors}
             accountNameById={accountNameById}
             renderStatusPill={(status) => <StatusPill status={status} />}
+            onNotify={notify}
+            onSaveLeadVendorSelection={(targetLeadId, selection, pax) => {
+              setLeads((current) =>
+                current.map((item) => {
+                  if (item.id !== targetLeadId) return item;
+                  const { vendorSelection: _removed, ...rest } = item;
+                  const nextAdults = pax ? Math.max(0, pax.adults) : item.adults;
+                  const nextChildren = pax ? Math.max(0, pax.children) : item.children;
+                  const nextTravellers =
+                    pax !== undefined
+                      ? Math.max(1, pax.adults + pax.children)
+                      : item.travellers;
+                  return {
+                    ...rest,
+                    ...(selection ? { vendorSelection: selection } : {}),
+                    ...(nextAdults !== undefined ? { adults: nextAdults } : {}),
+                    ...(nextChildren !== undefined ? { children: nextChildren } : {}),
+                    travellers: nextTravellers,
+                  };
+                }),
+              );
+              if (editingLead?.id === targetLeadId) {
+                setEditingLead((current) => {
+                  if (!current || current.id !== targetLeadId) return current;
+                  const { vendorSelection: _removed, ...rest } = current;
+                  return {
+                    ...rest,
+                    ...(selection ? { vendorSelection: selection } : {}),
+                    ...(pax
+                      ? {
+                          adults: Math.max(0, pax.adults),
+                          children: Math.max(0, pax.children),
+                          travellers: Math.max(1, pax.adults + pax.children),
+                        }
+                      : {}),
+                  };
+                });
+              }
+            }}
+            onProceedVendorToQuote={(targetLead) => {
+              setQuoteTargetLeadId(targetLead.id);
+              setQuoteMoveToProposalSentLeadId(
+                targetLead.status !== "Won" ? targetLead.id : null,
+              );
+              setInlineQuotePreview(false);
+              setJourneyStepOverride("quote");
+              setViewInlineForm("quoteCreate");
+            }}
             onEditLead={(lead) => {
               const origin = captureCurrentJourneyOrigin();
               if (origin) {
@@ -2600,6 +2820,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setWonConversionTarget(null);
     setConfirmAction(null);
 
+    const effectiveVendorId =
+      quote.vendorId ?? quote.vendorPricing?.vendorId ?? linkedLead?.vendorSelection?.vendorId ?? "";
+    const effectiveAdults = quote.adults ?? quote.vendorPricing?.adults ?? linkedLead?.adults;
+    const effectiveChildren =
+      quote.children ?? quote.vendorPricing?.children ?? linkedLead?.children;
+
     openBookTrip({
       leadId: quote.leadId || linkedLead?.id || "",
       quoteId: quote.id,
@@ -2607,6 +2833,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       roomPreference: quote.roomPreference ?? linkedLead?.roomPreference ?? "Twin Sharing",
       tripTitle: quote.tripTitle || linkedGroupTrip?.title || matchedPackage?.title || "",
       ...(linkedLead?.customerId ? { customerId: linkedLead.customerId } : {}),
+      ...(effectiveVendorId ? { vendorId: effectiveVendorId } : {}),
+      ...(effectiveAdults !== undefined ? { adults: effectiveAdults } : {}),
+      ...(effectiveChildren !== undefined ? { children: effectiveChildren } : {}),
+      ...(quote.vendorPricing ? { vendorPricing: quote.vendorPricing } : {}),
       name: quote.customerName,
       phone: quote.phone || linkedLead?.phone || "",
       email: quote.email || linkedLead?.email || "",
@@ -2746,36 +2976,37 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     });
   };
 
-  const chooseDestination = (destinationOrCountry: Destination | string) => {
-    const country =
-      typeof destinationOrCountry === "string"
-        ? destinationOrCountry
-        : destinationOrCountry.country;
-    const city =
-      typeof destinationOrCountry === "string" ? destinationOrCountry : destinationOrCountry.city;
+  const applyVendorToTripBuilder = (
+    vendor: Vendor,
+    options?: {
+      country?: string;
+      exchangeRate?: number;
+      commissionInr?: number;
+      fallbackPkg?: TravelPackage | undefined;
+      preserveSellingPrice?: boolean;
+    },
+  ) => {
+    const targetCountry = (options?.country || vendor.country).trim();
+    if (targetCountry) setSelectedCountry(targetCountry);
+    setSelectedVendorId(vendor.id);
 
-    setSelectedCountry(country);
-    const normalized = country.trim().toLowerCase();
-    const partner = vendors.find(
-      (vendor) =>
-        vendor.country.toLowerCase() === normalized || vendor.city.toLowerCase() === normalized,
-    );
-    setSelectedVendorId(partner?.id ?? "");
+    const convertedRateCard = vendorRateCardToInrBreakdown(vendor, options?.exchangeRate);
+    const pkg = options?.fallbackPkg;
 
-    const matchedPkg = packages.find((pkg) => pkg.country.toLowerCase() === normalized);
-
-    if (partner?.rateCard) {
-      setExpenseBreakdown({
-        flights: matchedPkg?.expenses?.flights ?? 0,
-        hotels: partner.rateCard.hotels ?? matchedPkg?.expenses?.hotels ?? 0,
-        food: partner.rateCard.food ?? matchedPkg?.expenses?.food ?? 0,
-        transport: partner.rateCard.transport ?? matchedPkg?.expenses?.transport ?? 0,
-        activities: partner.rateCard.activities ?? matchedPkg?.expenses?.activities ?? 0,
-        other: 0,
-      });
-    } else if (matchedPkg?.expenses) {
-      const e = matchedPkg.expenses;
-      const customTotal = (matchedPkg.customExpenses ?? []).reduce(
+    if (convertedRateCard.totalInr > 0) {
+      const nextBreakdown = {
+        flights: convertedRateCard.flights,
+        hotels: convertedRateCard.hotels,
+        food: convertedRateCard.food,
+        transport: convertedRateCard.transport,
+        activities: convertedRateCard.activities,
+        other: convertedRateCard.other,
+      };
+      setExpenseBreakdown(nextBreakdown);
+      setLoadedVendorRateCardInr(convertedRateCard.totalInr);
+    } else if (pkg?.expenses) {
+      const e = pkg.expenses;
+      const customTotal = (pkg.customExpenses ?? []).reduce(
         (sum, item) => sum + (item.amount || 0),
         0,
       );
@@ -2799,13 +3030,58 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         activities: e.activities ?? 0,
         other: otherCosts,
       });
+      setLoadedVendorRateCardInr(0);
     } else {
       setExpenseBreakdown(emptyExpenseBreakdown());
+      setLoadedVendorRateCardInr(0);
     }
 
-    setServiceCharge(matchedPkg?.charges?.serviceCharge ?? 0);
-    setSellingPrice(matchedPkg ? matchedPkg.price : undefined);
+    setServiceCharge(
+      options?.commissionInr !== undefined
+        ? options.commissionInr
+        : (pkg?.charges?.serviceCharge ?? 0),
+    );
+    if (!options?.preserveSellingPrice) {
+      setSellingPrice(undefined);
+    }
+  };
+
+  const chooseDestination = (destinationOrCountry: Destination | string) => {
+    const country =
+      typeof destinationOrCountry === "string"
+        ? destinationOrCountry
+        : destinationOrCountry.country;
+    const city =
+      typeof destinationOrCountry === "string" ? destinationOrCountry : destinationOrCountry.city;
+
+    setSelectedCountry(country);
+    const normalized = country.trim().toLowerCase();
+    const partner = vendors.find(
+      (vendor) =>
+        vendor.country.toLowerCase() === normalized || vendor.city.toLowerCase() === normalized,
+    );
+    const matchedPkg = packages.find((pkg) => pkg.country.toLowerCase() === normalized);
+
+    if (partner) {
+      applyVendorToTripBuilder(partner, { country });
+    } else {
+      setSelectedVendorId("");
+      setExpenseBreakdown(emptyExpenseBreakdown());
+      setLoadedVendorRateCardInr(0);
+      setServiceCharge(0);
+      setSellingPrice(undefined);
+    }
+
     setTripTitle(matchedPkg?.title ?? (city ? `Trip to ${city}` : ""));
+    if (matchedPkg) {
+      const pkgDays = Math.max(1, matchedPkg.days || 2);
+      const pkgNights = Math.max(0, matchedPkg.nights ?? pkgDays - 1);
+      setTripDays(pkgDays);
+      setTripNights(pkgNights);
+      if (travelDate) {
+        setTripReturnDate(addDaysToIsoDate(travelDate, pkgNights));
+      }
+    }
     setItinerary([]);
   };
 
@@ -2852,6 +3128,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       detail: day.detail.trim(),
       slots: day.slots.map((slot) => ({
         ...slot,
+        ...(slot.title?.trim() ? { title: slot.title.trim() } : { title: "" }),
         activity: slot.activity.trim(),
       })),
     }));
@@ -2907,6 +3184,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const openEditVendor = (vendor: Vendor) => {
+    const { adultRate, childRate, sameChildRate } = getVendorAdultChildRates(vendor);
     setEditingVendor(vendor);
     setVendorForm({
       name: vendor.name,
@@ -2917,10 +3195,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       phone: vendor.phone ?? "",
       currency: vendor.currency,
       rate: String(vendor.rate),
+      adultRate: adultRate > 0 ? String(adultRate) : "",
+      childRate: childRate > 0 ? String(childRate) : "",
+      sameChildRate,
+      services: vendor.services?.length ? [...vendor.services] : ["Hotels", "Transfers", "Activities"],
+      flights: vendor.rateCard?.flights ? String(vendor.rateCard.flights) : "",
       hotels: vendor.rateCard?.hotels ? String(vendor.rateCard.hotels) : "",
       food: vendor.rateCard?.food ? String(vendor.rateCard.food) : "",
       transport: vendor.rateCard?.transport ? String(vendor.rateCard.transport) : "",
       activities: vendor.rateCard?.activities ? String(vendor.rateCard.activities) : "",
+      other: vendor.rateCard?.other ? String(vendor.rateCard.other) : "",
       terms: vendor.terms,
       pending: String(vendor.pending),
     });
@@ -2929,6 +3213,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
   const saveVendor = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const parsedAdultRate = Math.max(0, Number(vendorForm.adultRate) || Number(vendorForm.rate) || 0);
+    const parsedChildRate = vendorForm.sameChildRate
+      ? parsedAdultRate
+      : Math.max(0, Number(vendorForm.childRate) || 0);
+    const parsedDailyRate = Math.max(0, Number(vendorForm.rate) || parsedAdultRate);
     const vendor: Vendor = {
       id:
         editingVendor?.id ??
@@ -2943,21 +3232,35 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       country: vendorForm.country.trim(),
       email: vendorForm.email.trim(),
       phone: vendorForm.phone.trim(),
-      services: editingVendor?.services ?? ["Stays", "Transport", "Activities"],
+      services:
+        vendorForm.services.length > 0
+          ? vendorForm.services
+          : editingVendor?.services ?? ["Hotels", "Transfers", "Activities"],
       currency: vendorForm.currency,
-      rate: Math.max(0, Number(vendorForm.rate) || 0),
+      rate: parsedDailyRate,
+      adultRate: parsedAdultRate,
+      childRate: parsedChildRate,
+      sameChildRate: vendorForm.sameChildRate,
       ...(Object.values({
+        flights: Number(vendorForm.flights) || 0,
         hotels: Number(vendorForm.hotels) || 0,
         food: Number(vendorForm.food) || 0,
         transport: Number(vendorForm.transport) || 0,
         activities: Number(vendorForm.activities) || 0,
+        other: Number(vendorForm.other) || 0,
       }).some((amount) => amount > 0)
         ? {
             rateCard: {
+              ...(Number(vendorForm.flights) > 0
+                ? { flights: Math.max(0, Number(vendorForm.flights) || 0) }
+                : {}),
               hotels: Math.max(0, Number(vendorForm.hotels) || 0),
               food: Math.max(0, Number(vendorForm.food) || 0),
               transport: Math.max(0, Number(vendorForm.transport) || 0),
               activities: Math.max(0, Number(vendorForm.activities) || 0),
+              ...(Number(vendorForm.other) > 0
+                ? { other: Math.max(0, Number(vendorForm.other) || 0) }
+                : {}),
             },
           }
         : {}),
@@ -3324,6 +3627,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       {
         leadId: lead.id,
         ...(lead.customerId ? { customerId: lead.customerId } : {}),
+        ...(lead.vendorSelection?.vendorId ? { vendorId: lead.vendorSelection.vendorId } : {}),
+        ...(lead.adults !== undefined ? { adults: lead.adults } : {}),
+        ...(lead.children !== undefined ? { children: lead.children } : {}),
         name: lead.name,
         phone: lead.phone,
         email: lead.email,
@@ -3642,11 +3948,26 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           notes: "Created from booking form.",
           createdAt: todayLabel(),
           bookingId,
+          ...(bookForm.vendorId ? { vendorId: bookForm.vendorId } : {}),
+          ...(bookForm.adults !== undefined ? { adults: bookForm.adults } : {}),
+          ...(bookForm.children !== undefined ? { children: bookForm.children } : {}),
+          ...(bookForm.vendorPricing ? { vendorPricing: bookForm.vendorPricing } : {}),
           ...(travelPackage
             ? { packageId: travelPackage.id, quoteKind: "package" as const }
             : { quoteKind: "custom" as const }),
           ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
         };
+
+    const resolvedVendorId =
+      bookForm.vendorId ||
+      existingQuote?.vendorId ||
+      existingQuote?.vendorPricing?.vendorId ||
+      existingLead?.vendorSelection?.vendorId;
+    const resolvedVendorPricing = bookForm.vendorPricing ?? existingQuote?.vendorPricing;
+    const resolvedAdults =
+      bookForm.adults ?? existingQuote?.adults ?? existingLead?.adults;
+    const resolvedChildren =
+      bookForm.children ?? existingQuote?.children ?? existingLead?.children;
 
     const booking: Booking = {
       id: bookingId,
@@ -3660,6 +3981,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       status: paidStatus,
       leadId,
       quoteId,
+      ...(resolvedVendorId ? { vendorId: resolvedVendorId } : {}),
+      ...(resolvedAdults !== undefined ? { adults: resolvedAdults } : {}),
+      ...(resolvedChildren !== undefined ? { children: resolvedChildren } : {}),
+      ...(resolvedVendorPricing ? { vendorPricing: resolvedVendorPricing } : {}),
       ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
       requiredDocs:
         bookForm.requiredDocs.length > 0 ? bookForm.requiredDocs : [...DEFAULT_REQUIRED_DOCS],
@@ -3990,6 +4315,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ...(latestEditingLead?.quoteId ? { quoteId: latestEditingLead.quoteId } : {}),
       ...(latestEditingLead?.bookingId ? { bookingId: latestEditingLead.bookingId } : {}),
       ...(resolvedCustomerId ? { customerId: resolvedCustomerId } : {}),
+      ...(latestEditingLead?.vendorSelection
+        ? { vendorSelection: latestEditingLead.vendorSelection }
+        : {}),
     };
 
     if (newlyCreatedCustomer) {
@@ -4202,8 +4530,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const linkedPkg = prefill?.packageId
       ? packages.find((item) => item.id === prefill.packageId)
       : undefined;
+    const prefillLead = prefill?.leadId
+      ? leads.find((item) => item.id === prefill.leadId)
+      : undefined;
+    const prefillDest =
+      prefillLead?.vendorSelection?.country ?? linkedPkg?.country ?? prefill?.destination;
     if (linkedPkg) {
-      chooseDestination(linkedPkg.country);
+      chooseDestination(prefillDest || linkedPkg.country);
       if (linkedPkg.itinerary && linkedPkg.itinerary.length > 0) {
         setItinerary(
           linkedPkg.itinerary.map((day) => ({
@@ -4212,18 +4545,90 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           })),
         );
       }
-    } else if (prefill?.destination) {
+    } else if (prefillDest) {
       const matched = dbDestinations.find(
         (destination) =>
-          destination.country.toLowerCase() === prefill.destination!.toLowerCase() ||
-          destination.city.toLowerCase() === prefill.destination!.toLowerCase(),
+          destination.country.toLowerCase() === prefillDest.toLowerCase() ||
+          destination.city.toLowerCase() === prefillDest.toLowerCase(),
       );
-      chooseDestination(matched ?? prefill.destination);
+      chooseDestination(matched ?? prefillDest);
+    }
+    const leadDepIso = toIsoDateInput(prefillLead?.travelDate ?? "");
+    const leadRetIso = toIsoDateInput(prefillLead?.returnDate ?? "");
+    const resolvedDepIso = leadDepIso || todayIsoDate();
+    setTravelDate(resolvedDepIso);
+    if (leadDepIso && leadRetIso) {
+      const diff = diffDaysBetweenIsoDates(leadDepIso, leadRetIso);
+      const nextNights = diff !== null ? Math.max(0, diff) : (linkedPkg?.nights ?? prefillLead?.nights ?? 1);
+      setTripNights(nextNights);
+      setTripDays(nextNights + 1);
+      setTripReturnDate(leadRetIso);
+    } else if (linkedPkg) {
+      const nextNights = Math.max(0, linkedPkg.nights ?? 1);
+      setTripDays(Math.max(1, linkedPkg.days || nextNights + 1));
+      setTripNights(nextNights);
+      setTripReturnDate(addDaysToIsoDate(resolvedDepIso, nextNights));
+    } else if (prefillLead?.nights !== undefined) {
+      const nextNights = Math.max(0, prefillLead.nights);
+      setTripNights(nextNights);
+      setTripDays(nextNights + 1);
+      setTripReturnDate(addDaysToIsoDate(resolvedDepIso, nextNights));
     }
     if (prefill?.customerName) setTravellerName(prefill.customerName);
     if (prefill?.email) setTravellerEmail(prefill.email);
     if (prefill?.phone) setTravellerPhone(prefill.phone);
+    const nextAdults =
+      prefill?.adults ??
+      prefillLead?.adults ??
+      Math.max(1, prefill?.travellers || prefillLead?.travellers || 1);
+    const nextChildren = prefill?.children ?? prefillLead?.children ?? 0;
+    setTripAdults(nextAdults);
+    setTripChildren(nextChildren);
     if (prefill?.travellers) setTravellers(Math.max(1, prefill.travellers));
+    const resolvedVendorId = prefill?.vendorId ?? prefillLead?.vendorSelection?.vendorId;
+    const resolvedVendor = resolvedVendorId
+      ? vendors.find((item) => item.id === resolvedVendorId)
+      : undefined;
+    if (resolvedVendor) {
+      const sel = prefillLead?.vendorSelection;
+      const baseRates = getVendorAdultChildRates(resolvedVendor);
+      const effectiveAdultRate =
+        sel && sel.vendorId === resolvedVendor.id && Number.isFinite(sel.adultRate)
+          ? Math.max(0, sel.adultRate)
+          : baseRates.adultRate;
+      const effectiveChildRate =
+        sel && sel.vendorId === resolvedVendor.id && Number.isFinite(sel.childRate)
+          ? Math.max(0, sel.childRate)
+          : baseRates.childRate;
+      setTripAdultRateOverride(
+        sel && sel.vendorId === resolvedVendor.id ? effectiveAdultRate : undefined,
+      );
+      setTripChildRateOverride(
+        sel && sel.vendorId === resolvedVendor.id ? effectiveChildRate : undefined,
+      );
+      const bd = sel
+        ? calculateVendorPricingBreakdown({
+            vendorId: resolvedVendor.id,
+            vendorName: resolvedVendor.name,
+            vendorCompany: resolvedVendor.company,
+            country: sel.country || resolvedVendor.country,
+            currency: resolvedVendor.currency,
+            exchangeRate: sel.exchangeRate,
+            adults: nextAdults,
+            children: nextChildren,
+            adultRate: effectiveAdultRate,
+            childRate: effectiveChildRate,
+            commissionType: sel.commissionType,
+            commissionValue: sel.commissionValue,
+          })
+        : null;
+      applyVendorToTripBuilder(resolvedVendor, {
+        country: sel?.country || resolvedVendor.country,
+        ...(sel?.exchangeRate ? { exchangeRate: sel.exchangeRate } : {}),
+        ...(bd ? { commissionInr: bd.commissionInr } : {}),
+        fallbackPkg: linkedPkg,
+      });
+    }
     if (prefill?.travelDate) setTravelDate(prefill.travelDate);
     if (prefill?.tripTitle) setTripTitle(prefill.tripTitle);
     if (prefill?.sellingPrice !== undefined) setSellingPrice(prefill.sellingPrice);
@@ -4231,15 +4636,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       prefill?.leadId && quoteMoveToProposalSentLeadId === prefill.leadId
         ? quoteMoveToProposalSentLeadId
         : null;
-    closeModal();
-    chooseSection("Custom Trip Builder", { tripBuilderMode: "form" });
-    if (pendingMoveLeadId) {
-      setQuoteMoveToProposalSentLeadId(pendingMoveLeadId);
-    }
+    const nextTargetLeadId = prefill?.leadId ?? (prefill ? quoteTargetLeadId : null);
+    setWonConversionTarget(null);
+    setJourneyReturnAnchor(null);
+    setJourneyStepOverride(null);
+    setViewInlineForm(null);
+    setInlineQuotePreview(false);
+    setQuoteTargetLeadId(nextTargetLeadId);
+    setQuoteMoveToProposalSentLeadId(pendingMoveLeadId);
+    setModal("tripBuilder");
   };
 
   const switchTripBuilderToQuoteMode = (targetMode: "package" | "group") => {
     setNewQuoteInitialMode(targetMode);
+    setInlineQuotePreview(false);
     if (viewInlineForm === "tripBuilder") {
       setViewInlineForm("quoteCreate");
       return;
@@ -4385,6 +4795,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               : "Draft quote created."),
       createdAt: todayLabel(),
       ...(payload.packageId ? { packageId: payload.packageId } : {}),
+      ...(payload.vendorId ? { vendorId: payload.vendorId } : {}),
+      ...(payload.adults !== undefined ? { adults: payload.adults } : {}),
+      ...(payload.children !== undefined ? { children: payload.children } : {}),
+      ...(payload.serviceCharge !== undefined && payload.serviceCharge > 0
+        ? { serviceCharge: payload.serviceCharge }
+        : {}),
+      ...(payload.vendorPricing ? { vendorPricing: payload.vendorPricing } : {}),
       ...(payload.quoteKind
         ? { quoteKind: payload.quoteKind }
         : payload.groupTripId
@@ -5377,40 +5794,114 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const resetTripBuilder = () => {
+    const today = todayIsoDate();
     setActiveLeadId(null);
     setActiveQuoteId(null);
     setTravellerName("");
     setTravellerEmail("");
     setTravellerPhone("");
-    setTravelDate(todayIsoDate());
+    setTripBookedDate(today);
+    setTravelDate(today);
+    setTripDays(2);
+    setTripNights(1);
+    setTripReturnDate(addDaysToIsoDate(today, 1));
     setTravellers(1);
+    setTripAdults(1);
+    setTripChildren(0);
+    setTripAdultRateOverride(undefined);
+    setTripChildRateOverride(undefined);
     setTripTitle("");
     setSelectedCountry("");
     setSelectedVendorId("");
     setExpenseBreakdown(emptyExpenseBreakdown());
+    setLoadedVendorRateCardInr(0);
     setServiceCharge(0);
     setSellingPrice(undefined);
     setItinerary([]);
   };
 
   const openLeadInTripBuilder = (lead: Lead, options?: { inlineInView?: boolean }) => {
+    const targetDest = lead.vendorSelection?.country || lead.destination;
     const matched = dbDestinations.find(
       (destination) =>
-        destination.country.toLowerCase() === lead.destination.toLowerCase() ||
-        destination.city.toLowerCase() === lead.destination.toLowerCase(),
+        destination.country.toLowerCase() === targetDest.toLowerCase() ||
+        destination.city.toLowerCase() === targetDest.toLowerCase(),
     );
     const linkedQuote = lead.quoteId ? quotes.find((item) => item.id === lead.quoteId) : null;
-    chooseDestination(matched ?? lead.destination);
+    chooseDestination(matched ?? targetDest);
+    const nextAdults = lead.adults ?? Math.max(1, lead.travellers || 1);
+    const nextChildren = lead.children ?? 0;
+    if (lead.vendorSelection?.vendorId) {
+      const assignedVendor = vendors.find((item) => item.id === lead.vendorSelection!.vendorId);
+      if (assignedVendor) {
+        const baseRates = getVendorAdultChildRates(assignedVendor);
+        const effectiveAdultRate = Number.isFinite(lead.vendorSelection.adultRate)
+          ? Math.max(0, lead.vendorSelection.adultRate)
+          : baseRates.adultRate;
+        const effectiveChildRate = Number.isFinite(lead.vendorSelection.childRate)
+          ? Math.max(0, lead.vendorSelection.childRate)
+          : baseRates.childRate;
+        setTripAdultRateOverride(effectiveAdultRate);
+        setTripChildRateOverride(effectiveChildRate);
+        const bd = calculateVendorPricingBreakdown({
+          vendorId: assignedVendor.id,
+          vendorName: assignedVendor.name,
+          vendorCompany: assignedVendor.company,
+          country: lead.vendorSelection.country || assignedVendor.country,
+          currency: assignedVendor.currency,
+          exchangeRate: lead.vendorSelection.exchangeRate,
+          adults: nextAdults,
+          children: nextChildren,
+          adultRate: effectiveAdultRate,
+          childRate: effectiveChildRate,
+          commissionType: lead.vendorSelection.commissionType,
+          commissionValue: lead.vendorSelection.commissionValue,
+        });
+        applyVendorToTripBuilder(assignedVendor, {
+          country: lead.vendorSelection.country || assignedVendor.country,
+          exchangeRate: lead.vendorSelection.exchangeRate,
+          commissionInr: bd.commissionInr,
+        });
+      } else {
+        setSelectedVendorId(lead.vendorSelection.vendorId);
+        setTripAdultRateOverride(lead.vendorSelection.adultRate);
+        setTripChildRateOverride(lead.vendorSelection.childRate);
+      }
+    } else {
+      setTripAdultRateOverride(undefined);
+      setTripChildRateOverride(undefined);
+    }
     setActiveLeadId(lead.status === "Won" || lead.status === "Lost" ? null : lead.id);
     setActiveQuoteId(linkedQuote && linkedQuote.status !== "Accepted" ? linkedQuote.id : null);
     setTravellerName(lead.name);
     setTravellerEmail(lead.email);
     setTravellerPhone(lead.phone);
     setTravellers(lead.travellers);
+    setTripAdults(nextAdults);
+    setTripChildren(nextChildren);
     const isoTravel = toIsoDateInput(lead.travelDate ?? "");
-    if (isoTravel) setTravelDate(isoTravel);
-    setSellingPrice(lead.budget);
-    setTripTitle(`${matched?.city ?? lead.destination} proposal for ${lead.name.split(" ")[0]}`);
+    const isoReturn = toIsoDateInput(lead.returnDate ?? "");
+    const effectiveDep = isoTravel || todayIsoDate();
+    setTripBookedDate(todayIsoDate());
+    setTravelDate(effectiveDep);
+    if (isoTravel && isoReturn) {
+      const diff = diffDaysBetweenIsoDates(isoTravel, isoReturn);
+      const nextNights = diff !== null ? Math.max(0, diff) : Math.max(0, lead.nights ?? 1);
+      setTripNights(nextNights);
+      setTripDays(nextNights + 1);
+      setTripReturnDate(isoReturn);
+    } else if (lead.nights !== undefined) {
+      const nextNights = Math.max(0, lead.nights);
+      setTripNights(nextNights);
+      setTripDays(nextNights + 1);
+      setTripReturnDate(addDaysToIsoDate(effectiveDep, nextNights));
+    } else {
+      setTripDays(2);
+      setTripNights(1);
+      setTripReturnDate(addDaysToIsoDate(effectiveDep, 1));
+    }
+    setSellingPrice(undefined);
+    setTripTitle(`${matched?.city ?? targetDest} proposal for ${lead.name.split(" ")[0]}`);
     if (options?.inlineInView) {
       setInlineQuotePreview(false);
       setJourneyStepOverride("quote");
@@ -5435,17 +5926,66 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setTravellerEmail(quote.email || lead?.email || "");
     setTravellerPhone(quote.phone || lead?.phone || "");
     setTravellers(quote.travellers);
+    setTripAdults(quote.adults ?? lead?.adults ?? Math.max(1, quote.travellers || 1));
+    setTripChildren(quote.children ?? lead?.children ?? 0);
+    const isoBooked = toIsoDateInput(quote.bookedDate ?? quote.createdAt ?? "");
+    setTripBookedDate(isoBooked || todayIsoDate());
     const isoTravel = toIsoDateInput(quote.travelDate ?? "");
+    const effectiveDep = isoTravel || todayIsoDate();
     if (isoTravel) setTravelDate(isoTravel);
+    const isoReturn = toIsoDateInput(quote.returnDate ?? "");
+    const diff = isoTravel && isoReturn ? diffDaysBetweenIsoDates(isoTravel, isoReturn) : null;
+    const nextNights =
+      quote.nights !== undefined
+        ? Math.max(0, quote.nights)
+        : diff !== null
+          ? Math.max(0, diff)
+          : lead?.nights !== undefined
+            ? Math.max(0, lead.nights)
+            : 1;
+    const nextDays =
+      quote.days !== undefined ? Math.max(1, quote.days) : Math.max(1, nextNights + 1);
+    setTripDays(nextDays);
+    setTripNights(nextNights);
+    setTripReturnDate(isoReturn || addDaysToIsoDate(effectiveDep, nextNights));
     if (quote.vendorId) setSelectedVendorId(quote.vendorId);
-    setServiceCharge(quote.serviceCharge ?? 0);
-    setExpenseBreakdown(
-      quote.expenseBreakdown
-        ? { ...emptyExpenseBreakdown(), ...quote.expenseBreakdown }
-        : quote.costTotal > 0
+    setTripAdultRateOverride(quote.vendorPricing?.adultRate ?? lead?.vendorSelection?.adultRate);
+    setTripChildRateOverride(quote.vendorPricing?.childRate ?? lead?.vendorSelection?.childRate);
+    setServiceCharge(quote.serviceCharge ?? quote.vendorPricing?.commissionInr ?? 0);
+    if (quote.expenseBreakdown) {
+      setExpenseBreakdown({ ...emptyExpenseBreakdown(), ...quote.expenseBreakdown });
+      if (quote.vendorPricing) {
+        const qVendor = vendors.find((item) => item.id === (quote.vendorId ?? quote.vendorPricing?.vendorId));
+        const rc = qVendor ? vendorRateCardToInrBreakdown(qVendor, quote.vendorPricing.exchangeRate) : null;
+        setLoadedVendorRateCardInr(rc?.totalInr ?? 0);
+      } else {
+        setLoadedVendorRateCardInr(0);
+      }
+    } else if (quote.vendorPricing) {
+      const qVendor = vendors.find((item) => item.id === (quote.vendorId ?? quote.vendorPricing?.vendorId));
+      const rc = qVendor ? vendorRateCardToInrBreakdown(qVendor, quote.vendorPricing.exchangeRate) : null;
+      if (rc && rc.totalInr > 0) {
+        setExpenseBreakdown({
+          flights: rc.flights,
+          hotels: rc.hotels,
+          food: rc.food,
+          transport: rc.transport,
+          activities: rc.activities,
+          other: rc.other,
+        });
+        setLoadedVendorRateCardInr(rc.totalInr);
+      } else {
+        setExpenseBreakdown(emptyExpenseBreakdown());
+        setLoadedVendorRateCardInr(0);
+      }
+    } else {
+      setExpenseBreakdown(
+        quote.costTotal > 0
           ? { ...emptyExpenseBreakdown(), other: quote.costTotal }
           : emptyExpenseBreakdown(),
-    );
+      );
+      setLoadedVendorRateCardInr(0);
+    }
     setItinerary(
       quote.itinerary ? quote.itinerary.map((day) => ({ ...day, slots: [...day.slots] })) : [],
     );
@@ -5521,6 +6061,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setLeads((current) => [orphanLead, ...current]);
     }
 
+    const cleanedItinerary = itinerary.map((day) => ({
+      ...day,
+      title: day.title.trim() || "A day to remember",
+      detail: day.detail.trim(),
+      slots: day.slots.map((slot) => ({
+        ...slot,
+        ...(slot.title?.trim() ? { title: slot.title.trim() } : { title: "" }),
+        activity: slot.activity.trim(),
+      })),
+    }));
+    const bookedDateFormatted = tripBookedDate ? tripDateLabel(tripBookedDate) : "";
+
     const quotePayload: Quote = {
       id: quoteId,
       leadId,
@@ -5530,20 +6082,29 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       destination,
       travellers,
       travelDate: tripDateLabel(travelDate),
+      ...(bookedDateFormatted ? { bookedDate: bookedDateFormatted } : {}),
+      ...(tripReturnDate ? { returnDate: tripDateLabel(tripReturnDate) } : {}),
+      days: Math.max(1, tripDays),
+      nights: Math.max(0, tripNights),
       tripTitle: tripTitle || `Trip to ${destination}`,
       sellingPrice: totals.packageAmount,
       costTotal: totals.totalExpenses,
       status,
       notes,
       quoteKind: "custom",
-      createdAt: canReuseActiveQuote ? (activeQuote?.createdAt ?? todayLabel()) : todayLabel(),
+      createdAt:
+        bookedDateFormatted ||
+        (canReuseActiveQuote ? (activeQuote?.createdAt ?? todayLabel()) : todayLabel()),
       ...(canReuseActiveQuote && activeQuote?.bookingId
         ? { bookingId: activeQuote.bookingId }
         : {}),
       ...(selectedVendorId ? { vendorId: selectedVendorId } : {}),
+      adults: tripAdults,
+      children: tripChildren,
+      ...(tripVendorBreakdown ? { vendorPricing: tripVendorBreakdown } : {}),
       ...(serviceCharge > 0 ? { serviceCharge } : {}),
       expenseBreakdown: { ...expenseBreakdown },
-      ...(itinerary.length > 0 ? { itinerary } : {}),
+      ...(cleanedItinerary.length > 0 ? { itinerary: cleanedItinerary } : {}),
     };
 
     setQuotes((current) => {
@@ -5608,8 +6169,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         ...(quotePayload.sellingPrice > 0 ? { budget: String(quotePayload.sellingPrice) } : {}),
       }));
     }
-    setQuoteTargetLeadId(null);
-    setQuoteMoveToProposalSentLeadId(null);
+    if (status === "Sent") {
+      setQuoteTargetLeadId(null);
+      setQuoteMoveToProposalSentLeadId(null);
+    }
     notify(
       status === "Sent"
         ? shouldMoveToProposalSent
@@ -5623,6 +6186,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         setInlineQuotePreview(false);
         setViewInlineForm(null);
         setJourneyStepOverride("quote");
+      } else if (modal === "tripBuilder") {
+        closeModal();
       } else {
         chooseSection("Quotes");
       }
@@ -5695,6 +6260,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const matchedVendor = vendors.find(
       (vendor) => vendor.country.toLowerCase() === quote.destination.toLowerCase(),
     );
+    const acceptedVendorId = quote.vendorId ?? quote.vendorPricing?.vendorId;
     const booking: Booking = {
       id: bookingId,
       customer: quote.customerName,
@@ -5703,12 +6269,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         ? quote.destination
         : matchedVendor?.city || quote.destination,
       travelDate: quote.travelDate,
+      ...(quote.bookedDate ? { bookedDate: quote.bookedDate } : {}),
+      ...(quote.returnDate ? { returnDate: quote.returnDate } : {}),
+      ...(quote.days !== undefined ? { days: quote.days } : {}),
+      ...(quote.nights !== undefined ? { nights: quote.nights } : {}),
       travellers: quote.travellers,
       amount: quote.sellingPrice,
       paid: 0,
       status: "Awaiting payment",
       leadId: quote.leadId,
       quoteId: quote.id,
+      ...(acceptedVendorId ? { vendorId: acceptedVendorId } : {}),
+      ...(quote.adults !== undefined ? { adults: quote.adults } : {}),
+      ...(quote.children !== undefined ? { children: quote.children } : {}),
+      ...(quote.vendorPricing ? { vendorPricing: quote.vendorPricing } : {}),
       ...(quote.groupTripId ? { groupTripId: quote.groupTripId } : {}),
     };
 
@@ -9151,42 +9725,53 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     return renderTripBuilderForm();
   };
 
-  const renderTripBuilderForm = (options?: { inlineInView?: boolean }) => {
-    const selectedVendor = availablePartners.find((v) => v.id === selectedVendorId);
-    const formHeaderActions = (
-      <div className="heading-actions">
-        {(activeLead || activeQuote) && (
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              resetTripBuilder();
-              setJourneyStepOverride(null);
-            }}
-          >
-            <Plus /> New quote
-          </Button>
-        )}
+  const renderTripBuilderHeaderActions = (inlinePreview = false) => (
+    <div className="heading-actions">
+      {(activeLead || activeQuote) && (
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           onClick={() => {
-            if (options?.inlineInView) {
-              setInlineQuotePreview(true);
-            } else {
-              setModal("quote");
-            }
+            resetTripBuilder();
+            setJourneyStepOverride(null);
+            setQuoteTargetLeadId(null);
+            setQuoteMoveToProposalSentLeadId(null);
           }}
         >
-          <FileText /> Preview
+          <Plus /> New quote
         </Button>
-        <Button type="button" variant="secondary" onClick={() => saveQuoteFromTrip("Draft")}>
-          Save draft
-        </Button>
-        <Button type="button" className="button-hero" onClick={() => saveQuoteFromTrip("Sent")}>
-          <Send /> Send
-        </Button>
-      </div>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => {
+          if (inlinePreview) {
+            setInlineQuotePreview(true);
+          } else {
+            setModal("quote");
+          }
+        }}
+      >
+        <FileText /> Preview
+      </Button>
+      <Button type="button" variant="secondary" onClick={() => saveQuoteFromTrip("Draft")}>
+        Save draft
+      </Button>
+      <Button type="button" className="button-hero" onClick={() => saveQuoteFromTrip("Sent")}>
+        <Send /> Send
+      </Button>
+    </div>
+  );
+
+  const renderTripBuilderForm = (options?: { inlineInView?: boolean; contentOnly?: boolean }) => {
+    const leadLockedVendor = activeLead?.vendorSelection?.vendorId
+      ? vendors.find((v) => v.id === activeLead.vendorSelection!.vendorId)
+      : undefined;
+    const tripVendorOptions = leadLockedVendor ? [leadLockedVendor] : availablePartners;
+    const selectedVendor =
+      tripVendorOptions.find((v) => v.id === selectedVendorId) ?? leadLockedVendor;
+    const formHeaderActions = renderTripBuilderHeaderActions(
+      Boolean(options?.inlineInView || options?.contentOnly),
     );
 
     const formContent = (
@@ -9197,8 +9782,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           title={`${tripTitle.trim() || "Untitled Trip"} · ${selectedCountry.trim() || "Destination TBD"}`}
           meta={[
             travellerName.trim() || "Client TBD",
-            `${travellers} pax`,
-            tripDateLabel(travelDate),
+            `${travellers} ${travellers === 1 ? "passenger" : "passengers"}`,
+            `${tripDays}D / ${tripNights}N`,
+            tripReturnDate
+              ? `${tripDateLabel(travelDate)} → ${tripDateLabel(tripReturnDate)}`
+              : tripDateLabel(travelDate),
             selectedVendor ? `DMC: ${selectedVendor.name}` : "",
           ]
             .filter(Boolean)
@@ -9267,8 +9855,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               step={1}
               icon={<Sparkles size={13} />}
               title="Trip Identity & Client Setup"
-              subtitle="Trip title, client contact, route, local DMC partner, and travel date"
-              rightSlot={<span className="lead-pax-pill">{travellers} pax</span>}
+              subtitle="Trip title, client contact, route, duration, dates & local DMC partner"
+              rightSlot={
+                <span className="lead-pax-pill">
+                  {travellers} {travellers === 1 ? "passenger" : "passengers"} · {tripDays}D /{" "}
+                  {tripNights}N
+                </span>
+              }
             >
               <div className="lead-grid-2">
                 <label className="field-label">
@@ -9343,19 +9936,41 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   </datalist>
                 </label>
               </div>
-              <div className="lead-grid-3">
+              <div className="lead-grid-2">
                 <label className="field-label">
                   Vendor
                   <select
+                    aria-label="Vendor"
                     className="field-control"
-                    disabled={availablePartners.length === 0}
-                    value={selectedVendorId}
-                    onChange={(event) => setSelectedVendorId(event.target.value)}
+                    disabled={tripVendorOptions.length === 0}
+                    value={selectedVendor?.id ?? selectedVendorId}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      const picked = tripVendorOptions.find((item) => item.id === nextId);
+                      if (picked) {
+                        const sel = activeLead?.vendorSelection;
+                        if (sel?.vendorId !== picked.id) {
+                          setTripAdultRateOverride(undefined);
+                          setTripChildRateOverride(undefined);
+                        }
+                        const commissionInr =
+                          sel && sel.vendorId === picked.id && tripVendorBreakdown
+                            ? tripVendorBreakdown.commissionInr
+                            : undefined;
+                        applyVendorToTripBuilder(picked, {
+                          ...(sel?.country ? { country: sel.country } : {}),
+                          ...(sel?.exchangeRate ? { exchangeRate: sel.exchangeRate } : {}),
+                          ...(commissionInr !== undefined ? { commissionInr } : {}),
+                        });
+                      } else {
+                        setSelectedVendorId(nextId);
+                      }
+                    }}
                   >
-                    {availablePartners.length > 0 ? (
-                      availablePartners.map((vendor) => (
+                    {tripVendorOptions.length > 0 ? (
+                      tripVendorOptions.map((vendor) => (
                         <option key={vendor.id} value={vendor.id}>
-                          {vendor.name} · {vendor.city}
+                          {vendor.company} · {vendor.name} ({vendor.currency})
                         </option>
                       ))
                     ) : (
@@ -9364,28 +9979,367 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   </select>
                 </label>
                 <label className="field-label">
-                  Date
-                  <input
-                    className="field-control"
-                    type="date"
-                    value={travelDate}
-                    onChange={(event) => setTravelDate(event.target.value)}
-                  />
-                </label>
-                <label className="field-label">
-                  Pax
+                  Passengers
                   <input
                     className="field-control"
                     type="number"
                     min={1}
-                    max={20}
+                    max={50}
                     value={travellers}
-                    onChange={(event) =>
-                      setTravellers(Math.max(1, Number(event.target.value) || 1))
-                    }
+                    onChange={(event) => {
+                      const nextPax = Math.max(1, Number(event.target.value) || 1);
+                      const nextAdults = Math.max(0, nextPax - tripChildren);
+                      setTravellers(nextPax);
+                      setTripAdults(nextAdults);
+                      if (tripVendorSelection?.vendorId && tripSelectedVendor) {
+                        const rates = resolveTripVendorRates(tripSelectedVendor, tripVendorSelection);
+                        const bd = calculateVendorPricingBreakdown({
+                          vendorId: tripSelectedVendor.id,
+                          vendorName: tripSelectedVendor.name,
+                          vendorCompany: tripSelectedVendor.company,
+                          country: tripVendorSelection.country || tripSelectedVendor.country,
+                          currency: tripSelectedVendor.currency,
+                          exchangeRate: tripVendorSelection.exchangeRate,
+                          adults: nextAdults,
+                          children: tripChildren,
+                          adultRate: rates.adultRate,
+                          childRate: rates.childRate,
+                          commissionType: tripVendorSelection.commissionType,
+                          commissionValue: tripVendorSelection.commissionValue,
+                        });
+                        setServiceCharge(bd.commissionInr);
+                      }
+                    }}
                   />
                 </label>
               </div>
+              <div className="lead-grid-3">
+                <label className="field-label">
+                  Booked Date
+                  <input
+                    className="field-control"
+                    type="date"
+                    value={tripBookedDate}
+                    onChange={(event) => setTripBookedDate(event.target.value)}
+                  />
+                </label>
+                <label className="field-label">
+                  Departure Date
+                  <input
+                    className="field-control"
+                    type="date"
+                    value={travelDate}
+                    onChange={(event) => {
+                      const nextDep = event.target.value;
+                      setTravelDate(nextDep);
+                      if (nextDep) {
+                        setTripReturnDate(addDaysToIsoDate(nextDep, Math.max(0, tripNights)));
+                      }
+                    }}
+                  />
+                </label>
+                <label className="field-label">
+                  Return Date
+                  <input
+                    className="field-control"
+                    type="date"
+                    value={tripReturnDate}
+                    min={travelDate || undefined}
+                    onChange={(event) => {
+                      const nextReturn = event.target.value;
+                      setTripReturnDate(nextReturn);
+                      if (travelDate && nextReturn) {
+                        const diff = diffDaysBetweenIsoDates(travelDate, nextReturn);
+                        if (diff !== null) {
+                          const nextNights = Math.max(0, diff);
+                          setTripNights(nextNights);
+                          setTripDays(nextNights + 1);
+                        }
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="lead-grid-2">
+                <label className="field-label">
+                  Days
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={1}
+                    value={tripDays}
+                    onChange={(event) => {
+                      const nextDays = Math.max(1, Number(event.target.value) || 1);
+                      const nextNights = Math.max(0, nextDays - 1);
+                      setTripDays(nextDays);
+                      setTripNights(nextNights);
+                      if (travelDate) {
+                        setTripReturnDate(addDaysToIsoDate(travelDate, nextNights));
+                      }
+                    }}
+                  />
+                </label>
+                <label className="field-label">
+                  Nights
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={0}
+                    value={tripNights}
+                    onChange={(event) => {
+                      const nextNights = Math.max(0, Number(event.target.value) || 0);
+                      setTripNights(nextNights);
+                      setTripDays(nextNights + 1);
+                      if (travelDate) {
+                        setTripReturnDate(addDaysToIsoDate(travelDate, nextNights));
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="lead-grid-2">
+                <label className="field-label">
+                  Adults
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={tripAdults}
+                    onChange={(event) => {
+                      const nextAdults = Math.max(0, Number(event.target.value) || 0);
+                      setTripAdults(nextAdults);
+                      setTravellers(Math.max(1, nextAdults + tripChildren));
+                      if (tripVendorSelection?.vendorId && tripSelectedVendor) {
+                        const rates = resolveTripVendorRates(tripSelectedVendor, tripVendorSelection);
+                        const bd = calculateVendorPricingBreakdown({
+                          vendorId: tripSelectedVendor.id,
+                          vendorName: tripSelectedVendor.name,
+                          vendorCompany: tripSelectedVendor.company,
+                          country: tripVendorSelection.country || tripSelectedVendor.country,
+                          currency: tripSelectedVendor.currency,
+                          exchangeRate: tripVendorSelection.exchangeRate,
+                          adults: nextAdults,
+                          children: tripChildren,
+                          adultRate: rates.adultRate,
+                          childRate: rates.childRate,
+                          commissionType: tripVendorSelection.commissionType,
+                          commissionValue: tripVendorSelection.commissionValue,
+                        });
+                        setServiceCharge(bd.commissionInr);
+                      }
+                    }}
+                  />
+                </label>
+                <label className="field-label">
+                  Children
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={tripChildren}
+                    onChange={(event) => {
+                      const nextChildren = Math.max(0, Number(event.target.value) || 0);
+                      setTripChildren(nextChildren);
+                      setTravellers(Math.max(1, tripAdults + nextChildren));
+                      if (tripVendorSelection?.vendorId && tripSelectedVendor) {
+                        const rates = resolveTripVendorRates(tripSelectedVendor, tripVendorSelection);
+                        const bd = calculateVendorPricingBreakdown({
+                          vendorId: tripSelectedVendor.id,
+                          vendorName: tripSelectedVendor.name,
+                          vendorCompany: tripSelectedVendor.company,
+                          country: tripVendorSelection.country || tripSelectedVendor.country,
+                          currency: tripSelectedVendor.currency,
+                          exchangeRate: tripVendorSelection.exchangeRate,
+                          adults: tripAdults,
+                          children: nextChildren,
+                          adultRate: rates.adultRate,
+                          childRate: rates.childRate,
+                          commissionType: tripVendorSelection.commissionType,
+                          commissionValue: tripVendorSelection.commissionValue,
+                        });
+                        setServiceCharge(bd.commissionInr);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {tripVendorBreakdown && (
+                <div className="quote-margin-card" aria-label="Trip builder vendor breakdown">
+                  <div className="lead-grid-2">
+                    <label className="field-label">
+                      {`Lead Adult Rate (${tripVendorBreakdown.currency})`}
+                      <input
+                        aria-label={`Trip Lead Adult Rate (${tripVendorBreakdown.currency})`}
+                        className="field-control"
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={tripVendorBreakdown.adultRate}
+                        onChange={(event) => {
+                          const nextAdultRate = Math.max(0, Number(event.target.value) || 0);
+                          setTripAdultRateOverride(nextAdultRate);
+                          if (tripVendorSelection && tripSelectedVendor) {
+                            const bd = calculateVendorPricingBreakdown({
+                              vendorId: tripSelectedVendor.id,
+                              vendorName: tripSelectedVendor.name,
+                              vendorCompany: tripSelectedVendor.company,
+                              country: tripVendorSelection.country || tripSelectedVendor.country,
+                              currency: tripSelectedVendor.currency,
+                              exchangeRate: tripVendorSelection.exchangeRate,
+                              adults: tripAdults,
+                              children: tripChildren,
+                              adultRate: nextAdultRate,
+                              childRate: tripVendorBreakdown.childRate,
+                              commissionType: tripVendorSelection.commissionType,
+                              commissionValue: tripVendorSelection.commissionValue,
+                            });
+                            setServiceCharge(bd.commissionInr);
+                            setSellingPrice(undefined);
+                            if (activeLeadId) {
+                              setLeads((current) =>
+                                current.map((item) =>
+                                  item.id === activeLeadId && item.vendorSelection
+                                    ? {
+                                        ...item,
+                                        vendorSelection: {
+                                          ...item.vendorSelection,
+                                          adultRate: nextAdultRate,
+                                          sameChildRate: nextAdultRate === tripVendorBreakdown.childRate,
+                                        },
+                                      }
+                                    : item,
+                                ),
+                              );
+                            }
+                          }
+                        }}
+                      />
+                    </label>
+                    <label className="field-label">
+                      {`Lead Child Rate (${tripVendorBreakdown.currency})`}
+                      <input
+                        aria-label={`Trip Lead Child Rate (${tripVendorBreakdown.currency})`}
+                        className="field-control"
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={tripVendorBreakdown.childRate}
+                        onChange={(event) => {
+                          const nextChildRate = Math.max(0, Number(event.target.value) || 0);
+                          setTripChildRateOverride(nextChildRate);
+                          if (tripVendorSelection && tripSelectedVendor) {
+                            const bd = calculateVendorPricingBreakdown({
+                              vendorId: tripSelectedVendor.id,
+                              vendorName: tripSelectedVendor.name,
+                              vendorCompany: tripSelectedVendor.company,
+                              country: tripVendorSelection.country || tripSelectedVendor.country,
+                              currency: tripSelectedVendor.currency,
+                              exchangeRate: tripVendorSelection.exchangeRate,
+                              adults: tripAdults,
+                              children: tripChildren,
+                              adultRate: tripVendorBreakdown.adultRate,
+                              childRate: nextChildRate,
+                              commissionType: tripVendorSelection.commissionType,
+                              commissionValue: tripVendorSelection.commissionValue,
+                            });
+                            setServiceCharge(bd.commissionInr);
+                            setSellingPrice(undefined);
+                            if (activeLeadId) {
+                              setLeads((current) =>
+                                current.map((item) =>
+                                  item.id === activeLeadId && item.vendorSelection
+                                    ? {
+                                        ...item,
+                                        vendorSelection: {
+                                          ...item.vendorSelection,
+                                          childRate: nextChildRate,
+                                          sameChildRate: tripVendorBreakdown.adultRate === nextChildRate,
+                                        },
+                                      }
+                                    : item,
+                                ),
+                              );
+                            }
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>
+                      Adult Cost ({tripVendorBreakdown.adults} ×{" "}
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.adultRate,
+                        tripVendorBreakdown.currency,
+                      )}
+                      )
+                    </span>
+                    <strong>
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.adultCostLocal,
+                        tripVendorBreakdown.currency,
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>
+                      Child Cost ({tripVendorBreakdown.children} ×{" "}
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.childRate,
+                        tripVendorBreakdown.currency,
+                      )}
+                      )
+                    </span>
+                    <strong>
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.childCostLocal,
+                        tripVendorBreakdown.currency,
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>Total Vendor Cost</span>
+                    <strong>
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.totalVendorCostLocal,
+                        tripVendorBreakdown.currency,
+                      )}{" "}
+                      ({formatCurrency(tripVendorBreakdown.totalVendorCostInr, "INR")})
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>Company Commission</span>
+                    <strong>
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.commissionLocal,
+                        tripVendorBreakdown.currency,
+                      )}{" "}
+                      ({formatCurrency(tripVendorBreakdown.commissionInr, "INR")})
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row is-total">
+                    <span>Total with Commission / INR Equivalent</span>
+                    <strong>
+                      {formatVendorCurrency(
+                        tripVendorBreakdown.totalWithCommissionLocal ??
+                          tripVendorBreakdown.totalVendorCostLocal +
+                            tripVendorBreakdown.commissionLocal,
+                        tripVendorBreakdown.currency,
+                      )}{" "}
+                      (
+                      {formatCurrency(
+                        tripVendorBreakdown.totalWithCommissionInr ??
+                          tripVendorBreakdown.totalVendorCostInr +
+                            tripVendorBreakdown.commissionInr,
+                        "INR",
+                      )}
+                      )
+                    </strong>
+                  </div>
+                </div>
+              )}
             </PackageFormSection>
 
             <PackageFormSection
@@ -9396,11 +10350,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             >
               <div className="package-expense-grid">
                 {(Object.keys(expenseLabels) as ExpenseCategory[]).map((category) => (
-                  <label className="field-label" key={category}>
-                    {expenseLabels[category]}
+                  <div className="field-block" key={category}>
+                    <label className="field-label" htmlFor={`trip-expense-${category}`}>
+                      {expenseLabels[category]}
+                    </label>
                     <div className="money-input-wrap">
                       <span aria-hidden="true">₹</span>
                       <input
+                        id={`trip-expense-${category}`}
                         className="field-control"
                         type="number"
                         min={0}
@@ -9413,19 +10370,24 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         }
                       />
                     </div>
-                  </label>
+                  </div>
                 ))}
               </div>
             </PackageFormSection>
 
-            <DayByDayItinerarySection step={3} itinerary={itinerary} onUpdate={setItinerary} />
+            <DayByDayItinerarySection
+              step={3}
+              startDate={travelDate}
+              itinerary={itinerary}
+              onUpdate={setItinerary}
+            />
           </div>
 
           <div className="lead-form-col package-right-sticky">
             <PackageFormSection
               step={4}
               icon={<Calculator size={13} />}
-              title="Fee, Pricing & Margin"
+              title="Commission, Pricing & Margin"
               subtitle={`Suggested Sell: ${formatCurrency(totals.totalExpenses + serviceCharge)}`}
             >
               {activeDestination?.image && (
@@ -9445,7 +10407,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   <strong>{formatCurrency(totals.totalExpenses)}</strong>
                 </div>
                 <div>
-                  <span>Fee</span>
+                  <span>Commission</span>
                   <strong>{formatCurrency(serviceCharge)}</strong>
                 </div>
                 <div>
@@ -9463,7 +10425,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               <div className="lead-grid-2">
                 <div className="field-block">
                   <label className="field-label" htmlFor="trip-builder-fee">
-                    Fee
+                    Commission
                   </label>
                   <div className="money-input-wrap">
                     <span aria-hidden="true">₹</span>
@@ -9492,7 +10454,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       min={0}
                       value={sellingPrice ?? totals.packageAmount}
                       onChange={(event) =>
-                        setSellingPrice(Math.max(0, Number(event.target.value) || 0))
+                        setSellingPrice(
+                          event.target.value.trim() === ""
+                            ? undefined
+                            : Math.max(0, Number(event.target.value) || 0),
+                        )
                       }
                     />
                   </div>
@@ -9515,6 +10481,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 if (options?.inlineInView) {
                   setInlineQuotePreview(false);
                   setViewInlineForm(null);
+                } else if (options?.contentOnly) {
+                  closeModal();
                 } else {
                   setTripBuilderMode("list");
                 }
@@ -9561,6 +10529,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           {formContent}
         </>
       );
+    }
+
+    if (options?.contentOnly) {
+      return formContent;
     }
 
     const tripBuilderJourneyContent = !options?.inlineInView ? renderJourneyInlineContent() : null;
@@ -9638,7 +10610,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               <strong>Schedule Overview</strong>
               {itinerary.map((item) => {
                 const filledSlots = sortSlotsChronologically(
-                  item.slots.filter((slot) => slot.activity.trim().length > 0),
+                  item.slots.filter(
+                    (slot) =>
+                      (slot.title ?? "").trim().length > 0 || slot.activity.trim().length > 0,
+                  ),
                 );
                 return (
                   <div className="quote-itinerary-day" key={item.id}>
@@ -9648,12 +10623,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     </span>
                     {filledSlots.length > 0 && (
                       <ul className="quote-itinerary-slots">
-                        {filledSlots.map((slot) => (
-                          <li key={slot.id}>
-                            <time>{formatItineraryTime(slot.time)}</time>
-                            <span>{slot.activity.trim()}</span>
-                          </li>
-                        ))}
+                        {filledSlots.map((slot) => {
+                          const slotTitle = (slot.title ?? "").trim();
+                          const slotDesc = slot.activity.trim();
+                          return (
+                            <li key={slot.id}>
+                              <time>{formatItineraryTime(slot.time)}</time>
+                              <span>
+                                {slotTitle && <strong>{slotTitle}</strong>}
+                                {slotTitle && slotDesc ? " — " : ""}
+                                {slotDesc}
+                              </span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </div>
@@ -11134,9 +12117,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const verifiedVendorsCount = vendors.filter((item) => item.rating !== "New").length;
     const newVendorsCount = vendors.filter((item) => item.rating === "New").length;
     const dueVendorsCount = vendors.filter((item) => item.pending > 0).length;
-    const countryCount = new Set(vendors.map((vendor) => vendor.country)).size;
+    const countryOptions = Array.from(
+      new Set(vendors.map((vendor) => vendor.country.trim()).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b));
+    const countryCount = countryOptions.length;
 
     const statusFilteredVendors = filteredVendors.filter((vendor) => {
+      const matchesCountry =
+        vendorCountryFilter === "all" ||
+        vendor.country.trim().toLowerCase() === vendorCountryFilter.toLowerCase();
+      if (!matchesCountry) return false;
       if (vendorStatusFilter === "verified") return vendor.rating !== "New";
       if (vendorStatusFilter === "new") return vendor.rating === "New";
       if (vendorStatusFilter === "due") return vendor.pending > 0;
@@ -11288,6 +12278,19 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           </div>
 
           <div className="leads-toolbar-right">
+            <select
+              aria-label="Filter vendors by country"
+              className="field-control vendor-country-select"
+              value={vendorCountryFilter}
+              onChange={(event) => setVendorCountryFilter(event.target.value)}
+            >
+              <option value="all">All countries ({countryCount})</option>
+              {countryOptions.map((country) => (
+                <option key={country} value={country}>
+                  {country}
+                </option>
+              ))}
+            </select>
             <label className="leads-search-input">
               <Search size={15} />
               <input
@@ -11348,6 +12351,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             </div>
             {statusFilteredVendors.map((vendor) => {
               const isExpanded = Boolean(expandedVendorIds[vendor.id]);
+              const { adultRate, childRate, sameChildRate } = getVendorAdultChildRates(vendor);
               const toggleExpand = () =>
                 setExpandedVendorIds((current) => ({
                   ...current,
@@ -11390,10 +12394,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
                     <div className="quotes-client-stack">
                       <strong className="quotes-selling-val">
-                        {formatCurrency(vendor.rate, vendor.currency)}
+                        Adult {formatVendorCurrency(adultRate, vendor.currency)}
+                        {sameChildRate
+                          ? " · Child same"
+                          : ` · Child ${formatVendorCurrency(childRate, vendor.currency)}`}
                       </strong>
                       <span className="quotes-trip-sub">
-                        Due {formatCurrency(vendor.pending, vendor.currency)} · {vendor.terms}
+                        Due {formatVendorCurrency(vendor.pending, vendor.currency)} · {vendor.terms}
                       </span>
                     </div>
 
@@ -11493,7 +12500,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           </div>
         ) : (
           <div className="package-grid">
-            {statusFilteredVendors.map((vendor) => (
+            {statusFilteredVendors.map((vendor) => {
+              const { adultRate, childRate, sameChildRate } = getVendorAdultChildRates(vendor);
+              return (
               <article className="package-card" key={vendor.id}>
                 <div className="package-card-band">
                   <div className="package-card-band-left">
@@ -11537,11 +12546,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   <div className="package-card-footer">
                     <span>
                       <span className="price-caption">
-                        Daily Rate · Due {formatCurrency(vendor.pending, vendor.currency)}
+                        Adult / Child · Due {formatVendorCurrency(vendor.pending, vendor.currency)}
                       </span>
                       <strong className="price-value">
-                        {formatCurrency(vendor.rate, vendor.currency)}
+                        {formatVendorCurrency(adultRate, vendor.currency)}
+                        {sameChildRate
+                          ? " (Same for child)"
+                          : ` / ${formatVendorCurrency(childRate, vendor.currency)}`}
                       </strong>
+                      {vendor.currency.toUpperCase() !== "INR" && adultRate > 0 && (
+                        <span className="price-caption">
+                          ≈ {formatCurrency(convertCurrencyToInr(adultRate, vendor.currency), "INR")} adult
+                          {!sameChildRate
+                            ? ` / ${formatCurrency(convertCurrencyToInr(childRate, vendor.currency), "INR")} child`
+                            : ""}
+                        </span>
+                      )}
                     </span>
                     <span className="muted-copy">
                       Rating {vendor.rating}
@@ -11592,7 +12612,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   </div>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -13482,7 +14503,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </strong>
                     </div>
                     <div>
-                      <span>Service Fee</span>
+                      <span>Company Commission</span>
                       <strong>{formatCurrency(quote.serviceCharge ?? 0)}</strong>
                     </div>
                     {quote.pricePerPerson && quote.pricePerPerson > 0 && (
@@ -13498,6 +14519,88 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </div>
                     )}
                   </div>
+                  {quote.vendorPricing && (
+                    <div className="quote-margin-card" aria-label="Quote vendor cost breakdown">
+                      <div className="quote-margin-row">
+                        <span>Vendor</span>
+                        <strong>
+                          {quote.vendorPricing.vendorCompany || quote.vendorPricing.vendorName} (
+                          {quote.vendorPricing.country})
+                        </strong>
+                      </div>
+                      <div className="quote-margin-row">
+                        <span>
+                          Adult Cost ({quote.vendorPricing.adults} ×{" "}
+                          {formatVendorCurrency(
+                            quote.vendorPricing.adultRate,
+                            quote.vendorPricing.currency,
+                          )}
+                          )
+                        </span>
+                        <strong>
+                          {formatVendorCurrency(
+                            quote.vendorPricing.adultCostLocal,
+                            quote.vendorPricing.currency,
+                          )}
+                        </strong>
+                      </div>
+                      <div className="quote-margin-row">
+                        <span>
+                          Child Cost ({quote.vendorPricing.children} ×{" "}
+                          {formatVendorCurrency(
+                            quote.vendorPricing.childRate,
+                            quote.vendorPricing.currency,
+                          )}
+                          )
+                        </span>
+                        <strong>
+                          {formatVendorCurrency(
+                            quote.vendorPricing.childCostLocal,
+                            quote.vendorPricing.currency,
+                          )}
+                        </strong>
+                      </div>
+                      <div className="quote-margin-row">
+                        <span>Total Vendor Cost</span>
+                        <strong>
+                          {formatVendorCurrency(
+                            quote.vendorPricing.totalVendorCostLocal,
+                            quote.vendorPricing.currency,
+                          )}{" "}
+                          ({formatCurrency(quote.vendorPricing.totalVendorCostInr, "INR")})
+                        </strong>
+                      </div>
+                      <div className="quote-margin-row">
+                        <span>Company Commission</span>
+                        <strong>
+                          {formatVendorCurrency(
+                            quote.vendorPricing.commissionLocal,
+                            quote.vendorPricing.currency,
+                          )}{" "}
+                          ({formatCurrency(quote.vendorPricing.commissionInr, "INR")})
+                        </strong>
+                      </div>
+                      <div className="quote-margin-row is-total">
+                        <span>Total with Commission / INR Equivalent</span>
+                        <strong>
+                          {formatVendorCurrency(
+                            quote.vendorPricing.totalWithCommissionLocal ??
+                              quote.vendorPricing.totalVendorCostLocal +
+                                quote.vendorPricing.commissionLocal,
+                            quote.vendorPricing.currency,
+                          )}{" "}
+                          (
+                          {formatCurrency(
+                            quote.vendorPricing.totalWithCommissionInr ??
+                              quote.vendorPricing.totalVendorCostInr +
+                                quote.vendorPricing.commissionInr,
+                            "INR",
+                          )}
+                          )
+                        </strong>
+                      </div>
+                    </div>
+                  )}
                 </PackageFormSection>
               </div>
             </div>
@@ -13671,7 +14774,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     <div className="quote-itinerary">
                       {pkg.itinerary.map((day) => {
                         const filledSlots = sortSlotsChronologically(
-                          day.slots.filter((slot) => slot.activity.trim().length > 0),
+                          day.slots.filter(
+                            (slot) =>
+                              (slot.title ?? "").trim().length > 0 ||
+                              slot.activity.trim().length > 0,
+                          ),
                         );
                         return (
                           <div className="quote-itinerary-day" key={day.id}>
@@ -13684,12 +14791,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             </span>
                             {filledSlots.length > 0 && (
                               <ul className="quote-itinerary-slots">
-                                {filledSlots.map((slot) => (
-                                  <li key={slot.id}>
-                                    <time>{formatItineraryTime(slot.time)}</time>
-                                    <span>{slot.activity.trim()}</span>
-                                  </li>
-                                ))}
+                                {filledSlots.map((slot) => {
+                                  const slotTitle = (slot.title ?? "").trim();
+                                  const slotDesc = slot.activity.trim();
+                                  return (
+                                    <li key={slot.id}>
+                                      <time>{formatItineraryTime(slot.time)}</time>
+                                      <span>
+                                        {slotTitle && <strong>{slotTitle}</strong>}
+                                        {slotTitle && slotDesc ? " — " : ""}
+                                        {slotDesc}
+                                      </span>
+                                    </li>
+                                  );
+                                })}
                               </ul>
                             )}
                           </div>
@@ -13831,6 +14946,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       case "vendor": {
         const vendor = vendors.find((item) => item.id === viewTarget.id);
         if (!vendor) return null;
+        const { adultRate, childRate, sameChildRate } = getVendorAdultChildRates(vendor);
         const rateCardSum = vendor.rateCard
           ? Object.values(vendor.rateCard).reduce((sum, val) => sum + (val ?? 0), 0)
           : 0;
@@ -13843,8 +14959,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               meta={`${vendor.city}, ${vendor.country} · ${vendor.terms} · ${vendor.currency}`}
               statusText={vendor.rating === "New" ? "Onboarding" : `Rating ${vendor.rating}`}
               statusActive={vendor.rating !== "New"}
-              metricLabel="Daily Rate"
-              metricValue={formatCurrency(vendor.rate, vendor.currency)}
+              metricLabel="Adult / Child Rate"
+              metricValue={`${formatVendorCurrency(adultRate, vendor.currency)}${
+                sameChildRate
+                  ? " (Same)"
+                  : ` / ${formatVendorCurrency(childRate, vendor.currency)}`
+              }`}
             />
 
             <div className="lead-form-layout">
@@ -13901,7 +15021,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     step={2}
                     icon={<Wallet size={13} />}
                     title={`Local Service Rate Card (${vendor.currency})`}
-                    subtitle="Unit rates contracted with this local DMC"
+                    subtitle={`Unit rates contracted with this local DMC · Sum ${formatVendorCurrency(rateCardSum, vendor.currency)}`}
                   >
                     <div className="view-detail-list">
                       {Object.entries(vendor.rateCard).map(([service, amt]) => (
@@ -13924,13 +15044,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 >
                   <div className="package-summary-strip package-summary-2col">
                     <div>
-                      <span>Daily Rate</span>
-                      <strong>{formatCurrency(vendor.rate, vendor.currency)}</strong>
+                      <span>Adult Rate</span>
+                      <strong>
+                        {formatVendorCurrency(adultRate, vendor.currency)}
+                        {vendor.currency.toUpperCase() !== "INR" && adultRate > 0 && (
+                          <small className="vendor-inr-sub">
+                            {" "}
+                            ≈ {formatCurrency(convertCurrencyToInr(adultRate, vendor.currency), "INR")}
+                          </small>
+                        )}
+                      </strong>
                     </div>
                     <div>
-                      <span>Outstanding Due</span>
-                      <strong className={vendor.pending > 0 ? "is-negative" : "is-positive"}>
-                        {formatCurrency(vendor.pending, vendor.currency)}
+                      <span>Child Rate</span>
+                      <strong>
+                        {formatVendorCurrency(childRate, vendor.currency)}
+                        {sameChildRate ? " (Same)" : ""}
                       </strong>
                     </div>
                     <div>
@@ -13938,8 +15067,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <strong>{vendor.terms}</strong>
                     </div>
                     <div>
-                      <span>Rate Card Total</span>
-                      <strong>{formatCurrency(rateCardSum, vendor.currency)}</strong>
+                      <span>Outstanding Due</span>
+                      <strong className={vendor.pending > 0 ? "is-negative" : "is-positive"}>
+                        {formatVendorCurrency(vendor.pending, vendor.currency)}
+                      </strong>
                     </div>
                   </div>
                 </PackageFormSection>
@@ -14600,6 +15731,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       closeVaultPage();
       return;
     }
+    if (modal === "tripBuilder" && inlineQuotePreview) {
+      setInlineQuotePreview(false);
+      return;
+    }
     closeModal();
   };
 
@@ -14638,6 +15773,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         return { eyebrow: "Quote", title: "Quote" };
       case "quoteCreate":
         return { eyebrow: "Quote", title: "New Quote" };
+      case "tripBuilder":
+        return {
+          eyebrow: "Custom Trip Builder",
+          title: activeQuote ? `Edit Trip · ${activeQuote.id}` : "Build Custom Trip",
+        };
       case "quoteEdit":
         return {
           eyebrow: `Quote · ${editingQuote?.id ?? ""}`,
@@ -15158,6 +16298,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <h1 id="page-form-title">{formPageMeta.title}</h1>
                     </div>
                   </div>
+                  {modal === "tripBuilder" && !inlineQuotePreview && renderTripBuilderHeaderActions(true)}
                 </div>
 
                 {renderJourneyWorkflowBar()}
@@ -15245,7 +16386,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       ) : !journeyContent ? (
                         <div
                           className={`module-form-page-card ${
-                            modal === "quote" && !vaultTarget
+                            (modal === "quote" || (modal === "tripBuilder" && inlineQuotePreview)) &&
+                            !vaultTarget
                               ? "quote-page-card"
                               : modal === "leadFollowUp" && !vaultTarget
                                 ? "followup-page-card"
@@ -15878,6 +17020,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                   key={`${quoteTargetLeadId ?? newQuoteGroupTripId ?? newQuotePackageId ?? "new-quote"}-${newQuoteInitialMode}`}
                                   packages={packages}
                                   groupTrips={groupTrips}
+                                  vendors={vendors}
                                   customers={scopedCustomers}
                                   leads={scopedLeads}
                                   destinationSuggestions={packageDestinationSuggestions}
@@ -15901,6 +17044,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                 />
                               );
                             })()}
+                          {modal === "tripBuilder" &&
+                            (inlineQuotePreview
+                              ? renderQuotePreview(() => setInlineQuotePreview(false))
+                              : renderTripBuilderForm({ contentOnly: true }))}
                           {modal === "quoteEdit" &&
                             editingQuote &&
                             (() => {
@@ -16445,6 +17592,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               quotes={leadQuotes}
               packages={packages}
               groupTrips={groupTrips}
+              vendors={vendors}
               customers={scopedCustomers}
               leads={scopedLeads}
               destinationSuggestions={packageDestinationSuggestions}
@@ -16585,6 +17733,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               (pkg) => pkg.country.toLowerCase() === printJob.quote.destination.toLowerCase(),
             )
           }
+          preparedByName={currentUser?.name}
+          preparedByPhone={currentUser?.phone}
+          preparedByEmail={currentUser?.email}
+          bankAccounts={accounts.filter((account) => account.type === "Bank")}
         />
       )}
       {printJob?.kind === "booking" &&

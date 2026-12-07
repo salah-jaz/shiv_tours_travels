@@ -1,6 +1,7 @@
 export type ItineraryTimeSlot = {
   id: string;
   time: string;
+  title?: string;
   activity: string;
 };
 
@@ -81,10 +82,11 @@ export function suggestNextSlotTime(slots: readonly ItineraryTimeSlot[]): string
   return formatMinutesAs24h(Math.min(23 * 60 + 30, latest + 30));
 }
 
-export function createTimeSlot(time = "10:00", activity = ""): ItineraryTimeSlot {
+export function createTimeSlot(time = "10:00", activity = "", title = ""): ItineraryTimeSlot {
   return {
     id: createUniqueId("slot"),
     time,
+    title,
     activity,
   };
 }
@@ -134,7 +136,7 @@ export function updateTimeSlotInDay(
   days: readonly ItineraryDay[],
   dayId: string,
   slotId: string,
-  patch: Partial<Pick<ItineraryTimeSlot, "time" | "activity">>,
+  patch: Partial<Pick<ItineraryTimeSlot, "time" | "title" | "activity">>,
 ): ItineraryDay[] {
   return days.map((day) => {
     if (day.id !== dayId) return day;
@@ -167,4 +169,29 @@ export function sortDaySlotsByTime(days: readonly ItineraryDay[], dayId: string)
 
 export function removeItineraryDay(days: readonly ItineraryDay[], dayId: string): ItineraryDay[] {
   return renumberItineraryDays(days.filter((day) => day.id !== dayId));
+}
+
+export function addDaysToIsoDate(isoDate: string, daysToAdd: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return "";
+  const date = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]) + Math.trunc(daysToAdd),
+    12,
+    0,
+    0,
+    0,
+  );
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function diffDaysBetweenIsoDates(startIso: string, endIso: string): number | null {
+  const s = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startIso.trim());
+  const e = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endIso.trim());
+  if (!s || !e) return null;
+  const startDate = new Date(Number(s[1]), Number(s[2]) - 1, Number(s[3]), 12, 0, 0, 0);
+  const endDate = new Date(Number(e[1]), Number(e[2]) - 1, Number(e[3]), 12, 0, 0, 0);
+  return Math.round((endDate.getTime() - startDate.getTime()) / (24 * 60 * 60 * 1000));
 }

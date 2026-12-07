@@ -1,4 +1,5 @@
 import {
+  Building2,
   Check,
   ChevronDown,
   ChevronUp,
@@ -28,10 +29,18 @@ import type {
   Lead,
   QuoteKind,
   QuoteStatus,
+  QuoteVendorPricing,
   RoomPreference,
   TravelPackage,
+  Vendor,
 } from "@/lib/travel-data";
 import { formatCurrency, packagePriceMultiplier, packageUnitCost } from "@/lib/travel-finance";
+import {
+  calculateVendorPricingBreakdown,
+  formatVendorCurrency,
+  getExchangeRateToInr,
+  getVendorAdultChildRates,
+} from "@/lib/vendor-pricing";
 
 export type NewPackageQuotePayload = {
   quoteKind?: QuoteKind;
@@ -42,6 +51,11 @@ export type NewPackageQuotePayload = {
   tokenAmount?: number;
   leadId?: string;
   customerId?: string;
+  vendorId?: string;
+  adults?: number;
+  children?: number;
+  serviceCharge?: number;
+  vendorPricing?: QuoteVendorPricing;
   customerName: string;
   email: string;
   phone: string;
@@ -59,6 +73,9 @@ export type TripBuilderPrefill = {
   leadId?: string;
   customerId?: string;
   packageId?: string;
+  vendorId?: string;
+  adults?: number;
+  children?: number;
   customerName?: string;
   email?: string;
   phone?: string;
@@ -72,6 +89,7 @@ export type TripBuilderPrefill = {
 type NewQuoteFormProps = {
   packages: TravelPackage[];
   groupTrips?: GroupTrip[] | undefined;
+  vendors?: Vendor[] | undefined;
   customers: Customer[];
   leads: Lead[];
   destinationSuggestions: string[];
@@ -97,10 +115,80 @@ type NewQuoteFormProps = {
   onCancel: () => void;
 };
 
+function resolveLeadVendor(
+  lead: Lead | undefined,
+  vendors: Vendor[],
+): {
+  vendor: Vendor | undefined;
+  adultRate: number;
+  childRate: number;
+  currency: string;
+  commissionType: "percentage" | "flat";
+  commissionValue: number;
+  exchangeRate: number;
+} | null {
+  const selection = lead?.vendorSelection;
+  if (!selection?.vendorId) return null;
+  const matched = vendors.find((item) => item.id === selection.vendorId);
+  if (matched) {
+    const rates = getVendorAdultChildRates(matched);
+    const adultRate =
+      Number.isFinite(selection.adultRate) && selection.adultRate >= 0
+        ? selection.adultRate
+        : rates.adultRate;
+    const childRate =
+      Number.isFinite(selection.childRate) && selection.childRate >= 0
+        ? selection.childRate
+        : rates.childRate;
+    return {
+      vendor: matched,
+      adultRate,
+      childRate,
+      currency: matched.currency,
+      commissionType: selection.commissionType,
+      commissionValue: selection.commissionValue,
+      exchangeRate:
+        selection.exchangeRate > 0
+          ? selection.exchangeRate
+          : getExchangeRateToInr(matched.currency),
+    };
+  }
+  return {
+    vendor: {
+      id: selection.vendorId,
+      name: selection.vendorName ?? "Selected Partner",
+      company: selection.vendorCompany ?? selection.vendorName ?? "Partner DMC",
+      city: selection.country,
+      country: selection.country,
+      services: [],
+      currency: selection.currency,
+      rate: selection.adultRate,
+      adultRate: selection.adultRate,
+      childRate: selection.childRate,
+      ...(selection.sameChildRate !== undefined
+        ? { sameChildRate: selection.sameChildRate }
+        : {}),
+      terms: "Net 14 days",
+      pending: 0,
+      rating: "New",
+    },
+    adultRate: selection.adultRate,
+    childRate: selection.childRate,
+    currency: selection.currency,
+    commissionType: selection.commissionType,
+    commissionValue: selection.commissionValue,
+    exchangeRate:
+      selection.exchangeRate > 0
+        ? selection.exchangeRate
+        : getExchangeRateToInr(selection.currency),
+  };
+}
+
 /** Multi-path quote creator: quote an existing package, a group batch, or jump to Trip Builder. */
 export function NewQuoteForm({
   packages,
   groupTrips = [],
+  vendors = [],
   customers,
   leads,
   destinationSuggestions,
@@ -128,6 +216,7 @@ export function NewQuoteForm({
   ];
 
   const initialLead = initialLeadId ? leads.find((item) => item.id === initialLeadId) : undefined;
+  const initialLeadVendorInfo = resolveLeadVendor(initialLead, vendors);
 
   const resolvedInitialGroupTripId = initialGroupTripId || initialLead?.groupTripId || "";
   const initialGroupTrip = resolvedInitialGroupTripId
@@ -139,10 +228,45 @@ export function NewQuoteForm({
   const initialPackage = resolvedInitialPackageId
     ? packages.find((item) => item.id === resolvedInitialPackageId)
     : undefined;
-  const initialPax = initialLead ? Math.max(1, initialLead.travellers || 1) : 1;
+  const initialAdultsCount =
+    initialLead?.adults !== undefined
+      ? Math.max(0, initialLead.adults)
+      : initialLead
+        ? Math.max(1, initialLead.travellers || 1)
+        : 1;
+  const initialChildrenCount = Math.max(0, initialLead?.children ?? 0);
+  const initialPax = Math.max(1, initialLead?.travellers || initialAdultsCount + initialChildrenCount || 1);
   const initialPkgMultiplier = initialPackage
     ? packagePriceMultiplier(initialPackage.pricingBasis, initialPax)
     : 1;
+
+  const initialVendorBreakdown = initialLeadVendorInfo?.vendor
+    ? calculateVendorPricingBreakdown({
+        vendorId: initialLeadVendorInfo.vendor.id,
+        vendorName: initialLeadVendorInfo.vendor.name,
+        vendorCompany: initialLeadVendorInfo.vendor.company,
+        country:
+          initialLead?.vendorSelection?.country ||
+          initialLeadVendorInfo.vendor.country ||
+          initialLead?.destination ||
+          "",
+        currency: initialLeadVendorInfo.currency,
+        exchangeRate: initialLeadVendorInfo.exchangeRate,
+        adults: initialAdultsCount,
+        children: initialChildrenCount,
+        adultRate: initialLeadVendorInfo.adultRate,
+        childRate: initialLeadVendorInfo.childRate,
+        commissionType: initialLeadVendorInfo.commissionType,
+        commissionValue: initialLeadVendorInfo.commissionValue,
+      })
+    : null;
+
+  const initialBasePackageCost =
+    initialGroupTrip && initialPackage
+      ? packageUnitCost(initialPackage) * initialPax
+      : initialPackage
+        ? packageUnitCost(initialPackage) * initialPkgMultiplier
+        : 0;
 
   const [quoteMode, setQuoteMode] = useState<"package" | "group">(
     () => initialQuoteMode ?? (initialGroupTrip ? "group" : "package"),
@@ -171,7 +295,11 @@ export function NewQuoteForm({
   const [email, setEmail] = useState(initialLead?.email ?? initialCustomer?.email ?? "");
   const [phone, setPhone] = useState(initialLead?.phone ?? initialCustomer?.phone ?? "");
   const [destination, setDestination] = useState(
-    initialGroupTrip?.destination ?? initialPackage?.country ?? initialLead?.destination ?? "",
+    initialGroupTrip?.destination ??
+      initialPackage?.country ??
+      initialLead?.vendorSelection?.country ??
+      initialLead?.destination ??
+      "",
   );
   const [tripTitle, setTripTitle] = useState(
     initialGroupTrip?.title ??
@@ -184,21 +312,37 @@ export function NewQuoteForm({
       defaultTravelDate,
   );
   const [travellers, setTravellers] = useState(String(initialPax));
+  const [adults, setAdults] = useState(String(initialAdultsCount));
+  const [children, setChildren] = useState(String(initialChildrenCount));
+
+  const [vendorId, setVendorId] = useState(initialLeadVendorInfo?.vendor?.id ?? "");
+  const [vendorAdultRate, setVendorAdultRate] = useState(
+    initialLeadVendorInfo ? String(initialLeadVendorInfo.adultRate) : "",
+  );
+  const [vendorChildRate, setVendorChildRate] = useState(
+    initialLeadVendorInfo ? String(initialLeadVendorInfo.childRate) : "",
+  );
+
   const [sellingPrice, setSellingPrice] = useState(
     initialGroupTrip
       ? String(Math.round(initialGroupTrip.pricePerPerson * initialPax))
       : initialPackage
         ? String(initialPackage.price * initialPkgMultiplier)
-        : initialLead && initialLead.budget > 0
-          ? String(initialLead.budget)
-          : "",
+        : initialVendorBreakdown
+          ? String(
+              initialVendorBreakdown.totalWithCommissionInr ??
+                initialVendorBreakdown.totalVendorCostInr + initialVendorBreakdown.commissionInr,
+            )
+          : initialLead && initialLead.budget > 0
+            ? String(initialLead.budget)
+            : "",
   );
+  const [sellPriceManual, setSellPriceManual] = useState(false);
   const [costTotal, setCostTotal] = useState(
-    initialGroupTrip && initialPackage
-      ? String(packageUnitCost(initialPackage) * initialPax)
-      : initialPackage
-        ? String(packageUnitCost(initialPackage) * initialPkgMultiplier)
-        : "0",
+    String(initialBasePackageCost + (initialVendorBreakdown?.totalVendorCostInr ?? 0)),
+  );
+  const [commissionInrInput, setCommissionInrInput] = useState(
+    initialVendorBreakdown ? String(initialVendorBreakdown.commissionInr) : "0",
   );
   const [notes, setNotes] = useState(initialLead?.notes ?? "");
   const [showContactFields, setShowContactFields] = useState(() =>
@@ -208,14 +352,44 @@ export function NewQuoteForm({
     ),
   );
 
+  const activeLead = leadId ? leads.find((item) => item.id === leadId) : initialLead;
+  const activeLeadVendorInfo = resolveLeadVendor(activeLead, vendors);
+  const allowedVendors = activeLeadVendorInfo?.vendor ? [activeLeadVendorInfo.vendor] : [];
+  const selectedVendor = allowedVendors.find((item) => item.id === vendorId) ?? allowedVendors[0];
+
   const activePackage = packageId ? packages.find((item) => item.id === packageId) : undefined;
   const activeGroupTrip = groupTripId
     ? groupTrips.find((item) => item.id === groupTripId)
     : undefined;
   const activeGroupStats = activeGroupTrip ? computeGroupTripStats(activeGroupTrip) : null;
   const paxCount = Math.max(1, Number(travellers) || 1);
+  const numericAdults = Math.max(0, Number(adults) || 0);
+  const numericChildren = Math.max(0, Number(children) || 0);
+
+  const activeVendorBreakdown: QuoteVendorPricing | null =
+    selectedVendor && activeLeadVendorInfo
+      ? calculateVendorPricingBreakdown({
+          vendorId: selectedVendor.id,
+          vendorName: selectedVendor.name,
+          vendorCompany: selectedVendor.company,
+          country:
+            activeLead?.vendorSelection?.country ||
+            selectedVendor.country ||
+            destination.trim(),
+          currency: activeLeadVendorInfo.currency,
+          exchangeRate: activeLeadVendorInfo.exchangeRate,
+          adults: numericAdults,
+          children: numericChildren,
+          adultRate: Math.max(0, Number(vendorAdultRate) || 0),
+          childRate: Math.max(0, Number(vendorChildRate) || 0),
+          commissionType: activeLeadVendorInfo.commissionType,
+          commissionValue: activeLeadVendorInfo.commissionValue,
+        })
+      : null;
+
   const numericSell = Math.max(0, Number(sellingPrice) || 0);
   const numericCost = Math.max(0, Number(costTotal) || 0);
+  const numericCommissionInr = Math.max(0, Number(commissionInrInput) || 0);
   const numericPerPerson = Math.max(0, Number(pricePerPerson) || 0);
   const numericToken = Math.max(0, Number(tokenAmount) || 0);
   const estimatedMargin = numericSell - numericCost;
@@ -223,9 +397,117 @@ export function NewQuoteForm({
   const costSharePct =
     numericSell > 0 ? Math.max(0, Math.min(100, Math.round((numericCost / numericSell) * 100))) : 0;
 
+  const computeBasePackageCost = (
+    nextPax: number,
+    pkg: TravelPackage | undefined,
+    mode: "package" | "group",
+    trip: GroupTrip | undefined,
+  ) => {
+    if (mode === "group") {
+      const linkedPkg = trip?.packageId
+        ? packages.find((item) => item.id === trip.packageId)
+        : pkg;
+      return linkedPkg ? packageUnitCost(linkedPkg) * nextPax : 0;
+    }
+    if (!pkg) return 0;
+    const multiplier = packagePriceMultiplier(pkg.pricingBasis, nextPax);
+    return packageUnitCost(pkg) * multiplier;
+  };
+
+  const syncCostTotalWithVendor = (params: {
+    nextAdults: number;
+    nextChildren: number;
+    nextAdultRate: number;
+    nextChildRate: number;
+    nextPax: number;
+    pkg?: TravelPackage | undefined;
+    mode?: "package" | "group";
+    trip?: GroupTrip | undefined;
+    leadInfo?: ReturnType<typeof resolveLeadVendor>;
+  }) => {
+    const info = params.leadInfo !== undefined ? params.leadInfo : activeLeadVendorInfo;
+    const pkgCost = computeBasePackageCost(
+      params.nextPax,
+      params.pkg !== undefined ? params.pkg : activePackage,
+      params.mode ?? quoteMode,
+      params.trip !== undefined ? params.trip : activeGroupTrip,
+    );
+    if (info?.vendor) {
+      const nextBreakdown = calculateVendorPricingBreakdown({
+        vendorId: info.vendor.id,
+        vendorName: info.vendor.name,
+        vendorCompany: info.vendor.company,
+        country: activeLead?.vendorSelection?.country || info.vendor.country || destination.trim(),
+        currency: info.currency,
+        exchangeRate: info.exchangeRate,
+        adults: params.nextAdults,
+        children: params.nextChildren,
+        adultRate: params.nextAdultRate,
+        childRate: params.nextChildRate,
+        commissionType: info.commissionType,
+        commissionValue: info.commissionValue,
+      });
+      const nextCost = pkgCost + nextBreakdown.totalVendorCostInr;
+      setCostTotal(String(nextCost));
+      setCommissionInrInput(String(nextBreakdown.commissionInr));
+      if (!sellPriceManual && !(params.mode === "group" || quoteMode === "group") && !(params.pkg !== undefined ? params.pkg : activePackage)) {
+        setSellingPrice(String(nextCost + nextBreakdown.commissionInr));
+      }
+    } else {
+      setCostTotal(String(pkgCost));
+      setCommissionInrInput("0");
+    }
+  };
+
+  const applyLeadVendorContext = (nextLead: Lead | undefined) => {
+    const info = resolveLeadVendor(nextLead, vendors);
+    const nextAdults =
+      nextLead?.adults !== undefined
+        ? Math.max(0, nextLead.adults)
+        : nextLead
+          ? Math.max(1, nextLead.travellers || 1)
+          : numericAdults;
+    const nextChildren = nextLead?.children !== undefined ? Math.max(0, nextLead.children) : 0;
+    const nextPax = Math.max(1, nextLead?.travellers || nextAdults + nextChildren || paxCount);
+
+    setAdults(String(nextAdults));
+    setChildren(String(nextChildren));
+    setTravellers(String(nextPax));
+
+    if (info?.vendor) {
+      setVendorId(info.vendor.id);
+      setVendorAdultRate(String(info.adultRate));
+      setVendorChildRate(String(info.childRate));
+      if (nextLead?.vendorSelection?.country && !destination.trim()) {
+        setDestination(nextLead.vendorSelection.country);
+      }
+      syncCostTotalWithVendor({
+        nextAdults,
+        nextChildren,
+        nextAdultRate: info.adultRate,
+        nextChildRate: info.childRate,
+        nextPax,
+        leadInfo: info,
+      });
+    } else {
+      setVendorId("");
+      setVendorAdultRate("");
+      setVendorChildRate("");
+      syncCostTotalWithVendor({
+        nextAdults,
+        nextChildren,
+        nextAdultRate: 0,
+        nextChildRate: 0,
+        nextPax,
+        leadInfo: null,
+      });
+    }
+  };
+
   const selectPackage = (pkg: TravelPackage) => {
     const multiplier = packagePriceMultiplier(pkg.pricingBasis, paxCount);
     const unitCost = packageUnitCost(pkg);
+    const vendorInr = activeVendorBreakdown?.totalVendorCostInr ?? 0;
     setQuoteMode("package");
     setGroupTripId("");
     setPricePerPerson("");
@@ -234,7 +516,7 @@ export function NewQuoteForm({
     setDestination(pkg.country);
     setTripTitle(pkg.title);
     setSellingPrice(String(pkg.price * multiplier));
-    setCostTotal(String(unitCost * multiplier));
+    setCostTotal(String(unitCost * multiplier + vendorInr));
   };
 
   const selectGroupTrip = (trip: GroupTrip) => {
@@ -243,6 +525,7 @@ export function NewQuoteForm({
       : undefined;
     const perSeat = Math.round(trip.pricePerPerson);
     const tokenPerSeat = trip.tokenAmount && trip.tokenAmount > 0 ? trip.tokenAmount : 0;
+    const vendorInr = activeVendorBreakdown?.totalVendorCostInr ?? 0;
     setQuoteMode("group");
     setGroupTripId(trip.id);
     setPackageId(linkedPkg?.id ?? "");
@@ -253,7 +536,7 @@ export function NewQuoteForm({
     setPricePerPerson(String(perSeat));
     setSellingPrice(String(Math.round(perSeat * paxCount)));
     setTokenAmount(tokenPerSeat > 0 ? String(Math.round(tokenPerSeat * paxCount)) : "");
-    setCostTotal(linkedPkg ? String(packageUnitCost(linkedPkg) * paxCount) : "0");
+    setCostTotal(String((linkedPkg ? packageUnitCost(linkedPkg) * paxCount : 0) + vendorInr));
   };
 
   const switchQuoteMode = (nextMode: "package" | "group") => {
@@ -267,9 +550,7 @@ export function NewQuoteForm({
     }
   };
 
-  const handleTravellersChange = (nextRaw: string) => {
-    setTravellers(nextRaw);
-    const nextPax = Math.max(1, Number(nextRaw) || 1);
+  const syncSellingForPax = (nextPax: number) => {
     if (quoteMode === "group") {
       const rate =
         Number(pricePerPerson) ||
@@ -280,19 +561,56 @@ export function NewQuoteForm({
       if (activeGroupTrip?.tokenAmount && activeGroupTrip.tokenAmount > 0) {
         setTokenAmount(String(Math.round(activeGroupTrip.tokenAmount * nextPax)));
       }
-      const linkedPkg = activeGroupTrip?.packageId
-        ? packages.find((item) => item.id === activeGroupTrip.packageId)
-        : activePackage;
-      if (linkedPkg) {
-        setCostTotal(String(packageUnitCost(linkedPkg) * nextPax));
-      }
       return;
     }
-    if (!activePackage) return;
-    const multiplier = packagePriceMultiplier(activePackage.pricingBasis, nextPax);
-    const unitCost = packageUnitCost(activePackage);
-    setSellingPrice(String(activePackage.price * multiplier));
-    setCostTotal(String(unitCost * multiplier));
+    if (activePackage) {
+      const multiplier = packagePriceMultiplier(activePackage.pricingBasis, nextPax);
+      setSellingPrice(String(activePackage.price * multiplier));
+    }
+  };
+
+  const handleTravellersChange = (nextRaw: string) => {
+    setTravellers(nextRaw);
+    const nextPax = Math.max(1, Number(nextRaw) || 1);
+    const nextAdults = Math.max(0, nextPax - numericChildren);
+    setAdults(String(nextAdults));
+    syncSellingForPax(nextPax);
+    syncCostTotalWithVendor({
+      nextAdults,
+      nextChildren: numericChildren,
+      nextAdultRate: Math.max(0, Number(vendorAdultRate) || 0),
+      nextChildRate: Math.max(0, Number(vendorChildRate) || 0),
+      nextPax,
+    });
+  };
+
+  const handleAdultsOrChildrenChange = (nextAdultsRaw: string, nextChildrenRaw: string) => {
+    setAdults(nextAdultsRaw);
+    setChildren(nextChildrenRaw);
+    const nextAdults = Math.max(0, Number(nextAdultsRaw) || 0);
+    const nextChildren = Math.max(0, Number(nextChildrenRaw) || 0);
+    const nextPax = Math.max(1, nextAdults + nextChildren);
+    setTravellers(String(nextPax));
+    syncSellingForPax(nextPax);
+    syncCostTotalWithVendor({
+      nextAdults,
+      nextChildren,
+      nextAdultRate: Math.max(0, Number(vendorAdultRate) || 0),
+      nextChildRate: Math.max(0, Number(vendorChildRate) || 0),
+      nextPax,
+    });
+  };
+
+  const handleVendorRatesChange = (nextAdultRateRaw: string, nextChildRateRaw: string) => {
+    setVendorAdultRate(nextAdultRateRaw);
+    setVendorChildRate(nextChildRateRaw);
+    syncCostTotalWithVendor({
+      nextAdults: numericAdults,
+      nextChildren: numericChildren,
+      nextAdultRate: Math.max(0, Number(nextAdultRateRaw) || 0),
+      nextChildRate: Math.max(0, Number(nextChildRateRaw) || 0),
+      nextPax: paxCount,
+    });
   };
 
   const handlePricePerPersonChange = (nextRaw: string) => {
@@ -343,9 +661,12 @@ export function NewQuoteForm({
       email: customer.email,
     });
     if (matchingOpenLeads.length > 0) {
-      setLeadId(matchingOpenLeads[0]!.id);
+      const pickedLead = matchingOpenLeads[0]!;
+      setLeadId(pickedLead.id);
+      applyLeadVendorContext(pickedLead);
     } else {
       setLeadId("");
+      applyLeadVendorContext(undefined);
     }
   };
 
@@ -363,6 +684,19 @@ export function NewQuoteForm({
     onSaveQuote({
       quoteKind: quoteMode === "group" ? "group" : packageId ? "package" : "custom",
       ...(packageId ? { packageId } : {}),
+      ...(selectedVendor ? { vendorId: selectedVendor.id } : {}),
+      ...(activeVendorBreakdown
+        ? {
+            adults: numericAdults,
+            children: numericChildren,
+            serviceCharge: numericCommissionInr,
+            vendorPricing: activeVendorBreakdown,
+          }
+        : {
+            adults: numericAdults,
+            children: numericChildren,
+            ...(numericCommissionInr > 0 ? { serviceCharge: numericCommissionInr } : {}),
+          }),
       ...(quoteMode === "group" && groupTripId
         ? {
             groupTripId,
@@ -396,6 +730,9 @@ export function NewQuoteForm({
     ...(leadId ? { leadId } : {}),
     ...(customerId ? { customerId } : {}),
     ...(packageId ? { packageId } : {}),
+    ...(selectedVendor ? { vendorId: selectedVendor.id } : {}),
+    adults: numericAdults,
+    children: numericChildren,
     ...(customerName.trim() ? { customerName: customerName.trim() } : {}),
     ...(email.trim() ? { email: email.trim() } : {}),
     ...(phone.trim() ? { phone: phone.trim() } : {}),
@@ -429,6 +766,7 @@ export function NewQuoteForm({
             {quoteMode === "group"
               ? `seat${paxCount === 1 ? "" : "s"} · ${roomPreference}`
               : `traveller${paxCount === 1 ? "" : "s"}`}
+            {selectedVendor ? ` · Vendor: ${selectedVendor.company}` : ""}
             {travelDate ? ` · ${travelDate}` : ""}
           </span>
         </div>
@@ -658,7 +996,10 @@ export function NewQuoteForm({
                 onChangeValue={(nextName) => {
                   setCustomerName(nextName);
                   if (!initialCustomer) setCustomerId("");
-                  if (leadId && !initialLeadId) setLeadId("");
+                  if (leadId && !initialLeadId) {
+                    setLeadId("");
+                    applyLeadVendorContext(undefined);
+                  }
                 }}
                 onSelectCustomer={selectCustomer}
                 customers={customers}
@@ -718,6 +1059,50 @@ export function NewQuoteForm({
                   />
                 </label>
               </div>
+              <label className="field-label">
+                Vendor
+                <select
+                  aria-label="Vendor"
+                  className="field-control"
+                  value={selectedVendor?.id ?? ""}
+                  onChange={(event) => setVendorId(event.target.value)}
+                  disabled={allowedVendors.length === 0}
+                >
+                  {allowedVendors.length > 0 ? (
+                    allowedVendors.map((vendor) => (
+                      <option key={vendor.id} value={vendor.id}>
+                        {vendor.company} · {vendor.name} ({vendor.currency})
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">No vendor selected in Vendor &amp; Commission tab</option>
+                  )}
+                </select>
+              </label>
+              <div className="lead-grid-2">
+                <label className="field-label">
+                  Adults
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={adults}
+                    onChange={(event) => handleAdultsOrChildrenChange(event.target.value, children)}
+                  />
+                </label>
+                <label className="field-label">
+                  Children
+                  <input
+                    className="field-control"
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={children}
+                    onChange={(event) => handleAdultsOrChildrenChange(adults, event.target.value)}
+                  />
+                </label>
+              </div>
               {quoteMode === "group" && (
                 <label className="field-label">
                   Room Sharing
@@ -743,7 +1128,12 @@ export function NewQuoteForm({
                   <select
                     className="field-control"
                     value={leadId}
-                    onChange={(event) => setLeadId(event.target.value)}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      setLeadId(nextId);
+                      const pickedLead = leads.find((item) => item.id === nextId);
+                      applyLeadVendorContext(pickedLead);
+                    }}
                   >
                     {clientOpenLeads.map((item) => (
                       <option key={item.id} value={item.id}>
@@ -799,6 +1189,144 @@ export function NewQuoteForm({
               </div>
             </div>
 
+            {activeVendorBreakdown && selectedVendor && (
+              <div className="quote-vendor-breakdown" aria-label="Vendor cost breakdown">
+                <div className="quote-vendor-breakdown-head">
+                  <span>
+                    <Building2 size={13} /> {selectedVendor.company} ({activeVendorBreakdown.currency})
+                  </span>
+                  <span className="lead-pax-pill">
+                    1 {activeVendorBreakdown.currency} = ₹{activeVendorBreakdown.exchangeRate}
+                  </span>
+                </div>
+
+                <div className="lead-grid-2">
+                  <label className="field-label">
+                    Adult Rate ({activeVendorBreakdown.currency})
+                    <input
+                      className="field-control"
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={vendorAdultRate}
+                      onChange={(event) =>
+                        handleVendorRatesChange(event.target.value, vendorChildRate)
+                      }
+                    />
+                  </label>
+                  <label className="field-label">
+                    Child Rate ({activeVendorBreakdown.currency})
+                    <input
+                      className="field-control"
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={vendorChildRate}
+                      onChange={(event) =>
+                        handleVendorRatesChange(vendorAdultRate, event.target.value)
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div className="quote-margin-card">
+                  <div className="quote-margin-row">
+                    <span>
+                      Adult Cost ({activeVendorBreakdown.adults} ×{" "}
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.adultRate,
+                        activeVendorBreakdown.currency,
+                      )}
+                      )
+                    </span>
+                    <strong>
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.adultCostLocal,
+                        activeVendorBreakdown.currency,
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>
+                      Child Cost ({activeVendorBreakdown.children} ×{" "}
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.childRate,
+                        activeVendorBreakdown.currency,
+                      )}
+                      )
+                    </span>
+                    <strong>
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.childCostLocal,
+                        activeVendorBreakdown.currency,
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>Total Vendor Cost</span>
+                    <strong>
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.totalVendorCostLocal,
+                        activeVendorBreakdown.currency,
+                      )}
+                      {activeVendorBreakdown.currency !== "INR" && (
+                        <small className="vendor-inr-sub">
+                          {" "}
+                          · {formatCurrency(activeVendorBreakdown.totalVendorCostInr, "INR")}
+                        </small>
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row">
+                    <span>
+                      Company Commission (
+                      {activeVendorBreakdown.commissionType === "percentage"
+                        ? `${activeVendorBreakdown.commissionValue}%`
+                        : `Flat ${formatVendorCurrency(
+                            activeVendorBreakdown.commissionValue,
+                            activeVendorBreakdown.currency,
+                          )}`}
+                      )
+                    </span>
+                    <strong>
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.commissionLocal,
+                        activeVendorBreakdown.currency,
+                      )}
+                      {activeVendorBreakdown.currency !== "INR" && (
+                        <small className="vendor-inr-sub">
+                          {" "}
+                          · {formatCurrency(activeVendorBreakdown.commissionInr, "INR")}
+                        </small>
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row is-total">
+                    <span>Total with Commission</span>
+                    <strong>
+                      {formatVendorCurrency(
+                        activeVendorBreakdown.totalWithCommissionLocal ??
+                          activeVendorBreakdown.totalVendorCostLocal +
+                            activeVendorBreakdown.commissionLocal,
+                        activeVendorBreakdown.currency,
+                      )}
+                    </strong>
+                  </div>
+                  <div className="quote-margin-row is-total">
+                    <span>INR Equivalent</span>
+                    <strong>
+                      {formatCurrency(
+                        activeVendorBreakdown.totalWithCommissionInr ??
+                          activeVendorBreakdown.totalVendorCostInr +
+                            activeVendorBreakdown.commissionInr,
+                        "INR",
+                      )}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {quoteMode === "group" && (
               <div className="lead-grid-2">
                 <label className="field-label">
@@ -826,7 +1354,7 @@ export function NewQuoteForm({
               </div>
             )}
 
-            <div className="lead-grid-2">
+            <div className="lead-grid-3">
               <label className="field-label">
                 Selling Price (₹)
                 <input
@@ -835,7 +1363,10 @@ export function NewQuoteForm({
                   min={0}
                   required
                   value={sellingPrice}
-                  onChange={(event) => setSellingPrice(event.target.value)}
+                  onChange={(event) => {
+                    setSellPriceManual(event.target.value.trim() !== "");
+                    setSellingPrice(event.target.value);
+                  }}
                   placeholder="0"
                 />
               </label>
@@ -848,6 +1379,16 @@ export function NewQuoteForm({
                   required
                   value={costTotal}
                   onChange={(event) => setCostTotal(event.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Commission (₹)
+                <input
+                  className="field-control"
+                  type="number"
+                  min={0}
+                  value={commissionInrInput}
+                  onChange={(event) => setCommissionInrInput(event.target.value)}
                 />
               </label>
             </div>
@@ -876,6 +1417,10 @@ export function NewQuoteForm({
               <div className="quote-margin-row">
                 <span>Cost</span>
                 <strong>{formatCurrency(numericCost)}</strong>
+              </div>
+              <div className="quote-margin-row">
+                <span>Company Commission</span>
+                <strong>{formatCurrency(numericCommissionInr)}</strong>
               </div>
               <div className="quote-margin-row is-total">
                 <span>Margin</span>

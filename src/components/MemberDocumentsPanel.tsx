@@ -30,6 +30,7 @@ import {
   DOCUMENT_TYPES,
   MEMBER_RELATIONS,
   type DocumentType,
+  type TravellerAgeCategory,
   type TravellerDocument,
   type TravellerMember,
 } from "@/lib/travel-data";
@@ -435,7 +436,9 @@ export function MemberDocumentsPanel({
                   )}
                   <div className="vault-member-title">
                     <strong>{member.name.trim() || `Member ${index + 1}`}</strong>
-                    <span className="vault-relation-pill">{member.relation || "Member"}</span>
+                    <span className="vault-relation-pill">
+                      {member.relation || "Member"} · {member.passengerType ?? "Adult"}
+                    </span>
                   </div>
                   {members.length > 1 && (
                     <button
@@ -499,7 +502,7 @@ export function MemberDocumentsPanel({
               </button>
             </div>
 
-            <div className="lead-grid-3">
+            <div className="lead-grid-4">
               <label className="field-label">
                 Full name (as per Passport/ID)
                 <input
@@ -515,16 +518,34 @@ export function MemberDocumentsPanel({
                 />
               </label>
               <label className="field-label">
+                Traveller Type
+                <select
+                  className="field-control"
+                  value={activeMember.passengerType ?? "Adult"}
+                  onChange={(event) =>
+                    updateMember(activeMember.id, (current) => ({
+                      ...current,
+                      passengerType: event.target.value as TravellerAgeCategory,
+                    }))
+                  }
+                >
+                  <option value="Adult">Adult</option>
+                  <option value="Child">Child</option>
+                </select>
+              </label>
+              <label className="field-label">
                 Relation
                 <select
                   className="field-control"
                   value={activeMember.relation}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const nextRelation = event.target.value;
                     updateMember(activeMember.id, (current) => ({
                       ...current,
-                      relation: event.target.value,
-                    }))
-                  }
+                      relation: nextRelation,
+                      ...(nextRelation === "Child" ? { passengerType: "Child" as const } : {}),
+                    }));
+                  }}
                 >
                   {MEMBER_RELATIONS.map((rel) => (
                     <option key={rel} value={rel}>

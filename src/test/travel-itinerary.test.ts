@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addDaysToIsoDate,
   addTimeSlotToDay,
   areSlotsSorted,
   createItineraryDay,
+  diffDaysBetweenIsoDates,
   formatItineraryTime,
   removeItineraryDay,
   removeTimeSlotFromDay,
@@ -40,10 +42,12 @@ describe("travel itinerary time slots", () => {
     const firstSlotId = days[0]!.slots[0]!.id;
     days = updateTimeSlotInDay(days, day1.id, firstSlotId, {
       time: "09:30",
+      title: "Arrival Transfer",
       activity: "Airport pickup",
     });
     expect(days[0]!.slots[0]).toMatchObject({
       time: "09:30",
+      title: "Arrival Transfer",
       activity: "Airport pickup",
     });
 
@@ -91,5 +95,10 @@ describe("travel itinerary time slots", () => {
     const day3 = createItineraryDay(3);
     const remaining = removeItineraryDay([day1, day2, day3], day2.id);
     expect(remaining.map((day) => day.day)).toEqual(["Day 01", "Day 02"]);
+  });
+
+  it("shifts and diffs ISO dates for trip duration sync", () => {
+    expect(addDaysToIsoDate("2026-12-10", 4)).toBe("2026-12-14");
+    expect(diffDaysBetweenIsoDates("2026-12-10", "2026-12-14")).toBe(4);
   });
 });

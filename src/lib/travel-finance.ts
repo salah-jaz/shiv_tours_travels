@@ -67,42 +67,252 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-export function parseDeskDate(raw?: string | null): { year: number; month: number } | null {
+export type HeroTimeframe = "month" | "six_months" | "all" | "custom";
+
+export type HeroDateRange = {
+  timeframe: HeroTimeframe;
+  startIso: string | null;
+  endIso: string | null;
+  dayCount: number | null;
+  label: string;
+  granularity: "day" | "month";
+};
+
+function toIsoParts(year: number, monthIndex: number, day: number): string | null {
+  if (!Number.isInteger(year) || !Number.isInteger(monthIndex) || !Number.isInteger(day)) {
+    return null;
+  }
+  if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) {
+    return null;
+  }
+  const check = new Date(year, monthIndex, day, 12, 0, 0, 0);
+  if (
+    check.getFullYear() !== year ||
+    check.getMonth() !== monthIndex ||
+    check.getDate() !== day
+  ) {
+    return null;
+  }
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function formatLocalIsoDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** Parses desk dates (e.g. "07 Dec 2026", "2026-12-07") into a local YYYY-MM-DD string. */
+export function parseDeskIsoDate(raw?: string | null): string | null {
   const value = (raw ?? "").trim();
-  if (!value || value === "—") return null;
+  if (!value || value === "—" || value === "TBD" || value === "Live DB") return null;
 
   const dmyMatch = /^(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})$/.exec(value);
   if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
     const monthKey = dmyMatch[2]!.slice(0, 3).toLowerCase();
     const month = MONTH_INDEX[monthKey];
     const year = Number(dmyMatch[3]);
-    if (month !== undefined && Number.isFinite(year)) {
-      return { year, month };
+    if (month !== undefined) {
+      return toIsoParts(year, month, day);
     }
   }
 
-  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/.exec(value);
   if (isoMatch) {
     const year = Number(isoMatch[1]);
     const month = Number(isoMatch[2]) - 1;
-    if (month >= 0 && month <= 11 && Number.isFinite(year)) {
-      return { year, month };
-    }
+    const day = Number(isoMatch[3]);
+    return toIsoParts(year, month, day);
   }
 
   const parsed = new Date(value);
   if (!Number.isNaN(parsed.getTime())) {
-    return { year: parsed.getFullYear(), month: parsed.getMonth() };
+    return toIsoParts(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
   }
 
   return null;
 }
 
-export function computeMonthlyRevenueTrend(
+export function formatShortDeskDate(isoDate: string, includeYear = true): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
+  const year = match[1]!;
+  const monthIdx = Number(match[2]) - 1;
+  const day = match[3]!;
+  const monthName = SHORT_MONTHS[monthIdx] ?? match[2]!;
+  return includeYear ? `${day} ${monthName} ${year}` : `${day} ${monthName}`;
+}
+
+function diffIsoDaysInclusive(startIso: string, endIso: string): number {
+  const s = new Date(`${startIso}T12:00:00`);
+  const e = new Date(`${endIso}T12:00:00`);
+  const days = Math.round((e.getTime() - s.getTime()) / (24 * 60 * 60 * 1000));
+  return Math.max(1, days + 1);
+}
+
+/** Resolves start/end ISO date bounds and display metadata for the homepage timeframe selector. */
+export function resolveHeroDateRange(
+  timeframe: HeroTimeframe,
+  customFrom: string,
+  customTo: string,
+  now: Date = new Date(),
+): HeroDateRange {
+  if (timeframe === "all") {
+    return {
+      timeframe,
+      startIso: null,
+      endIso: null,
+      dayCount: null,
+      label: "All Time",
+      granularity: "month",
+    };
+  }
+
+  if (timeframe === "month") {
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 12, 0, 0, 0);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 12, 0, 0, 0);
+    const startIso = formatLocalIsoDate(monthStart);
+    const endIso = formatLocalIsoDate(monthEnd);
+    return {
+      timeframe,
+      startIso,
+      endIso,
+      dayCount: diffIsoDaysInclusive(startIso, endIso),
+      label: `${SHORT_MONTHS[now.getMonth()]} ${now.getFullYear()}`,
+      granularity: "day",
+    };
+  }
+
+  if (timeframe === "six_months") {
+    const start = new Date(now.getFullYear(), now.getMonth() - 5, 1, 12, 0, 0, 0);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 12, 0, 0, 0);
+    const startIso = formatLocalIsoDate(start);
+    const endIso = formatLocalIsoDate(end);
+    const sameYear = start.getFullYear() === end.getFullYear();
+    const label = sameYear
+      ? `${SHORT_MONTHS[start.getMonth()]} – ${SHORT_MONTHS[end.getMonth()]} ${end.getFullYear()}`
+      : `${SHORT_MONTHS[start.getMonth()]} ${String(start.getFullYear()).slice(-2)} – ${SHORT_MONTHS[end.getMonth()]} ${String(end.getFullYear()).slice(-2)}`;
+    return {
+      timeframe,
+      startIso,
+      endIso,
+      dayCount: diffIsoDaysInclusive(startIso, endIso),
+      label,
+      granularity: "month",
+    };
+  }
+
+  const fromIso = parseDeskIsoDate(customFrom);
+  const toIso = parseDeskIsoDate(customTo);
+
+  if (fromIso && toIso) {
+    const startIso = fromIso <= toIso ? fromIso : toIso;
+    const endIso = fromIso <= toIso ? toIso : fromIso;
+    const dayCount = diffIsoDaysInclusive(startIso, endIso);
+    const sameYear = startIso.slice(0, 4) === endIso.slice(0, 4);
+    const label =
+      startIso === endIso
+        ? formatShortDeskDate(startIso, true)
+        : sameYear
+          ? `${formatShortDeskDate(startIso, false)} – ${formatShortDeskDate(endIso, true)}`
+          : `${formatShortDeskDate(startIso, true)} – ${formatShortDeskDate(endIso, true)}`;
+    return {
+      timeframe,
+      startIso,
+      endIso,
+      dayCount,
+      label,
+      granularity: dayCount <= 45 ? "day" : "month",
+    };
+  }
+
+  if (fromIso) {
+    return {
+      timeframe,
+      startIso: fromIso,
+      endIso: null,
+      dayCount: null,
+      label: `From ${formatShortDeskDate(fromIso, true)}`,
+      granularity: "month",
+    };
+  }
+
+  if (toIso) {
+    return {
+      timeframe,
+      startIso: null,
+      endIso: toIso,
+      dayCount: null,
+      label: `Up to ${formatShortDeskDate(toIso, true)}`,
+      granularity: "month",
+    };
+  }
+
+  return {
+    timeframe,
+    startIso: null,
+    endIso: null,
+    dayCount: null,
+    label: "Select dates",
+    granularity: "month",
+  };
+}
+
+export function isIsoDateInRange(
+  isoDate: string | null,
+  startIso: string | null,
+  endIso: string | null,
+): boolean {
+  if (!startIso && !endIso) return true;
+  if (!isoDate) return false;
+  if (startIso && isoDate < startIso) return false;
+  if (endIso && isoDate > endIso) return false;
+  return true;
+}
+
+export function parseDeskDate(raw?: string | null): { year: number; month: number } | null {
+  const iso = parseDeskIsoDate(raw);
+  if (!iso) return null;
+  return {
+    year: Number(iso.slice(0, 4)),
+    month: Number(iso.slice(5, 7)) - 1,
+  };
+}
+
+/** Resolves a booking's effective activity date consistently with revenue trend bucketing. */
+export function getBookingEffectiveIsoDate(
+  booking: Booking,
+  quotes: Quote[],
+  payments: Payment[],
+): string | null {
+  const linkedQuote = quotes.find(
+    (quote) =>
+      (booking.quoteId && quote.id === booking.quoteId) || quote.bookingId === booking.id,
+  );
+  const quoteIso = parseDeskIsoDate(linkedQuote?.createdAt);
+  if (quoteIso) return quoteIso;
+
+  let earliestPaymentIso: string | null = null;
+  for (const payment of payments) {
+    if (payment.bookingId !== booking.id) continue;
+    const paidIso = parseDeskIsoDate(payment.paidAt);
+    if (paidIso && (!earliestPaymentIso || paidIso < earliestPaymentIso)) {
+      earliestPaymentIso = paidIso;
+    }
+  }
+  if (earliestPaymentIso) return earliestPaymentIso;
+
+  return parseDeskIsoDate(booking.travelDate);
+}
+
+export function computeRevenueTrend(
   bookings: Booking[],
   quotes: Quote[],
   payments: Payment[],
+  options: { granularity?: "day" | "month"; limit?: number | null } = {},
 ): MonthlyRevenuePoint[] {
+  const granularity = options.granularity ?? "month";
+  const limit = options.limit === undefined ? null : options.limit;
+
   const buckets = new Map<
     string,
     { key: string; month: string; sales: number; profit: number; collected: number }
@@ -113,20 +323,25 @@ export function computeMonthlyRevenueTrend(
       (quote) =>
         (booking.quoteId && quote.id === booking.quoteId) || quote.bookingId === booking.id,
     );
-    const firstPayment = payments.find((payment) => payment.bookingId === booking.id);
-    const parsed =
-      parseDeskDate(linkedQuote?.createdAt) ??
-      parseDeskDate(firstPayment?.paidAt) ??
-      parseDeskDate(booking.travelDate);
+    const isoDate = getBookingEffectiveIsoDate(booking, quotes, payments);
 
-    const key = parsed ? `${parsed.year}-${String(parsed.month + 1).padStart(2, "0")}` : "0000-00";
-    const monthLabel = parsed
-      ? `${SHORT_MONTHS[parsed.month]} ${String(parsed.year).slice(-2)}`
-      : "Other";
+    let key = "0000-00";
+    let label = "Other";
+    if (isoDate) {
+      if (granularity === "day") {
+        key = isoDate;
+        label = formatShortDeskDate(isoDate, false);
+      } else {
+        const year = isoDate.slice(0, 4);
+        const monthIdx = Number(isoDate.slice(5, 7)) - 1;
+        key = `${year}-${isoDate.slice(5, 7)}`;
+        label = `${SHORT_MONTHS[monthIdx] ?? isoDate.slice(5, 7)} ${year.slice(-2)}`;
+      }
+    }
 
     const current = buckets.get(key) ?? {
       key,
-      month: monthLabel,
+      month: label,
       sales: 0,
       profit: 0,
       collected: 0,
@@ -143,13 +358,26 @@ export function computeMonthlyRevenueTrend(
     buckets.set(key, current);
   }
 
-  return Array.from(buckets.values())
-    .sort((left, right) => left.key.localeCompare(right.key))
-    .slice(-6)
-    .map((point) => ({
-      ...point,
-      marginPct: point.sales > 0 ? Number(((point.profit / point.sales) * 100).toFixed(1)) : 0,
-    }));
+  const sorted = Array.from(buckets.values()).sort((left, right) =>
+    left.key.localeCompare(right.key),
+  );
+  const sliced = limit && limit > 0 ? sorted.slice(-limit) : sorted;
+
+  return sliced.map((point) => ({
+    ...point,
+    marginPct: point.sales > 0 ? Number(((point.profit / point.sales) * 100).toFixed(1)) : 0,
+  }));
+}
+
+export function computeMonthlyRevenueTrend(
+  bookings: Booking[],
+  quotes: Quote[],
+  payments: Payment[],
+): MonthlyRevenuePoint[] {
+  return computeRevenueTrend(bookings, quotes, payments, {
+    granularity: "month",
+    limit: 6,
+  });
 }
 
 export function signedTransactionAmount(direction: TransactionDirection, amount: number) {

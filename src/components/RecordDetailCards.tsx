@@ -31,6 +31,7 @@ import type {
   TravelPackage,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
+import { formatVendorCurrency } from "@/lib/vendor-pricing";
 
 type LeadDetailCardProps = {
   lead: Lead;
@@ -233,6 +234,33 @@ export function LeadDetailCard({
                 <span className="muted-copy">
                   {linkedPackage.nights}N/{linkedPackage.days}D ·{" "}
                   {formatCurrency(linkedPackage.price)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {lead.vendorSelection && (
+            <div className="record-package-card">
+              <div className="record-package-icon" aria-hidden="true">
+                <Building2 size={16} />
+              </div>
+              <div className="record-package-copy">
+                <span className="eyebrow">
+                  Assigned Vendor · {lead.vendorSelection.country}
+                </span>
+                <strong>
+                  {lead.vendorSelection.vendorCompany || lead.vendorSelection.vendorName} (
+                  {lead.vendorSelection.currency})
+                </strong>
+                <span className="muted-copy">
+                  Adult {formatVendorCurrency(lead.vendorSelection.adultRate, lead.vendorSelection.currency)} · Child{" "}
+                  {formatVendorCurrency(lead.vendorSelection.childRate, lead.vendorSelection.currency)} · Company Comm{" "}
+                  {lead.vendorSelection.commissionType === "percentage"
+                    ? `${lead.vendorSelection.commissionValue}%`
+                    : formatVendorCurrency(
+                        lead.vendorSelection.commissionValue,
+                        lead.vendorSelection.currency,
+                      )}
                 </span>
               </div>
             </div>
@@ -459,6 +487,21 @@ export function BookingDetailCard({
                 <strong>{booking.closedAt}</strong>
               </div>
             )}
+            {(linkedQuote?.vendorPricing ?? booking.vendorPricing) &&
+              (() => {
+                const vp = linkedQuote?.vendorPricing ?? booking.vendorPricing!;
+                return (
+                  <div className="record-linked-item">
+                    <span className="price-caption">Vendor &amp; Company Commission</span>
+                    <strong>
+                      {vp.vendorCompany || vp.vendorName} ({vp.country}) · Cost{" "}
+                      {formatVendorCurrency(vp.totalVendorCostLocal, vp.currency)} (
+                      {formatCurrency(vp.totalVendorCostInr, "INR")}) · Comm{" "}
+                      {formatCurrency(vp.commissionInr, "INR")}
+                    </strong>
+                  </div>
+                );
+              })()}
           </div>
         </section>
 
