@@ -1,7 +1,9 @@
 import type {
+  LeadVendorSelection,
   QuoteVendorPricing,
   Vendor,
   VendorCommissionType,
+  VendorRateOption,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
 
@@ -41,6 +43,7 @@ export const VENDOR_CURRENCY_OPTIONS = [
 ] as const;
 
 export const VENDOR_SERVICE_OPTIONS = [
+  "Flights",
   "Hotels",
   "Transfers",
   "Sightseeing",
@@ -50,6 +53,36 @@ export const VENDOR_SERVICE_OPTIONS = [
   "Visa & Permits",
   "Desert Safari",
 ] as const;
+
+export type VendorStandardRateKey =
+  | "flights"
+  | "hotels"
+  | "food"
+  | "transport"
+  | "activities"
+  | "sightseeing"
+  | "tourGuide"
+  | "visaPermits"
+  | "desertSafari"
+  | "other";
+
+export const VENDOR_RATE_CARD_FIELDS: ReadonlyArray<{
+  service: string;
+  key: VendorStandardRateKey;
+  label: string;
+  aliases?: readonly string[];
+}> = [
+  { service: "Flights", key: "flights", label: "Flights" },
+  { service: "Hotels", key: "hotels", label: "Hotels", aliases: ["Stays"] },
+  { service: "Meals", key: "food", label: "Meals & Dining", aliases: ["Dining", "Food"] },
+  { service: "Transfers", key: "transport", label: "Transfers", aliases: ["Transport"] },
+  { service: "Activities", key: "activities", label: "Activities", aliases: ["Excursions"] },
+  { service: "Sightseeing", key: "sightseeing", label: "Sightseeing" },
+  { service: "Tour Guide", key: "tourGuide", label: "Tour Guide", aliases: ["Guides"] },
+  { service: "Visa & Permits", key: "visaPermits", label: "Visa & Permits" },
+  { service: "Desert Safari", key: "desertSafari", label: "Desert Safari" },
+  { service: "Other", key: "other", label: "Other Arrangements" },
+];
 
 export const COUNTRY_CURRENCY_MAP: Record<string, string> = {
   dubai: "AED",
@@ -407,12 +440,36 @@ export function convertCurrencyToInr(
 }
 
 export function getVendorAdultChildRates(
-  vendor: Pick<Vendor, "rate" | "adultRate" | "childRate" | "sameChildRate">,
+  vendor: Pick<Vendor, "rate" | "adultRate" | "childRate" | "sameChildRate" | "rateOptions">,
+  rateOptionId?: string,
 ): {
   adultRate: number;
   childRate: number;
   sameChildRate: boolean;
+  rateOptionId?: string;
+  rateOptionName?: string;
 } {
+  if (vendor.rateOptions && vendor.rateOptions.length > 0) {
+    const picked =
+      (rateOptionId
+        ? vendor.rateOptions.find((item) => item.id === rateOptionId)
+        : undefined) ?? vendor.rateOptions[0]!;
+    const adultRate = Math.max(0, Number(picked.adultRate) || 0);
+    const sameChildRate =
+      picked.sameChildRate !== undefined
+        ? Boolean(picked.sameChildRate)
+        : picked.childRate === undefined;
+    const childRate = sameChildRate
+      ? adultRate
+      : Math.max(0, Number(picked.childRate ?? adultRate) || 0);
+    return {
+      adultRate,
+      childRate,
+      sameChildRate,
+      rateOptionId: picked.id,
+      rateOptionName: picked.packageName,
+    };
+  }
   const adultRate = Math.max(0, Number(vendor.adultRate ?? vendor.rate) || 0);
   const sameChildRate =
     vendor.sameChildRate !== undefined
@@ -422,6 +479,198 @@ export function getVendorAdultChildRates(
     ? adultRate
     : Math.max(0, Number(vendor.childRate ?? adultRate) || 0);
   return { adultRate, childRate, sameChildRate };
+}
+
+export function getVendorRateOptions(
+  vendor: Pick<Vendor, "rate" | "adultRate" | "childRate" | "sameChildRate" | "rateOptions">,
+): VendorRateOption[] {
+  if (vendor.rateOptions && vendor.rateOptions.length > 0) {
+    return vendor.rateOptions.map((opt, idx) => {
+      const adultRate = Math.max(0, Number(opt.adultRate) || 0);
+      const sameChildRate =
+        opt.sameChildRate !== undefined
+          ? Boolean(opt.sameChildRate)
+          : opt.childRate === undefined;
+      const childRate = sameChildRate
+        ? adultRate
+        : Math.max(0, Number(opt.childRate ?? adultRate) || 0);
+      return {
+        id: opt.id || `VOPT-${idx + 1}`,
+        packageName: opt.packageName?.trim() || (idx === 0 ? "Standard" : `Option ${idx + 1}`),
+        adultRate,
+        childRate,
+        sameChildRate,
+      };
+    });
+  }
+  const base = getVendorAdultChildRates(vendor);
+  return [
+    {
+      id: "VOPT-1",
+      packageName: "Standard",
+      adultRate: base.adultRate,
+      childRate: base.childRate,
+      sameChildRate: base.sameChildRate,
+    },
+  ];
+}
+
+export type ResolvedVendorContext = {
+  vendor: Vendor;
+  rateOptionId?: string;
+  rateOptionName?: string;
+  adultRate: number;
+  childRate: number;
+  sameChildRate: boolean;
+  currency: string;
+  commissionType: VendorCommissionType;
+  commissionValue: number;
+  exchangeRate: number;
+  conversionPercent: number;
+  conversionAmount?: number;
+  country: string;
+  adults?: number;
+  children?: number;
+};
+
+/** Resolves a stored Lead or Package vendorSelection against the live vendor catalog. */
+export function resolveVendorSelectionContext(
+  selection: LeadVendorSelection | undefined,
+  vendors: Vendor[],
+): ResolvedVendorContext | null {
+  if (!selection?.vendorId) return null;
+  const matched = vendors.find((item) => item.id === selection.vendorId);
+  if (matched) {
+    const options = getVendorRateOptions(matched);
+    const matchedOpt = selection.rateOptionId
+      ? options.find((opt) => opt.id === selection.rateOptionId)
+      : selection.rateOptionName
+        ? options.find(
+            (opt) =>
+              opt.packageName.trim().toLowerCase() ===
+              selection.rateOptionName!.trim().toLowerCase(),
+          )
+        : options[0];
+    const rates = getVendorAdultChildRates(matched, matchedOpt?.id);
+    const adultRate =
+      Number.isFinite(selection.adultRate) && selection.adultRate >= 0
+        ? selection.adultRate
+        : rates.adultRate;
+    const childRate =
+      Number.isFinite(selection.childRate) && selection.childRate >= 0
+        ? selection.childRate
+        : rates.childRate;
+    const sameChildRate =
+      selection.sameChildRate !== undefined
+        ? Boolean(selection.sameChildRate)
+        : rates.sameChildRate && adultRate === childRate;
+    const exchangeRate =
+      selection.exchangeRate > 0 ? selection.exchangeRate : getExchangeRateToInr(matched.currency);
+    const country = selection.country || matched.country;
+    const isDomesticIndia =
+      matched.currency.trim().toUpperCase() === "INR" || country.trim().toLowerCase() === "india";
+    const resolvedOptionId = selection.rateOptionId ?? matchedOpt?.id;
+    const resolvedOptionName = selection.rateOptionName ?? matchedOpt?.packageName;
+    return {
+      vendor: matched,
+      ...(resolvedOptionId ? { rateOptionId: resolvedOptionId } : {}),
+      ...(resolvedOptionName ? { rateOptionName: resolvedOptionName } : {}),
+      adultRate,
+      childRate,
+      sameChildRate,
+      currency: matched.currency,
+      commissionType: selection.commissionType ?? "percentage",
+      commissionValue: selection.commissionValue ?? 0,
+      exchangeRate,
+      conversionPercent: isDomesticIndia ? 0 : Math.max(0, Number(selection.conversionPercent) || 0),
+      ...(selection.conversionAmount !== undefined
+        ? { conversionAmount: selection.conversionAmount }
+        : {}),
+      country,
+      ...(selection.adults !== undefined ? { adults: selection.adults } : {}),
+      ...(selection.children !== undefined ? { children: selection.children } : {}),
+    };
+  }
+
+  const currency = selection.currency || "INR";
+  const exchangeRate =
+    selection.exchangeRate > 0 ? selection.exchangeRate : getExchangeRateToInr(currency);
+  const isDomesticIndia =
+    currency.trim().toUpperCase() === "INR" || selection.country.trim().toLowerCase() === "india";
+  return {
+    vendor: {
+      id: selection.vendorId,
+      name: selection.vendorName ?? "Selected Partner",
+      company: selection.vendorCompany ?? selection.vendorName ?? "Partner DMC",
+      city: selection.country,
+      country: selection.country,
+      services: [],
+      currency,
+      rate: selection.adultRate,
+      adultRate: selection.adultRate,
+      childRate: selection.childRate,
+      ...(selection.sameChildRate !== undefined
+        ? { sameChildRate: selection.sameChildRate }
+        : {}),
+      terms: "Net 14 days",
+      pending: 0,
+      rating: "New",
+    },
+    ...(selection.rateOptionId ? { rateOptionId: selection.rateOptionId } : {}),
+    ...(selection.rateOptionName ? { rateOptionName: selection.rateOptionName } : {}),
+    adultRate: selection.adultRate,
+    childRate: selection.childRate,
+    sameChildRate:
+      selection.sameChildRate !== undefined
+        ? Boolean(selection.sameChildRate)
+        : selection.adultRate === selection.childRate,
+    currency,
+    commissionType: selection.commissionType ?? "percentage",
+    commissionValue: selection.commissionValue ?? 0,
+    exchangeRate,
+    conversionPercent: isDomesticIndia ? 0 : Math.max(0, Number(selection.conversionPercent) || 0),
+    ...(selection.conversionAmount !== undefined
+      ? { conversionAmount: selection.conversionAmount }
+      : {}),
+    country: selection.country,
+    ...(selection.adults !== undefined ? { adults: selection.adults } : {}),
+    ...(selection.children !== undefined ? { children: selection.children } : {}),
+  };
+}
+
+/** Builds a quote vendor context from a catalog Vendor record. */
+export function vendorToContext(
+  vendor: Vendor,
+  options?: {
+    country?: string;
+    rateOptionId?: string;
+    commissionType?: VendorCommissionType;
+    commissionValue?: number;
+    conversionPercent?: number;
+  },
+): ResolvedVendorContext {
+  const rateOptions = getVendorRateOptions(vendor);
+  const pickedOption =
+    (options?.rateOptionId
+      ? rateOptions.find((item) => item.id === options.rateOptionId)
+      : undefined) ?? rateOptions[0];
+  const rates = getVendorAdultChildRates(vendor, pickedOption?.id);
+  const country = options?.country || vendor.country;
+  const currency = (vendor.currency || "INR").trim().toUpperCase();
+  const isDomesticIndia = currency === "INR" || country.trim().toLowerCase() === "india";
+  return {
+    vendor,
+    ...(pickedOption ? { rateOptionId: pickedOption.id, rateOptionName: pickedOption.packageName } : {}),
+    adultRate: rates.adultRate,
+    childRate: rates.childRate,
+    sameChildRate: rates.sameChildRate,
+    currency: vendor.currency,
+    commissionType: options?.commissionType ?? "percentage",
+    commissionValue: options?.commissionValue ?? 0,
+    exchangeRate: getExchangeRateToInr(vendor.currency),
+    conversionPercent: isDomesticIndia ? 0 : Math.max(0, options?.conversionPercent ?? 0),
+    country,
+  };
 }
 
 export function matchesVendorCountry(vendor: Pick<Vendor, "country" | "city">, country: string): boolean {
@@ -441,6 +690,8 @@ export function calculateVendorPricingBreakdown(params: {
   vendorId: string;
   vendorName: string;
   vendorCompany?: string | undefined;
+  rateOptionId?: string | undefined;
+  rateOptionName?: string | undefined;
   country: string;
   currency: string;
   exchangeRate?: number | undefined;
@@ -450,6 +701,8 @@ export function calculateVendorPricingBreakdown(params: {
   childRate: number;
   commissionType: VendorCommissionType;
   commissionValue: number;
+  conversionPercent?: number | undefined;
+  conversionAmount?: number | undefined;
 }): QuoteVendorPricing {
   const adults = Math.max(0, Math.floor(params.adults) || 0);
   const children = Math.max(0, Math.floor(params.children) || 0);
@@ -474,11 +727,37 @@ export function calculateVendorPricingBreakdown(params: {
       : roundLocal(commissionValue);
 
   const totalWithCommissionLocal = roundLocal(vendorCostLocal + commissionLocal);
+  const totalVendorCostInr = convertCurrencyToInr(vendorCostLocal, currency, exchangeRate);
+  const commissionInr = convertCurrencyToInr(commissionLocal, currency, exchangeRate);
+  const totalWithCommissionInr = convertCurrencyToInr(
+    totalWithCommissionLocal,
+    currency,
+    exchangeRate,
+  );
+
+  const conversionPercent = Math.max(0, Number(params.conversionPercent) || 0);
+  const explicitConversionAmount =
+    params.conversionAmount !== undefined && Number.isFinite(params.conversionAmount)
+      ? Math.max(0, Math.round(params.conversionAmount))
+      : undefined;
+  const conversionAmountInr =
+    explicitConversionAmount !== undefined
+      ? explicitConversionAmount
+      : Math.round((totalVendorCostInr * conversionPercent) / 100);
+  const effectiveConversionPct =
+    conversionPercent > 0
+      ? conversionPercent
+      : totalVendorCostInr > 0 && conversionAmountInr > 0
+        ? Math.round((conversionAmountInr / totalVendorCostInr) * 10000) / 100
+        : 0;
+  const totalWithConversionInr = totalVendorCostInr + conversionAmountInr;
 
   return {
     vendorId: params.vendorId,
     vendorName: params.vendorName,
     ...(params.vendorCompany ? { vendorCompany: params.vendorCompany } : {}),
+    ...(params.rateOptionId ? { rateOptionId: params.rateOptionId } : {}),
+    ...(params.rateOptionName ? { rateOptionName: params.rateOptionName } : {}),
     country: params.country,
     currency,
     exchangeRate,
@@ -495,9 +774,12 @@ export function calculateVendorPricingBreakdown(params: {
     totalWithCommissionLocal,
     adultCostInr: convertCurrencyToInr(adultCostLocal, currency, exchangeRate),
     childCostInr: convertCurrencyToInr(childCostLocal, currency, exchangeRate),
-    commissionInr: convertCurrencyToInr(commissionLocal, currency, exchangeRate),
-    totalVendorCostInr: convertCurrencyToInr(vendorCostLocal, currency, exchangeRate),
-    totalWithCommissionInr: convertCurrencyToInr(totalWithCommissionLocal, currency, exchangeRate),
+    commissionInr,
+    totalVendorCostInr,
+    totalWithCommissionInr,
+    ...(effectiveConversionPct > 0 ? { conversionPercent: effectiveConversionPct } : {}),
+    ...(conversionAmountInr > 0 ? { conversionAmountInr } : {}),
+    ...(conversionAmountInr > 0 ? { totalWithConversionInr } : {}),
   };
 }
 

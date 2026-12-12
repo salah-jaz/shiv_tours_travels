@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/rea
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { clearTestAuthState } from "@/lib/auth-users";
 import type { DeskSnapshot } from "@/lib/desk-api";
 
 const makeSnapshot = (): DeskSnapshot => ({
@@ -164,7 +165,7 @@ beforeAll(() => {
 let serverSnapshot = makeSnapshot();
 
 beforeEach(() => {
-  window.localStorage.clear();
+  clearTestAuthState();
   serverSnapshot = makeSnapshot();
   mockFetchDeskSnapshot.mockReset();
   mockSaveDeskSnapshot.mockReset();
@@ -422,7 +423,7 @@ describe("Login page, Admin/User login, User impersonation & Exit, Multi-user mo
     // Unauthenticated direct /finance access renders Landing Page
     expect(screen.getByRole("heading", { name: /Sign in to SHIV Desk/i })).toBeInTheDocument();
 
-    // Sign in as Ananya (allowedModules: ["Leads", "Travel Packages", "Destinations"])
+    // Sign in as Ananya (allowedModules: ["Leads", "Travel Packages"])
     fireEvent.change(screen.getByLabelText("Email or username"), {
       target: { value: "ananya" },
     });
@@ -480,4 +481,36 @@ describe("Login page, Admin/User login, User impersonation & Exit, Multi-user mo
     expect(screen.getByRole("alert")).toHaveTextContent(/inactive/i);
     expect(screen.queryByRole("navigation", { name: "Main navigation" })).not.toBeInTheDocument();
   }, 15000);
+
+  it("hides Trip Builder and Places from admin navigation, user permissions, and redirects direct hidden URLs", async () => {
+    const router = createRouter({
+      routeTree,
+      context: { queryClient: new QueryClient() },
+      history: createMemoryHistory({ initialEntries: ["/trip-builder"] }),
+    });
+    await router.load();
+    render(<RouterProvider router={router} />);
+
+    fireEvent.change(screen.getByLabelText("Email or username"), {
+      target: { value: "admin" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "admin123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Sign In to Desk/i }));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+      expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(nav).queryByRole("button", { name: "Trip Builder" })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("button", { name: "Places" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Users" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Add User$/i }));
+    expect(screen.queryByText("Custom Trip Builder")).not.toBeInTheDocument();
+    expect(screen.queryByText("Destinations")).not.toBeInTheDocument();
+  }, 20000);
 });

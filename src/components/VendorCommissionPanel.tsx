@@ -15,12 +15,14 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { CountrySelectField } from "@/components/CountrySelectField";
 import { Button } from "@/components/ui/button";
 import type {
   Lead,
   LeadVendorSelection,
   Vendor,
   VendorCommissionType,
+  VendorRateOption,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
 import {
@@ -29,6 +31,7 @@ import {
   formatVendorCurrency,
   getExchangeRateToInr,
   getVendorAdultChildRates,
+  getVendorRateOptions,
   matchesVendorCountry,
   VENDOR_COUNTRY_SUGGESTIONS,
 } from "@/lib/vendor-pricing";
@@ -73,6 +76,12 @@ export function VendorCommissionPanel({
   );
   const [vendorId, setVendorId] = useState(
     () => activeLead?.vendorSelection?.vendorId ?? "",
+  );
+  const [rateOptionId, setRateOptionId] = useState(
+    () => activeLead?.vendorSelection?.rateOptionId ?? "",
+  );
+  const [rateOptionName, setRateOptionName] = useState(
+    () => activeLead?.vendorSelection?.rateOptionName ?? "",
   );
   const [commissionType, setCommissionType] = useState<VendorCommissionType>(
     () => activeLead?.vendorSelection?.commissionType ?? "percentage",
@@ -125,6 +134,8 @@ export function VendorCommissionPanel({
     const sel = activeLead.vendorSelection;
     setCountry(sel?.country || activeLead.destination || "");
     setVendorId(sel?.vendorId ?? "");
+    setRateOptionId(sel?.rateOptionId ?? "");
+    setRateOptionName(sel?.rateOptionName ?? "");
     setCommissionType(sel?.commissionType ?? "percentage");
     setCommissionValue(
       sel?.commissionValue !== undefined ? String(sel.commissionValue) : "10",
@@ -177,9 +188,23 @@ export function VendorCommissionPanel({
     );
   }, [countryVendors, vendorId, vendors]);
 
+  const selectedVendorOptions = useMemo(
+    () => (selectedVendor ? getVendorRateOptions(selectedVendor) : []),
+    [selectedVendor],
+  );
+
+  const activeRateOption = useMemo(() => {
+    if (selectedVendorOptions.length === 0) return undefined;
+    return (
+      (rateOptionId
+        ? selectedVendorOptions.find((item) => item.id === rateOptionId)
+        : undefined) ?? selectedVendorOptions[0]
+    );
+  }, [rateOptionId, selectedVendorOptions]);
+
   const selectedRates = useMemo(() => {
     if (selectedVendor) {
-      const base = getVendorAdultChildRates(selectedVendor);
+      const base = getVendorAdultChildRates(selectedVendor, activeRateOption?.id);
       const hasLeadOverride =
         activeLead?.vendorSelection && activeLead.vendorSelection.vendorId === selectedVendor.id;
       const leadAdult =
@@ -240,6 +265,8 @@ export function VendorCommissionPanel({
       vendorId,
       vendorName: selectedRates.vendorName,
       vendorCompany: selectedRates.vendorCompany,
+      ...(activeRateOption?.id ? { rateOptionId: activeRateOption.id } : {}),
+      ...(activeRateOption?.packageName ? { rateOptionName: activeRateOption.packageName } : {}),
       country: country.trim() || selectedVendor?.country || "",
       currency: activeCurrency,
       exchangeRate: effectiveExchangeRate,
@@ -306,6 +333,12 @@ export function VendorCommissionPanel({
       vendorId: targetVendorId,
       vendorName: targetVendor?.name ?? selectedRates.vendorName,
       vendorCompany: targetVendor?.company ?? selectedRates.vendorCompany,
+      ...(activeRateOption?.id || rateOptionId
+        ? { rateOptionId: activeRateOption?.id || rateOptionId }
+        : {}),
+      ...(activeRateOption?.packageName || rateOptionName
+        ? { rateOptionName: activeRateOption?.packageName || rateOptionName }
+        : {}),
       currency,
       adultRate: effectiveAdultRate,
       childRate: effectiveChildRate,
@@ -325,8 +358,12 @@ export function VendorCommissionPanel({
 
   const handleSelectVendor = (vendor: Vendor) => {
     const nextCurrencyRate = getExchangeRateToInr(vendor.currency);
-    const rates = getVendorAdultChildRates(vendor);
+    const vendorOptions = getVendorRateOptions(vendor);
+    const firstOption = vendorOptions[0];
+    const rates = getVendorAdultChildRates(vendor, firstOption?.id);
     setVendorId(vendor.id);
+    setRateOptionId(firstOption?.id ?? "");
+    setRateOptionName(firstOption?.packageName ?? "");
     setExchangeRateInput(String(nextCurrencyRate));
     setAdultRateInput(String(rates.adultRate));
     setChildRateInput(String(rates.childRate));
@@ -341,6 +378,8 @@ export function VendorCommissionPanel({
           vendorId: vendor.id,
           vendorName: vendor.name,
           vendorCompany: vendor.company,
+          ...(firstOption?.id ? { rateOptionId: firstOption.id } : {}),
+          ...(firstOption?.packageName ? { rateOptionName: firstOption.packageName } : {}),
           currency: vendor.currency,
           adultRate: rates.adultRate,
           childRate: rates.childRate,
@@ -356,9 +395,42 @@ export function VendorCommissionPanel({
     }
   };
 
+  const handleSelectRateOption = (option: VendorRateOption) => {
+    if (!selectedVendor) return;
+    const childRate = option.sameChildRate ? option.adultRate : option.childRate;
+    setRateOptionId(option.id);
+    setRateOptionName(option.packageName);
+    setAdultRateInput(String(option.adultRate));
+    setChildRateInput(String(childRate));
+    if (activeLead) {
+      onSaveVendorSelection(
+        activeLead.id,
+        {
+          country: country.trim() || selectedVendor.country,
+          vendorId: selectedVendor.id,
+          vendorName: selectedVendor.name,
+          vendorCompany: selectedVendor.company,
+          rateOptionId: option.id,
+          rateOptionName: option.packageName,
+          currency: selectedVendor.currency,
+          adultRate: option.adultRate,
+          childRate,
+          sameChildRate: Boolean(option.sameChildRate),
+          commissionType,
+          commissionValue: numericCommissionValue,
+          exchangeRate: effectiveExchangeRate,
+          updatedAt: new Date().toISOString().slice(0, 10),
+        },
+        { adults: adultsCount, children: childrenCount },
+      );
+    }
+  };
+
   const handleClearVendor = () => {
     if (!activeLead) return;
     setVendorId("");
+    setRateOptionId("");
+    setRateOptionName("");
     setExchangeRateInput("");
     setAdultRateInput("");
     setChildRateInput("");
@@ -454,31 +526,22 @@ export function VendorCommissionPanel({
             </div>
 
             <div className="lead-grid-2">
-              <label className="field-label">
-                Destination Country
-                <select
-                  aria-label="Destination Country"
-                  className="field-control"
-                  value={country}
-                  onChange={(event) => {
-                    const nextCountry = event.target.value;
-                    setCountry(nextCountry);
-                    const stillMatches =
-                      selectedVendor && matchesVendorCountry(selectedVendor, nextCountry);
-                    if (!stillMatches) {
-                      setVendorId("");
-                      setExchangeRateInput("");
-                    }
-                  }}
-                >
-                  <option value="">Select destination country...</option>
-                  {countryOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <CountrySelectField
+                label="Destination Country"
+                ariaLabel="Destination Country"
+                countries={countryOptions}
+                value={country}
+                onChangeValue={(nextCountry) => {
+                  setCountry(nextCountry);
+                  const stillMatches =
+                    selectedVendor && matchesVendorCountry(selectedVendor, nextCountry);
+                  if (!stillMatches) {
+                    setVendorId("");
+                    setExchangeRateInput("");
+                  }
+                }}
+                placeholder="Search or select destination country..."
+              />
 
               <label className="field-label">
                 Lead Destination Reference
@@ -615,6 +678,41 @@ export function VendorCommissionPanel({
               </div>
             ) : (
               <div className="vendor-comm-form-stack">
+                {selectedVendor && selectedVendorOptions.length > 1 && (
+                  <div className="vendor-comm-controls">
+                    <span className="field-label">Package Rate Option</span>
+                    <div
+                      className="vendor-services-picker"
+                      role="radiogroup"
+                      aria-label="Lead Vendor Package Options"
+                    >
+                      {selectedVendorOptions.map((opt) => {
+                        const isOptActive = activeRateOption?.id === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isOptActive}
+                            className="vendor-service-chip"
+                            data-active={isOptActive}
+                            onClick={() => handleSelectRateOption(opt)}
+                          >
+                            {isOptActive && <Check size={11} />}
+                            <span>
+                              {opt.packageName} ·{" "}
+                              {formatVendorCurrency(opt.adultRate, selectedVendor.currency)}
+                              {opt.sameChildRate
+                                ? ""
+                                : ` / ${formatVendorCurrency(opt.childRate, selectedVendor.currency)}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="lead-grid-2" aria-label="Fetched vendor rates">
                   <label className="field-label">
                     <span>

@@ -2,6 +2,13 @@ import type {
   Account,
   AccountTransaction,
   Booking,
+  Expense,
+  ExpenseCategoryType,
+  ExpenseStatus,
+  Income,
+  IncomeCategoryType,
+  IncomeStatus,
+  LeadVendorSelection,
   PackageChargeKey,
   PackageCharges,
   PackageCustomExpense,
@@ -9,9 +16,15 @@ import type {
   PackageExpenses,
   Payment,
   Quote,
+  QuoteVendorPricing,
   TransactionDirection,
   TravelPackage,
+  Vendor,
 } from "@/lib/travel-data";
+import {
+  calculateVendorPricingBreakdown,
+  resolveVendorSelectionContext,
+} from "@/lib/vendor-pricing";
 
 export type ExpenseCategory = "flights" | "hotels" | "food" | "transport" | "activities" | "other";
 
@@ -488,11 +501,7 @@ export function upsertAccountTransaction(
   transactions: AccountTransaction[],
   next: AccountTransaction,
 ): AccountTransaction[] {
-  const exists = transactions.some((transaction) => transaction.id === next.id);
-  if (exists) {
-    return transactions.map((transaction) => (transaction.id === next.id ? next : transaction));
-  }
-  return [next, ...transactions];
+  return [next, ...transactions.filter((transaction) => transaction.id !== next.id)];
 }
 
 export function removeAccountTransaction(
@@ -601,10 +610,82 @@ export function emptyPackageCharges(): PackageCharges {
   };
 }
 
+export type ChargeInputs = Record<PackageChargeKey, string>;
+
+export function emptyChargeInputs(): ChargeInputs {
+  return {
+    serviceCharge: "",
+    gatewayFee: "",
+    gst: "",
+    tcs: "",
+    discount: "",
+  };
+}
+
+export function chargesToInputs(charges?: Partial<PackageCharges>): ChargeInputs {
+  const inputs = emptyChargeInputs();
+  if (!charges) return inputs;
+  for (const field of PACKAGE_CHARGE_FIELDS) {
+    const val = Math.max(0, Number(charges[field.key]) || 0);
+    inputs[field.key] = val > 0 ? String(val) : "";
+  }
+  return inputs;
+}
+
+export function parseChargeInputs(inputs: ChargeInputs): Partial<PackageCharges> {
+  const parsed: Partial<PackageCharges> = {};
+  for (const field of PACKAGE_CHARGE_FIELDS) {
+    const val = Math.max(0, Number(inputs[field.key]) || 0);
+    if (val > 0) {
+      parsed[field.key] = val;
+    }
+  }
+  return parsed;
+}
+
+export function calculateChargeSummary(
+  baseAmount: number,
+  charges?: Partial<PackageCharges> | undefined,
+) {
+  const safeBase = Math.max(0, Number(baseAmount) || 0);
+  const serviceCharge = Math.max(0, Number(charges?.serviceCharge) || 0);
+  const gatewayFee = Math.max(0, Number(charges?.gatewayFee) || 0);
+  const gst = Math.max(0, Number(charges?.gst) || 0);
+  const tcs = Math.max(0, Number(charges?.tcs) || 0);
+  const discount = Math.max(0, Number(charges?.discount) || 0);
+  const totalTaxesAndFees = gatewayFee + gst + tcs;
+  const netAdjustment = serviceCharge + totalTaxesAndFees - discount;
+  const finalAmount = Math.max(0, safeBase + netAdjustment);
+  const hasAnyCharge =
+    serviceCharge > 0 || gatewayFee > 0 || gst > 0 || tcs > 0 || discount > 0;
+
+  return {
+    baseAmount: safeBase,
+    serviceCharge,
+    gatewayFee,
+    gst,
+    tcs,
+    discount,
+    totalTaxesAndFees,
+    netAdjustment,
+    finalAmount,
+    hasAnyCharge,
+  };
+}
+
+export function extractBaseAmountFromTotal(
+  totalAmount: number,
+  charges?: Partial<PackageCharges> | undefined,
+): number {
+  const { netAdjustment } = calculateChargeSummary(0, charges);
+  return Math.max(0, Math.round((Number(totalAmount) || 0) - netAdjustment));
+}
+
 export function calculatePackageCostSummary(input: {
   expenses?: Partial<PackageExpenses> | undefined;
   customExpenses?: ReadonlyArray<PackageCustomExpense> | undefined;
   charges?: Partial<PackageCharges> | undefined;
+  vendorSelection?: LeadVendorSelection | undefined;
   sellingPrice?: number | undefined;
 }) {
   const baseExpenses = PACKAGE_EXPENSE_FIELDS.reduce(
@@ -615,7 +696,43 @@ export function calculatePackageCostSummary(input: {
     (sum, item) => sum + Math.max(0, Number(item.amount) || 0),
     0,
   );
-  const totalExpenses = baseExpenses + customExpensesTotal;
+  const directExpenses = baseExpenses + customExpensesTotal;
+
+  const sel = input.vendorSelection;
+  const vendorBreakdown =
+    sel && sel.vendorId
+      ? calculateVendorPricingBreakdown({
+          vendorId: sel.vendorId,
+          vendorName: sel.vendorName ?? "Selected Vendor",
+          ...(sel.vendorCompany ? { vendorCompany: sel.vendorCompany } : {}),
+          ...(sel.rateOptionId ? { rateOptionId: sel.rateOptionId } : {}),
+          ...(sel.rateOptionName ? { rateOptionName: sel.rateOptionName } : {}),
+          country: sel.country,
+          currency: sel.currency,
+          exchangeRate: sel.exchangeRate,
+          adults: sel.adults ?? 1,
+          children: sel.children ?? 0,
+          adultRate: sel.adultRate,
+          childRate: sel.childRate,
+          commissionType: sel.commissionType,
+          commissionValue: sel.commissionValue,
+          ...(sel.conversionPercent !== undefined
+            ? { conversionPercent: sel.conversionPercent }
+            : {}),
+          ...(sel.conversionAmount !== undefined
+            ? { conversionAmount: sel.conversionAmount }
+            : {}),
+        })
+      : null;
+
+  const vendorCostInr = vendorBreakdown?.totalVendorCostInr ?? 0;
+  const conversionAmountInr = vendorBreakdown?.conversionAmountInr ?? 0;
+  const vendorExpenseInr = vendorCostInr + conversionAmountInr;
+  const vendorCommissionInr = vendorBreakdown?.commissionInr ?? 0;
+
+  // Vendor rates are auto-fetched into Package Expenses (directExpenses),
+  // so totalExpenses adds the currency conversion fee without double-counting vendorCostInr.
+  const totalExpenses = directExpenses + conversionAmountInr;
 
   const serviceCharge = Math.max(0, Number(input.charges?.serviceCharge) || 0);
   const gatewayFee = Math.max(0, Number(input.charges?.gatewayFee) || 0);
@@ -636,6 +753,11 @@ export function calculatePackageCostSummary(input: {
   return {
     baseExpenses,
     customExpensesTotal,
+    directExpenses,
+    vendorCostInr,
+    conversionAmountInr,
+    vendorExpenseInr,
+    vendorCommissionInr,
     totalExpenses,
     serviceCharge,
     gatewayFee,
@@ -652,12 +774,13 @@ export function calculatePackageCostSummary(input: {
 }
 
 export function packageUnitCost(
-  pkg: Pick<TravelPackage, "expenses" | "customExpenses" | "charges" | "costTotal">,
+  pkg: Pick<TravelPackage, "expenses" | "customExpenses" | "charges" | "costTotal" | "vendorSelection">,
 ): number {
   const summary = calculatePackageCostSummary({
     expenses: pkg.expenses,
     customExpenses: pkg.customExpenses,
     charges: pkg.charges,
+    vendorSelection: pkg.vendorSelection,
   });
   if (summary.netCost > 0) {
     return summary.netCost;
@@ -671,7 +794,490 @@ export function packagePriceMultiplier(
   pax: number,
 ): number {
   const safePax = Math.max(1, Math.floor(pax) || 1);
-  if (pricingBasis === "Per Group") return 1;
+  if (pricingBasis === "Family" || (pricingBasis as string | undefined) === "Per Group") return 1;
   if (pricingBasis === "Per Couple") return Math.max(1, Math.ceil(safePax / 2));
   return safePax;
+}
+
+/**
+ * Computes package quote costTotal and sellingPrice while separating any baseline
+ * vendor cost stored on the package so adult/child counts and vendor overrides
+ * calculate accurately instead of charging the adult rate for children.
+ */
+export function calculatePackageQuoteAmounts(params: {
+  pkg: Pick<
+    TravelPackage,
+    "price" | "pricingBasis" | "expenses" | "customExpenses" | "charges" | "costTotal" | "vendorSelection"
+  >;
+  pax: number;
+  activeVendorBreakdown: QuoteVendorPricing | null;
+  vendors?: Vendor[];
+}): {
+  costTotal: number;
+  sellingPrice: number;
+  nonVendorUnitCost: number;
+  nonVendorUnitPrice: number;
+  baselineVendorExpenseInr: number;
+} {
+  const { pkg, pax, activeVendorBreakdown, vendors = [] } = params;
+  const multiplier = packagePriceMultiplier(pkg.pricingBasis, pax);
+  const unitCost = packageUnitCost(pkg);
+
+  let baselineVendorExpenseInr = 0;
+  const baseCtx = resolveVendorSelectionContext(pkg.vendorSelection, vendors);
+  if (baseCtx) {
+    const baseBd = calculateVendorPricingBreakdown({
+      vendorId: baseCtx.vendor.id,
+      vendorName: baseCtx.vendor.name,
+      ...(baseCtx.vendor.company ? { vendorCompany: baseCtx.vendor.company } : {}),
+      ...(baseCtx.rateOptionId ? { rateOptionId: baseCtx.rateOptionId } : {}),
+      ...(baseCtx.rateOptionName ? { rateOptionName: baseCtx.rateOptionName } : {}),
+      country: baseCtx.country,
+      currency: baseCtx.currency,
+      exchangeRate: baseCtx.exchangeRate,
+      adults: baseCtx.adults ?? 1,
+      children: baseCtx.children ?? 0,
+      adultRate: baseCtx.adultRate,
+      childRate: baseCtx.childRate,
+      commissionType: baseCtx.commissionType,
+      commissionValue: baseCtx.commissionValue,
+      ...(baseCtx.conversionPercent > 0 ? { conversionPercent: baseCtx.conversionPercent } : {}),
+      ...(baseCtx.conversionAmount !== undefined
+        ? { conversionAmount: baseCtx.conversionAmount }
+        : {}),
+    });
+    baselineVendorExpenseInr = baseBd.totalVendorCostInr + (baseBd.conversionAmountInr ?? 0);
+  }
+
+  const hasPackageVendor = Boolean(pkg.vendorSelection?.vendorId);
+  const nonVendorUnitCost = Math.max(0, unitCost - baselineVendorExpenseInr);
+  const nonVendorUnitPrice = hasPackageVendor
+    ? Math.max(0, pkg.price - baselineVendorExpenseInr)
+    : pkg.price;
+
+  const activeVendorCostInr = activeVendorBreakdown?.totalVendorCostInr ?? 0;
+  const activeVendorConversionInr = activeVendorBreakdown?.conversionAmountInr ?? 0;
+  const activeVendorExpenseInr = activeVendorCostInr + activeVendorConversionInr;
+  const activeVendorCommissionInr = activeVendorBreakdown?.commissionInr ?? 0;
+
+  const costTotal = nonVendorUnitCost * multiplier + activeVendorExpenseInr;
+  const sellingPrice = hasPackageVendor
+    ? nonVendorUnitPrice * multiplier + activeVendorExpenseInr + activeVendorCommissionInr
+    : pkg.price * multiplier;
+
+  return {
+    costTotal,
+    sellingPrice,
+    nonVendorUnitCost,
+    nonVendorUnitPrice,
+    baselineVendorExpenseInr,
+  };
+}
+
+export const EXPENSE_CATEGORIES: readonly ExpenseCategoryType[] = [
+  "Flights",
+  "Hotels",
+  "Transport",
+  "Food & Dining",
+  "Activities",
+  "Visa & Permits",
+  "Vendor Payout",
+  "Office & Operations",
+  "Marketing",
+  "Staff & Payroll",
+  "Other",
+];
+
+export const EXPENSE_STATUSES: readonly ExpenseStatus[] = ["Paid", "Pending", "Reimbursable"];
+
+export function buildExpenseTransactionNote(expense: Pick<Expense, "title" | "category" | "vendorName" | "bookingId">): string {
+  const parts = [expense.title.trim() || "Expense", expense.category];
+  if (expense.bookingId) {
+    parts.push(expense.bookingId);
+  } else if (expense.vendorName) {
+    parts.push(expense.vendorName);
+  }
+  return parts.join(" · ");
+}
+
+export function findExpenseLinkedTransaction(
+  transactions: AccountTransaction[],
+  expense: Pick<Expense, "id" | "transactionId">,
+): AccountTransaction | undefined {
+  return transactions.find(
+    (transaction) =>
+      (expense.transactionId && transaction.id === expense.transactionId) ||
+      transaction.expenseId === expense.id ||
+      transaction.id === `TX-${expense.id}`,
+  );
+}
+
+/** Synchronizes an Expense with the cash/bank account ledger (creating/updating an "out" transaction when Paid, or removing it when Pending/Reimbursable). */
+export function syncExpenseWithLedger(params: {
+  expense: Expense;
+  expenses: Expense[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+}): {
+  expense: Expense;
+  expenses: Expense[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+} {
+  const { expense, expenses, accounts, accountTransactions } = params;
+  const existingTxn = findExpenseLinkedTransaction(accountTransactions, expense);
+  const validAccount =
+    expense.accountId && accounts.some((account) => account.id === expense.accountId)
+      ? expense.accountId
+      : undefined;
+
+  let nextTransactions = accountTransactions;
+  let nextExpense: Expense = expense;
+
+  if (expense.status === "Paid" && validAccount && expense.amount > 0) {
+    const txnId = existingTxn?.id ?? expense.transactionId ?? `TX-${expense.id}`;
+    const ledgerEntry: AccountTransaction = {
+      id: txnId,
+      accountId: validAccount,
+      direction: "out",
+      amount: expense.amount,
+      note: buildExpenseTransactionNote(expense),
+      kind: "entry",
+      createdAt: expense.date || expense.createdAt,
+      expenseId: expense.id,
+      category: expense.category,
+    };
+    nextTransactions = upsertAccountTransaction(accountTransactions, ledgerEntry);
+    nextExpense = {
+      ...expense,
+      accountId: validAccount,
+      transactionId: txnId,
+    };
+  } else {
+    if (existingTxn) {
+      nextTransactions = removeAccountTransaction(accountTransactions, existingTxn.id);
+    }
+    const { transactionId: _removedTxnId, ...expenseWithoutTxn } = expense;
+    nextExpense = expenseWithoutTxn;
+  }
+
+  const exists = expenses.some((item) => item.id === nextExpense.id);
+  const nextExpenses = exists
+    ? expenses.map((item) => (item.id === nextExpense.id ? nextExpense : item))
+    : [nextExpense, ...expenses];
+
+  return {
+    expense: nextExpense,
+    expenses: nextExpenses,
+    accounts: syncAccountBalances(accounts, nextTransactions),
+    accountTransactions: nextTransactions,
+  };
+}
+
+/** Removes an Expense and its linked AccountTransaction (if any), recalculating account balances. */
+export function deleteExpenseWithLedger(params: {
+  expenseId: string;
+  expenses: Expense[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+}): {
+  expenses: Expense[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+} {
+  const target = params.expenses.find((item) => item.id === params.expenseId);
+  const existingTxn = target
+    ? findExpenseLinkedTransaction(params.accountTransactions, target)
+    : params.accountTransactions.find((txn) => txn.expenseId === params.expenseId);
+
+  const nextExpenses = params.expenses.filter((item) => item.id !== params.expenseId);
+  const nextTransactions = existingTxn
+    ? removeAccountTransaction(params.accountTransactions, existingTxn.id)
+    : params.accountTransactions;
+
+  return {
+    expenses: nextExpenses,
+    accounts: syncAccountBalances(params.accounts, nextTransactions),
+    accountTransactions: nextTransactions,
+  };
+}
+
+/** Syncs linked Expense when an expense-linked AccountTransaction is edited or deleted from the Transactions ledger. */
+export function syncExpenseFromAccountTransaction(params: {
+  transaction: AccountTransaction;
+  expenses: Expense[];
+}): Expense[] {
+  const { transaction, expenses } = params;
+  if (!transaction.expenseId) return expenses;
+  return expenses.map((expense) => {
+    if (expense.id !== transaction.expenseId && expense.transactionId !== transaction.id) {
+      return expense;
+    }
+    return {
+      ...expense,
+      amount: transaction.amount,
+      accountId: transaction.accountId,
+      transactionId: transaction.id,
+      status: "Paid",
+    };
+  });
+}
+
+export function unlinkExpenseForDeletedTransaction(params: {
+  transaction: AccountTransaction;
+  expenses: Expense[];
+}): Expense[] {
+  const { transaction, expenses } = params;
+  if (!transaction.expenseId) return expenses;
+  return expenses.map((expense) => {
+    if (expense.id !== transaction.expenseId && expense.transactionId !== transaction.id) {
+      return expense;
+    }
+    const { transactionId: _removedTxnId, ...rest } = expense;
+    return {
+      ...rest,
+      status: "Pending",
+    };
+  });
+}
+
+export const INCOME_CATEGORIES: readonly IncomeCategoryType[] = [
+  "Booking Payment",
+  "Package Margin",
+  "Vendor Commission",
+  "Visa & Service Fee",
+  "Flight & Ticketing Fee",
+  "Forex & Insurance",
+  "Group Trip Collection",
+  "Refund & Cashback",
+  "Other Income",
+];
+
+export const INCOME_STATUSES: readonly IncomeStatus[] = ["Received", "Pending"];
+
+export function buildIncomeTransactionNote(
+  income: Pick<Income, "title" | "category" | "bookingId" | "customerName" | "vendorName">,
+): string {
+  const parts = [income.title.trim() || "Income", income.category];
+  if (income.bookingId) {
+    parts.push(income.bookingId);
+  } else if (income.customerName) {
+    parts.push(income.customerName);
+  } else if (income.vendorName) {
+    parts.push(income.vendorName);
+  }
+  return parts.join(" · ");
+}
+
+export function findIncomeLinkedTransaction(
+  transactions: AccountTransaction[],
+  income: Pick<Income, "id" | "transactionId">,
+): AccountTransaction | undefined {
+  return transactions.find(
+    (transaction) =>
+      (income.transactionId && transaction.id === income.transactionId) ||
+      transaction.incomeId === income.id ||
+      transaction.id === `TX-${income.id}`,
+  );
+}
+
+/** Synchronizes an Income record with the cash/bank account ledger (creating/updating an "in" transaction when Received, or removing it when Pending). */
+export function syncIncomeWithLedger(params: {
+  income: Income;
+  incomes: Income[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+}): {
+  income: Income;
+  incomes: Income[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+} {
+  const { income, incomes, accounts, accountTransactions } = params;
+  const existingTxn = findIncomeLinkedTransaction(accountTransactions, income);
+  const validAccount =
+    income.accountId && accounts.some((account) => account.id === income.accountId)
+      ? income.accountId
+      : undefined;
+
+  let nextTransactions = accountTransactions;
+  let nextIncome: Income = income;
+
+  if (income.status === "Received" && validAccount && income.amount > 0) {
+    const txnId = existingTxn?.id ?? income.transactionId ?? `TX-${income.id}`;
+    const ledgerEntry: AccountTransaction = {
+      id: txnId,
+      accountId: validAccount,
+      direction: "in",
+      amount: income.amount,
+      note: buildIncomeTransactionNote(income),
+      kind: "entry",
+      createdAt: income.date || income.createdAt,
+      incomeId: income.id,
+      category: income.category,
+    };
+    nextTransactions = upsertAccountTransaction(accountTransactions, ledgerEntry);
+    nextIncome = {
+      ...income,
+      accountId: validAccount,
+      transactionId: txnId,
+    };
+  } else {
+    if (existingTxn) {
+      nextTransactions = removeAccountTransaction(accountTransactions, existingTxn.id);
+    }
+    const { transactionId: _removedTxnId, ...incomeWithoutTxn } = income;
+    nextIncome = incomeWithoutTxn;
+  }
+
+  const exists = incomes.some((item) => item.id === nextIncome.id);
+  const nextIncomes = exists
+    ? incomes.map((item) => (item.id === nextIncome.id ? nextIncome : item))
+    : [nextIncome, ...incomes];
+
+  return {
+    income: nextIncome,
+    incomes: nextIncomes,
+    accounts: syncAccountBalances(accounts, nextTransactions),
+    accountTransactions: nextTransactions,
+  };
+}
+
+/** Removes an Income record and its linked AccountTransaction (if any), recalculating account balances. */
+export function deleteIncomeWithLedger(params: {
+  incomeId: string;
+  incomes: Income[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+}): {
+  incomes: Income[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+} {
+  const target = params.incomes.find((item) => item.id === params.incomeId);
+  const existingTxn = target
+    ? findIncomeLinkedTransaction(params.accountTransactions, target)
+    : params.accountTransactions.find((txn) => txn.incomeId === params.incomeId);
+
+  const nextIncomes = params.incomes.filter((item) => item.id !== params.incomeId);
+  const nextTransactions = existingTxn
+    ? removeAccountTransaction(params.accountTransactions, existingTxn.id)
+    : params.accountTransactions;
+
+  return {
+    incomes: nextIncomes,
+    accounts: syncAccountBalances(params.accounts, nextTransactions),
+    accountTransactions: nextTransactions,
+  };
+}
+
+/** Syncs linked Income when an income-linked AccountTransaction is edited from the Transactions ledger. */
+export function syncIncomeFromAccountTransaction(params: {
+  transaction: AccountTransaction;
+  incomes: Income[];
+}): Income[] {
+  const { transaction, incomes } = params;
+  if (!transaction.incomeId) return incomes;
+  return incomes.map((income) => {
+    if (income.id !== transaction.incomeId && income.transactionId !== transaction.id) {
+      return income;
+    }
+    return {
+      ...income,
+      amount: transaction.amount,
+      accountId: transaction.accountId,
+      transactionId: transaction.id,
+      status: "Received",
+    };
+  });
+}
+
+export function unlinkIncomeForDeletedTransaction(params: {
+  transaction: AccountTransaction;
+  incomes: Income[];
+}): Income[] {
+  const { transaction, incomes } = params;
+  if (!transaction.incomeId) return incomes;
+  return incomes.map((income) => {
+    if (income.id !== transaction.incomeId && income.transactionId !== transaction.id) {
+      return income;
+    }
+    const { transactionId: _removedTxnId, paymentId: _removedPayId, ...rest } = income;
+    return {
+      ...rest,
+      status: "Pending",
+    };
+  });
+}
+
+/** Syncs a linked Income record when its booking payment is updated from the Bookings module. */
+export function syncIncomeFromPayment(params: {
+  payment: Payment;
+  incomes: Income[];
+}): Income[] {
+  const { payment, incomes } = params;
+  if (!payment.incomeId) return incomes;
+  return incomes.map((income) => {
+    if (income.id !== payment.incomeId && income.paymentId !== payment.id) {
+      return income;
+    }
+    return {
+      ...income,
+      amount: payment.amount,
+      paymentMethod: payment.method,
+      status: "Received",
+      paymentId: payment.id,
+      ...(payment.accountId ? { accountId: payment.accountId } : {}),
+      ...(payment.transactionId ? { transactionId: payment.transactionId } : {}),
+    };
+  });
+}
+
+/** Marks a linked Income record Pending and clears ledger/payment links when its payment is deleted from Bookings. */
+export function unlinkIncomeForDeletedPayment(params: {
+  payment: Pick<Payment, "id" | "incomeId">;
+  incomes: Income[];
+}): Income[] {
+  const { payment, incomes } = params;
+  return incomes.map((income) => {
+    const matches =
+      (payment.incomeId && income.id === payment.incomeId) ||
+      income.paymentId === payment.id;
+    if (!matches) return income;
+    const { transactionId: _removedTxnId, paymentId: _removedPayId, ...rest } = income;
+    return {
+      ...rest,
+      status: "Pending",
+    };
+  });
+}
+
+/** Unlinks incomes referencing deleted bookings and reverts reversed booking receipts to Pending. */
+export function unlinkIncomesForDeletedBookings(params: {
+  deletedBookingIds: Set<string>;
+  deletedPaymentIds?: Set<string>;
+  incomes: Income[];
+}): Income[] {
+  const { deletedBookingIds, deletedPaymentIds, incomes } = params;
+  if (deletedBookingIds.size === 0 && (!deletedPaymentIds || deletedPaymentIds.size === 0)) {
+    return incomes;
+  }
+  return incomes.map((income) => {
+    const matchesBooking = Boolean(income.bookingId && deletedBookingIds.has(income.bookingId));
+    const matchesPayment = Boolean(income.paymentId && deletedPaymentIds?.has(income.paymentId));
+    if (!matchesBooking && !matchesPayment) return income;
+    const {
+      bookingId: _removedBookingId,
+      paymentId: _removedPayId,
+      transactionId: _removedTxnId,
+      ...rest
+    } = income;
+    return {
+      ...rest,
+      ...(matchesPayment || income.paymentId ? { status: "Pending" as const } : {}),
+      ...(income.transactionId && !(matchesPayment || income.paymentId)
+        ? { transactionId: income.transactionId }
+        : {}),
+    };
+  });
 }

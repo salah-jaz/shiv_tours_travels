@@ -38,7 +38,11 @@ import {
   isOpenGroupTripBatch,
   ROOM_PREFERENCES,
 } from "@/lib/group-trips";
-import { addDaysToIsoDate } from "@/lib/lead-utils";
+import {
+  addDaysToIsoDate,
+  hasLeadDetailsChangedBeyondNameAndPhone,
+  hasNewLeadExtraDetails,
+} from "@/lib/lead-utils";
 import { formatCurrency } from "@/lib/travel-finance";
 import type {
   Customer,
@@ -78,14 +82,14 @@ export type LeadFormState = {
   mealPlan: string;
   visaRequired: string;
   flightRequired: string;
-  source: LeadSource;
-  priority: LeadPriority;
+  source: LeadSource | "";
+  priority: LeadPriority | "";
   assignedTo: string;
   status: LeadStatus;
   lostReason: string;
   followUp: string;
   followUpTime: string;
-  followUpType: LeadFollowUpChannel;
+  followUpType: LeadFollowUpChannel | "";
   notes: string;
 };
 
@@ -140,7 +144,6 @@ export const LEAD_FOLLOW_UP_CHANNELS: LeadFollowUpChannel[] = [
 export const LEAD_PRIORITIES: LeadPriority[] = ["Hot", "Warm", "Cold"];
 
 export function createEmptyLeadForm(): LeadFormState {
-  const todayIso = new Date().toISOString().slice(0, 10);
   return {
     customerId: "",
     name: "",
@@ -151,30 +154,30 @@ export function createEmptyLeadForm(): LeadFormState {
     company: "",
     destination: "",
     departureCity: "",
-    tripType: "Leisure",
+    tripType: "",
     packageId: "",
     groupTripId: "",
     roomPreference: "Twin Sharing",
     travelDate: "",
     returnDate: "",
-    nights: "4",
+    nights: "",
     budget: "",
     budgetType: "Total Trip",
-    adults: "2",
-    children: "0",
-    infants: "0",
-    hotelCategory: "4-Star",
-    mealPlan: "CP (Breakfast)",
-    visaRequired: "Yes",
-    flightRequired: "Included",
-    source: "Website",
-    priority: "Warm",
+    adults: "",
+    children: "",
+    infants: "",
+    hotelCategory: "",
+    mealPlan: "",
+    visaRequired: "",
+    flightRequired: "",
+    source: "",
+    priority: "",
     assignedTo: "",
     status: "New",
     lostReason: "",
-    followUp: addDaysToIsoDate(todayIso, 1),
-    followUpTime: "11:00",
-    followUpType: "Call",
+    followUp: "",
+    followUpTime: "",
+    followUpType: "",
     notes: "",
   };
 }
@@ -183,6 +186,8 @@ export function LeadForm({
   form,
   setForm,
   editingLead,
+  baselineForm,
+  onStatusManualChange,
   hasLinkedQuote = false,
   hasLinkedBooking = false,
   customers = [],
@@ -201,6 +206,8 @@ export function LeadForm({
   form: LeadFormState;
   setForm: Dispatch<SetStateAction<LeadFormState>>;
   editingLead: Lead | null;
+  baselineForm?: LeadFormState;
+  onStatusManualChange?: () => void;
   hasLinkedQuote?: boolean;
   hasLinkedBooking?: boolean;
   customers?: Customer[];
@@ -220,6 +227,30 @@ export function LeadForm({
   const phoneListboxId = useId();
   const phonePickerRef = useRef<HTMLDivElement>(null);
   const phoneAutoFilledCustomerIdRef = useRef<string | null>(null);
+  const fallbackBaselineRef = useRef<LeadFormState>(form);
+  const baselineKeyRef = useRef<string>(editingLead?.id ?? "__new__");
+  const [manualStatusChosen, setManualStatusChosen] = useState(false);
+
+  const currentBaselineKey = editingLead?.id ?? "__new__";
+  if (baselineKeyRef.current !== currentBaselineKey) {
+    baselineKeyRef.current = currentBaselineKey;
+    fallbackBaselineRef.current = form;
+  }
+  const effectiveBaseline = baselineForm ?? fallbackBaselineRef.current;
+
+  useEffect(() => {
+    setManualStatusChosen(false);
+  }, [currentBaselineKey]);
+
+  useEffect(() => {
+    if (!editingLead || editingLead.status !== "New") return;
+    if (form.status !== "New" || manualStatusChosen) return;
+    if (hasLeadDetailsChangedBeyondNameAndPhone(form, effectiveBaseline)) {
+      setForm((current) =>
+        current.status === "New" ? { ...current, status: "Contacted" } : current,
+      );
+    }
+  }, [editingLead, effectiveBaseline, form, manualStatusChosen, setForm]);
   const [phoneDropdownOpen, setPhoneDropdownOpen] = useState(false);
   const [phoneShowAllOnOpen, setPhoneShowAllOnOpen] = useState(false);
   const [phoneHighlightedIndex, setPhoneHighlightedIndex] = useState(0);
@@ -411,10 +442,9 @@ export function LeadForm({
     form.status === "Won",
   );
 
-  const totalPax = Math.max(
-    1,
-    (Number(form.adults) || 0) + (Number(form.children) || 0) + (Number(form.infants) || 0),
-  );
+  const enteredPax =
+    (Number(form.adults) || 0) + (Number(form.children) || 0) + (Number(form.infants) || 0);
+  const totalPax = Math.max(1, enteredPax);
 
   const isGroupMode = Boolean(form.groupTripId) || form.tripType === "Group Tour";
 
@@ -449,7 +479,7 @@ export function LeadForm({
       return {
         ...current,
         groupTripId: "",
-        tripType: current.tripType === "Group Tour" ? "Leisure" : current.tripType,
+        tripType: current.tripType === "Group Tour" ? "" : current.tripType,
       };
     });
   };
@@ -517,7 +547,7 @@ export function LeadForm({
       }
       const nextAdults = Math.max(1, Number(current.adults) || 2);
       const estimatedBudget =
-        picked.pricingBasis === "Per Group"
+        picked.pricingBasis === "Family" || (picked.pricingBasis as string | undefined) === "Per Group"
           ? picked.price
           : picked.pricingBasis === "Per Couple"
             ? picked.price * Math.max(1, Math.ceil(nextAdults / 2))
@@ -540,9 +570,14 @@ export function LeadForm({
   const tomorrowIso = addDaysToIsoDate(todayIso, 1);
   const plusThreeIso = addDaysToIsoDate(todayIso, 3);
   const budgetNumeric = Number(form.budget) || 0;
+  const newLeadWillAutoMoveToContacted = Boolean(
+    !editingLead &&
+      form.status === "New" &&
+      hasNewLeadExtraDetails(form, effectiveBaseline, isAdmin),
+  );
 
   return (
-    <form className="modal-form-grid lead-adv-form" onSubmit={onSubmit}>
+    <form className="modal-form-grid lead-adv-form" autoComplete="off" onSubmit={onSubmit}>
       <div className="lead-form-summary" aria-label="Lead inquiry preview">
         <div className="lead-form-summary-top">
           <div className="lead-form-summary-main">
@@ -550,9 +585,11 @@ export function LeadForm({
               <span className="lead-summary-kicker">
                 {editingLead ? `Updating ${editingLead.id}` : "New Inquiry Brief"}
               </span>
-              <span className="lead-priority-pill" data-priority={form.priority}>
-                {form.priority}
-              </span>
+              {form.priority && (
+                <span className="lead-priority-pill" data-priority={form.priority}>
+                  {form.priority}
+                </span>
+              )}
               {isGroupMode && (
                 <span className="lead-group-badge">
                   <Users size={11} />
@@ -565,9 +602,17 @@ export function LeadForm({
             </strong>
             <span className="lead-summary-meta">
               {isGroupMode
-                ? `${selectedBatch ? selectedBatch.title : "Group Trip"} · ${totalPax} seat${totalPax === 1 ? "" : "s"} · ${form.roomPreference}`
-                : `${form.tripType} · ${form.nights || "4"}N · ${totalPax} traveller${totalPax === 1 ? "" : "s"}`}
-              {form.departureCity.trim() ? ` · From ${form.departureCity.trim()}` : ""}
+                ? `${selectedBatch ? selectedBatch.title : "Group Trip"} · ${enteredPax > 0 ? `${enteredPax} seat${enteredPax === 1 ? "" : "s"}` : "Seats TBD"} · ${form.roomPreference}`
+                : [
+                    form.tripType,
+                    form.nights ? `${form.nights}N` : "",
+                    enteredPax > 0
+                      ? `${enteredPax} traveller${enteredPax === 1 ? "" : "s"}`
+                      : "",
+                    form.departureCity.trim() ? `From ${form.departureCity.trim()}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Manual inquiry details"}
             </span>
           </div>
           <div className="lead-form-summary-badges">
@@ -597,9 +642,11 @@ export function LeadForm({
                     data-status={status}
                     data-active={form.status === status}
                     disabled={isWonDisabled || isBackFromWonDisabled}
-                    onClick={() =>
-                      setForm((current) => ({ ...current, status }))
-                    }
+                    onClick={() => {
+                      setManualStatusChosen(true);
+                      onStatusManualChange?.();
+                      setForm((current) => ({ ...current, status }));
+                    }}
                   >
                     <span className="lead-status-dot" aria-hidden="true" />
                     <span>{status}</span>
@@ -636,7 +683,7 @@ export function LeadForm({
                 {showContactExtras ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
               </button>
             </div>
-            <div className="lead-grid-3">
+            <div className="lead-grid-2">
               <div className="field-label client-picker-field" ref={phonePickerRef}>
                 <div className="field-label-head">
                   <label htmlFor={phoneInputId}>Phone</label>
@@ -782,6 +829,8 @@ export function LeadForm({
                   />
                 </label>
               )}
+            </div>
+            <div className="lead-grid-2">
               <label className="field-label">
                 Client city
                 <input
@@ -792,6 +841,26 @@ export function LeadForm({
                   }
                   placeholder="Chennai / Mumbai..."
                 />
+              </label>
+              <label className="field-label">
+                Source
+                <select
+                  className="field-control"
+                  value={form.source}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      source: event.target.value as LeadSource | "",
+                    }))
+                  }
+                >
+                  <option value="">Select source</option>
+                  {LEAD_SOURCES.map((source) => (
+                    <option key={source} value={source}>
+                      {source}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
             {phoneMatchedCustomer ? (
@@ -899,8 +968,10 @@ export function LeadForm({
               </div>
               <span className="lead-pax-pill">
                 {isGroupMode
-                  ? `${totalPax} seat${totalPax === 1 ? "" : "s"}`
-                  : `Total ${totalPax} travellers`}
+                  ? `${enteredPax} seat${enteredPax === 1 ? "" : "s"}`
+                  : enteredPax > 0
+                    ? `Total ${enteredPax} travellers`
+                    : "Travellers TBD"}
               </span>
             </div>
 
@@ -990,7 +1061,7 @@ export function LeadForm({
                 <input
                   className="field-control"
                   list="lead-destination-options"
-                  required
+                  autoComplete="off"
                   value={form.destination}
                   onChange={(event) =>
                     setForm((current) => ({
@@ -1010,6 +1081,7 @@ export function LeadForm({
                 Departure city / airport
                 <input
                   className="field-control"
+                  autoComplete="off"
                   value={form.departureCity}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, departureCity: event.target.value }))
@@ -1038,6 +1110,7 @@ export function LeadForm({
                   onChange={(event) =>
                     setForm((current) => ({ ...current, nights: event.target.value }))
                   }
+                  placeholder="e.g. 4"
                 />
               </label>
               {!isGroupMode && (
@@ -1052,6 +1125,7 @@ export function LeadForm({
                       onChange={(event) =>
                         setForm((current) => ({ ...current, adults: event.target.value }))
                       }
+                      placeholder="e.g. 2"
                     />
                   </label>
                   <label className="field-label">
@@ -1064,6 +1138,7 @@ export function LeadForm({
                       onChange={(event) =>
                         setForm((current) => ({ ...current, children: event.target.value }))
                       }
+                      placeholder="0"
                     />
                   </label>
                 </>
@@ -1083,8 +1158,17 @@ export function LeadForm({
                 </span>
                 <span className="lead-collapse-meta">
                   <span>
-                    {form.tripType} · {form.hotelCategory} · {form.mealPlan} · Flights{" "}
-                    {form.flightRequired}
+                    {[
+                      form.tripType,
+                      form.hotelCategory,
+                      form.mealPlan,
+                      form.flightRequired ? `Flights ${form.flightRequired}` : "",
+                      form.visaRequired
+                        ? `Visa ${form.visaRequired === "Yes" ? "Required" : form.visaRequired}`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "Optional preferences"}
                   </span>
                   {showTripExtras ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                 </span>
@@ -1101,6 +1185,7 @@ export function LeadForm({
                           setForm((current) => ({ ...current, tripType: event.target.value }))
                         }
                       >
+                        <option value="">Select trip type</option>
                         {LEAD_TRIP_TYPES.map((type) => (
                           <option key={type} value={type}>
                             {type}
@@ -1144,6 +1229,7 @@ export function LeadForm({
                         onChange={(event) =>
                           setForm((current) => ({ ...current, infants: event.target.value }))
                         }
+                        placeholder="0"
                       />
                     </label>
                     <label className="field-label">
@@ -1158,6 +1244,7 @@ export function LeadForm({
                           }))
                         }
                       >
+                        <option value="">Select hotel category</option>
                         {LEAD_HOTEL_CATEGORIES.map((category) => (
                           <option key={category} value={category}>
                             {category}
@@ -1174,6 +1261,7 @@ export function LeadForm({
                           setForm((current) => ({ ...current, mealPlan: event.target.value }))
                         }
                       >
+                        <option value="">Select meal plan</option>
                         {LEAD_MEAL_PLANS.map((plan) => (
                           <option key={plan} value={plan}>
                             {plan}
@@ -1193,6 +1281,7 @@ export function LeadForm({
                           }))
                         }
                       >
+                        <option value="">Select flights</option>
                         <option value="Included">Included</option>
                         <option value="Excluded (Land only)">Land only</option>
                         <option value="Flexible">Flexible</option>
@@ -1207,6 +1296,7 @@ export function LeadForm({
                           setForm((current) => ({ ...current, visaRequired: event.target.value }))
                         }
                       >
+                        <option value="">Select visa</option>
                         <option value="Yes">Required</option>
                         <option value="No">Not needed</option>
                         <option value="Already has visa">Has visa</option>
@@ -1239,7 +1329,7 @@ export function LeadForm({
                 aria-expanded={showDealExtras}
                 onClick={() => setShowDealExtras((prev) => !prev)}
               >
-                <span>{showDealExtras ? "Less options" : "+ Source & Basis"}</span>
+                <span>{showDealExtras ? "Less options" : "+ Basis & Channel"}</span>
                 {showDealExtras ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
               </button>
             </div>
@@ -1313,7 +1403,12 @@ export function LeadForm({
                     className="lead-priority-btn"
                     data-priority={level}
                     data-active={form.priority === level}
-                    onClick={() => setForm((current) => ({ ...current, priority: level }))}
+                    onClick={() =>
+                      setForm((current) => ({
+                        ...current,
+                        priority: current.priority === level ? "" : level,
+                      }))
+                    }
                   >
                     {level === "Hot" ? (
                       <Flame size={12} />
@@ -1329,7 +1424,7 @@ export function LeadForm({
             </div>
 
             {showDealExtras && (
-              <div className="lead-subpanel lead-grid-2">
+              <div className="lead-subpanel">
                 <label className="field-label">
                   Budget basis
                   <select
@@ -1346,25 +1441,6 @@ export function LeadForm({
                     <option value="Per Person">Per Person</option>
                   </select>
                 </label>
-                <label className="field-label">
-                  Source
-                  <select
-                    className="field-control"
-                    value={form.source}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        source: event.target.value as LeadSource,
-                      }))
-                    }
-                  >
-                    {LEAD_SOURCES.map((source) => (
-                      <option key={source} value={source}>
-                        {source}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
             )}
 
@@ -1374,12 +1450,14 @@ export function LeadForm({
                 <select
                   className="field-control"
                   value={form.status}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    setManualStatusChosen(true);
+                    onStatusManualChange?.();
                     setForm((current) => ({
                       ...current,
                       status: event.target.value as LeadStatus,
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {statusOptions.map((status) => {
                     const isWonDisabled =
@@ -1446,91 +1524,99 @@ export function LeadForm({
               </div>
             </div>
 
-            <label className="field-label">
-              <span className="lead-label-row">
-                <span>Follow-up date</span>
-                <span className="followup-date-presets">
-                  <button
-                    type="button"
-                    className="followup-preset-btn"
-                    data-active={form.followUp === todayIso}
-                    onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        followUp: todayIso,
-                        followUpTime: current.followUpTime || "11:00",
-                      }))
-                    }
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    className="followup-preset-btn"
-                    data-active={form.followUp === tomorrowIso}
-                    onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        followUp: tomorrowIso,
-                        followUpTime: current.followUpTime || "11:00",
-                      }))
-                    }
-                  >
-                    Tomorrow
-                  </button>
-                  <button
-                    type="button"
-                    className="followup-preset-btn"
-                    data-active={form.followUp === plusThreeIso}
-                    onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        followUp: plusThreeIso,
-                        followUpTime: current.followUpTime || "11:00",
-                      }))
-                    }
-                  >
-                    +3D
-                  </button>
-                  <button
-                    type="button"
-                    className="followup-preset-btn"
-                    data-active={!form.followUp}
-                    onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        followUp: "",
-                        followUpTime: "",
-                      }))
-                    }
-                  >
-                    Clear
-                  </button>
+            <div className="lead-grid-2">
+              <label className="field-label">
+                <span className="lead-label-row">
+                  <span>Follow-up date</span>
+                  <span className="followup-date-presets">
+                    <button
+                      type="button"
+                      className="followup-preset-btn"
+                      data-active={form.followUp === todayIso}
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          followUp: todayIso,
+                          followUpTime: current.followUpTime || "11:00",
+                        }))
+                      }
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      className="followup-preset-btn"
+                      data-active={form.followUp === tomorrowIso}
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          followUp: tomorrowIso,
+                          followUpTime: current.followUpTime || "11:00",
+                        }))
+                      }
+                    >
+                      Tomorrow
+                    </button>
+                    <button
+                      type="button"
+                      className="followup-preset-btn"
+                      data-active={form.followUp === plusThreeIso}
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          followUp: plusThreeIso,
+                          followUpTime: current.followUpTime || "11:00",
+                        }))
+                      }
+                    >
+                      +3D
+                    </button>
+                    <button
+                      type="button"
+                      className="followup-preset-btn"
+                      data-active={false}
+                      disabled={!form.followUp}
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          followUp: "",
+                          followUpTime: "",
+                        }))
+                      }
+                    >
+                      Clear
+                    </button>
+                  </span>
                 </span>
-              </span>
-              <input
-                className="field-control"
-                type="date"
-                value={form.followUp}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, followUp: event.target.value }))
-                }
-              />
-            </label>
+                <input
+                  className="field-control"
+                  type="date"
+                  value={form.followUp}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, followUp: event.target.value }))
+                  }
+                />
+              </label>
+
+              <label className="field-label">
+                <span className="lead-label-row">
+                  <span>Follow-up time</span>
+                  <span className="muted-copy">Optional</span>
+                </span>
+                <input
+                  className="field-control"
+                  type="time"
+                  aria-label="Follow-up time"
+                  value={form.followUpTime}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, followUpTime: event.target.value }))
+                  }
+                />
+              </label>
+            </div>
 
             {showDealExtras && (
-              <div className="lead-subpanel lead-grid-2">
-                <label className="field-label">
-                  Follow-up time
-                  <input
-                    className="field-control"
-                    type="time"
-                    value={form.followUpTime}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, followUpTime: event.target.value }))
-                    }
-                  />
-                </label>
+              <div className="lead-subpanel">
                 <label className="field-label">
                   Next follow-up via
                   <select
@@ -1539,10 +1625,11 @@ export function LeadForm({
                     onChange={(event) =>
                       setForm((current) => ({
                         ...current,
-                        followUpType: event.target.value as LeadFollowUpChannel,
+                        followUpType: event.target.value as LeadFollowUpChannel | "",
                       }))
                     }
                   >
+                    <option value="">Select channel</option>
                     {LEAD_FOLLOW_UP_CHANNELS.map((channel) => (
                       <option key={channel} value={channel}>
                         {channel}
@@ -1578,8 +1665,12 @@ export function LeadForm({
               : needsBookingForWon
                 ? "0 bookings linked — Update Lead opens quotation popup before moving to Won."
                 : editingLead
-                  ? "Changes sync cleanly with the Kanban pipeline and Quotes."
-                  : "Creates a pipeline card in New stage with callback reminder."}
+                  ? editingLead.status === "New" && form.status === "Contacted"
+                    ? "Details entered beyond Name & Phone — lead moved to Contacted."
+                    : "Changes sync cleanly with the Kanban pipeline and Quotes."
+                  : newLeadWillAutoMoveToContacted
+                    ? "Details entered beyond Name & Phone — creates card in Contacted stage."
+                    : "Name & Phone only — creates a pipeline card in New stage with callback reminder."}
           </span>
         </span>
         <div className="lead-footer-actions">

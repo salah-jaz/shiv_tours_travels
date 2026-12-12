@@ -359,33 +359,15 @@ export function createInitialOfflineSnapshot(): DeskSnapshot {
       },
     ],
     groupTrips: [],
+    expenses: [],
+    incomes: [],
   };
 }
 
 export function loadOfflineDeskSnapshot(): DeskSnapshot {
-  if (typeof window !== "undefined") {
-    try {
-      const raw = window.localStorage.getItem(OFFLINE_DESK_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as DeskSnapshot;
-        if (parsed && Array.isArray(parsed.leads) && Array.isArray(parsed.packages)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Ignore malformed storage
-    }
-  }
-  const seeded = createInitialOfflineSnapshot();
-  saveOfflineDeskSnapshot(seeded);
-  return seeded;
+  return createInitialOfflineSnapshot();
 }
 
-export function saveOfflineDeskSnapshot(snapshot: DeskSnapshot): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(OFFLINE_DESK_STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore quota errors
-  }
+export function saveOfflineDeskSnapshot(_snapshot: DeskSnapshot): void {
+  // Persistence is strictly database-backed; browser storage is not used.
 }

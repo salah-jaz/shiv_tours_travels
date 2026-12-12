@@ -1,9 +1,19 @@
-import { ArrowRight, Building2, Calculator, Check, Sparkles, Wallet } from "lucide-react";
+import {
+  ArrowRight,
+  Building2,
+  Calculator,
+  Layers,
+  Plus,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 
 import { CountrySelectField } from "@/components/CountrySelectField";
 import { PackageFormSection, PackageFormSummary } from "@/components/PackageThemePrimitives";
+import { StateSelectField } from "@/components/StateSelectField";
 import { Button } from "@/components/ui/button";
+import { getStatesForCountry } from "@/lib/country-states";
 import type { Vendor } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
 import {
@@ -13,8 +23,23 @@ import {
   getExchangeRateToInr,
   VENDOR_COUNTRY_SUGGESTIONS,
   VENDOR_CURRENCY_OPTIONS,
-  VENDOR_SERVICE_OPTIONS,
+  VENDOR_RATE_CARD_FIELDS,
 } from "@/lib/vendor-pricing";
+
+export type VendorCustomExpenseDraft = {
+  id: string;
+  label: string;
+  amount: string;
+  enabled: boolean;
+};
+
+export type VendorRateOptionDraft = {
+  id: string;
+  packageName: string;
+  adultRate: string;
+  childRate: string;
+  sameChildRate: boolean;
+};
 
 export type VendorFormState = {
   name: string;
@@ -28,16 +53,99 @@ export type VendorFormState = {
   adultRate: string;
   childRate: string;
   sameChildRate: boolean;
+  rateOptions: VendorRateOptionDraft[];
   services: string[];
   flights: string;
   hotels: string;
   food: string;
   transport: string;
   activities: string;
+  sightseeing: string;
+  tourGuide: string;
+  visaPermits: string;
+  desertSafari: string;
   other: string;
+  customExpenses: VendorCustomExpenseDraft[];
   terms: string;
   pending: string;
 };
+
+export function createEmptyRateOption(
+  index = 1,
+  packageName = "",
+): VendorRateOptionDraft {
+  return {
+    id: `VOPT-${Date.now().toString(36)}-${index}`,
+    packageName,
+    adultRate: "",
+    childRate: "",
+    sameChildRate: false,
+  };
+}
+
+export function createEmptyVendorForm(): VendorFormState {
+  return {
+    name: "",
+    company: "",
+    city: "",
+    country: "",
+    email: "",
+    phone: "",
+    currency: "INR",
+    rate: "",
+    adultRate: "",
+    childRate: "",
+    sameChildRate: false,
+    rateOptions: [
+      {
+        id: "VOPT-1",
+        packageName: "",
+        adultRate: "",
+        childRate: "",
+        sameChildRate: false,
+      },
+    ],
+    services: ["Hotels", "Transfers", "Activities"],
+    flights: "",
+    hotels: "",
+    food: "",
+    transport: "",
+    activities: "",
+    sightseeing: "",
+    tourGuide: "",
+    visaPermits: "",
+    desertSafari: "",
+    other: "",
+    customExpenses: [],
+    terms: "Net 14 days",
+    pending: "0",
+  };
+}
+
+export function isVendorServiceTicked(
+  services: readonly string[],
+  field: (typeof VENDOR_RATE_CARD_FIELDS)[number],
+): boolean {
+  const lowerSet = new Set(services.map((item) => item.trim().toLowerCase()));
+  if (lowerSet.has(field.service.toLowerCase())) return true;
+  if (field.aliases?.some((alias) => lowerSet.has(alias.toLowerCase()))) return true;
+  return false;
+}
+
+export function computeVendorRateCardSum(form: VendorFormState): number {
+  let sum = 0;
+  for (const field of VENDOR_RATE_CARD_FIELDS) {
+    if (isVendorServiceTicked(form.services, field)) {
+      sum += Math.max(0, Number(form[field.key]) || 0);
+    }
+  }
+  for (const item of form.customExpenses) {
+    if (item.enabled) {
+      sum += Math.max(0, Number(item.amount) || 0);
+    }
+  }
+  return Math.round(sum * 100) / 100;
+}
 
 type VendorFormProps = {
   form: VendorFormState;
@@ -56,6 +164,15 @@ const SETTLEMENT_TERMS = [
   "100% advance",
 ] as const;
 
+const PACKAGE_NAME_SUGGESTIONS = [
+  "Standard",
+  "Premium",
+  "Deluxe",
+  "Luxury",
+  "Budget",
+  "Super Deluxe",
+] as const;
+
 /** Package-themed Add & Edit form for Country-Based Partner DMCs / Vendors. */
 export function VendorForm({
   form,
@@ -64,29 +181,105 @@ export function VendorForm({
   onSubmit,
   onCancel,
 }: VendorFormProps) {
-  const adultRate = Math.max(0, Number(form.adultRate) || Number(form.rate) || 0);
-  const childRate = form.sameChildRate
-    ? adultRate
-    : Math.max(0, Number(form.childRate) || 0);
-  const dailyRate = Math.max(0, Number(form.rate) || adultRate);
+  const options =
+    form.rateOptions && form.rateOptions.length > 0
+      ? form.rateOptions
+      : [
+          {
+            id: "VOPT-1",
+            packageName: "",
+            adultRate: form.adultRate || form.rate,
+            childRate: form.childRate,
+            sameChildRate: form.sameChildRate,
+          },
+        ];
+
+  const primaryOption = options[0]!;
+  const primaryAdultRate = Math.max(
+    0,
+    Number(primaryOption.adultRate) || Number(form.adultRate) || Number(form.rate) || 0,
+  );
+  const primaryChildRate = primaryOption.sameChildRate
+    ? primaryAdultRate
+    : Math.max(0, Number(primaryOption.childRate) || Number(form.childRate) || 0);
   const pendingDue = Math.max(0, Number(form.pending) || 0);
   const exchangeRate = getExchangeRateToInr(form.currency);
   const isForeignCurrency = form.currency.trim().toUpperCase() !== "INR";
-  const rateCardTotal =
-    (Number(form.flights) || 0) +
-    (Number(form.hotels) || 0) +
-    (Number(form.food) || 0) +
-    (Number(form.transport) || 0) +
-    (Number(form.activities) || 0) +
-    (Number(form.other) || 0);
 
-  const toggleService = (service: string) => {
+  const syncPrimaryFields = (
+    nextOptions: VendorRateOptionDraft[],
+    current: VendorFormState,
+  ): VendorFormState => {
+    const first = nextOptions[0];
+    const firstAdult = first?.adultRate ?? "";
+    const firstChild = first?.sameChildRate ? firstAdult : (first?.childRate ?? "");
+    return {
+      ...current,
+      rateOptions: nextOptions,
+      adultRate: firstAdult,
+      childRate: firstChild,
+      sameChildRate: Boolean(first?.sameChildRate),
+      rate: firstAdult,
+    };
+  };
+
+  const updateRateOption = (
+    optionId: string,
+    patch: Partial<VendorRateOptionDraft>,
+  ) => {
     setForm((current) => {
-      const exists = current.services.includes(service);
-      const nextServices = exists
-        ? current.services.filter((item) => item !== service)
-        : [...current.services, service];
-      return { ...current, services: nextServices };
+      const baseOptions =
+        current.rateOptions && current.rateOptions.length > 0
+          ? current.rateOptions
+          : [
+              {
+                id: "VOPT-1",
+                packageName: "",
+                adultRate: current.adultRate || current.rate,
+                childRate: current.childRate,
+                sameChildRate: current.sameChildRate,
+              },
+            ];
+      const nextOptions = baseOptions.map((item) => {
+        if (item.id !== optionId) return item;
+        const merged = { ...item, ...patch };
+        if (merged.sameChildRate) {
+          merged.childRate = merged.adultRate;
+        }
+        return merged;
+      });
+      return syncPrimaryFields(nextOptions, current);
+    });
+  };
+
+  const addRateOption = () => {
+    setForm((current) => {
+      const baseOptions =
+        current.rateOptions && current.rateOptions.length > 0
+          ? current.rateOptions
+          : [
+              {
+                id: "VOPT-1",
+                packageName: "",
+                adultRate: current.adultRate || current.rate,
+                childRate: current.childRate,
+                sameChildRate: current.sameChildRate,
+              },
+            ];
+      const nextIndex = baseOptions.length + 1;
+      const nextOptions = [
+        ...baseOptions,
+        createEmptyRateOption(nextIndex, ""),
+      ];
+      return syncPrimaryFields(nextOptions, current);
+    });
+  };
+
+  const removeRateOption = (optionId: string) => {
+    setForm((current) => {
+      if ((current.rateOptions?.length ?? 0) <= 1) return current;
+      const nextOptions = current.rateOptions.filter((item) => item.id !== optionId);
+      return syncPrimaryFields(nextOptions, current);
     });
   };
 
@@ -96,7 +289,7 @@ export function VendorForm({
         ariaLabel="Vendor partner preview"
         kicker={editingVendor ? `Updating ${editingVendor.id}` : "Supplier Network"}
         title={`${form.company.trim() || "New Partner DMC"} · ${form.name.trim() || "Coordinator TBD"}`}
-        meta={`${form.city.trim() || "City TBD"}, ${form.country.trim() || "Country TBD"} · ${form.terms} · ${form.currency}`}
+        meta={`${form.city.trim() || "State TBD"}, ${form.country.trim() || "Country TBD"} · ${form.terms} · ${form.currency}`}
         statusText={
           editingVendor
             ? editingVendor.rating === "New"
@@ -105,14 +298,14 @@ export function VendorForm({
             : "New DMC"
         }
         statusActive={Boolean(editingVendor && editingVendor.rating !== "New")}
-        metricLabel="Adult / Child Rate"
+        metricLabel={options.length > 1 ? `Package Quotes (${options.length})` : "Adult / Child Rate"}
         metricValue={
-          adultRate > 0
-            ? `${formatVendorCurrency(adultRate, form.currency)}${
-                form.sameChildRate
+          primaryAdultRate > 0
+            ? `${formatVendorCurrency(primaryAdultRate, form.currency)}${
+                primaryOption.sameChildRate
                   ? " (Same)"
-                  : ` / ${formatVendorCurrency(childRate, form.currency)}`
-              }`
+                  : ` / ${formatVendorCurrency(primaryChildRate, form.currency)}`
+              }${options.length > 1 ? ` (+${options.length - 1})` : ""}`
             : "Rate TBD"
         }
       />
@@ -164,26 +357,32 @@ export function VendorForm({
                 value={form.country}
                 onChangeValue={(nextCountry) => {
                   const mappedCurrency = getDefaultCurrencyForCountry(nextCountry);
-                  setForm((current) => ({
-                    ...current,
-                    country: nextCountry,
-                    ...(mappedCurrency ? { currency: mappedCurrency } : {}),
-                  }));
+                  const nextStates = getStatesForCountry(nextCountry);
+                  setForm((current) => {
+                    const currentStateLower = current.city.trim().toLowerCase();
+                    const stateStillValid =
+                      !currentStateLower ||
+                      nextStates.length === 0 ||
+                      nextStates.some((s) => s.toLowerCase() === currentStateLower);
+                    return {
+                      ...current,
+                      country: nextCountry,
+                      ...(stateStillValid ? {} : { city: "" }),
+                      ...(mappedCurrency ? { currency: mappedCurrency } : {}),
+                    };
+                  });
                 }}
                 placeholder="Type or select any country (e.g. Dubai, Thailand, Vietnam)"
               />
-              <label className="field-label">
-                City
-                <input
-                  className="field-control"
-                  required
-                  value={form.city}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, city: event.target.value }))
-                  }
-                  placeholder="e.g. Dubai"
-                />
-              </label>
+              <StateSelectField
+                label="State"
+                required
+                country={form.country}
+                value={form.city}
+                onChangeValue={(nextState) =>
+                  setForm((current) => ({ ...current, city: nextState }))
+                }
+              />
               <label className="field-label">
                 Official Email
                 <input
@@ -213,55 +412,143 @@ export function VendorForm({
 
           <PackageFormSection
             step={2}
-            icon={<Wallet size={13} />}
-            title={`Services & Local Rate Card (${form.currency})`}
-            subtitle={`Configure covered services & itemized unit rates · Sum ${formatVendorCurrency(rateCardTotal, form.currency)}`}
+            icon={<Layers size={13} />}
+            title={`Package Rates & Quote Options (${form.currency})`}
+            subtitle="Add one or more quoted package tiers (e.g. Premium 1500/1300, Standard 1000/800)"
+            rightSlot={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={addRateOption}
+              >
+                <Plus size={13} /> Add Package Option
+              </Button>
+            }
           >
-            <div className="vendor-services-picker" role="group" aria-label="Services covered">
-              {VENDOR_SERVICE_OPTIONS.map((service) => {
-                const active = form.services.includes(service);
+            <datalist id="vendor-package-name-suggestions">
+              {PACKAGE_NAME_SUGGESTIONS.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+
+            <div className="vendor-rate-options-list">
+              {options.map((option, index) => {
+                const optAdult = Math.max(0, Number(option.adultRate) || 0);
+                const optChild = option.sameChildRate
+                  ? optAdult
+                  : Math.max(0, Number(option.childRate) || 0);
+                const pkgInputId = `vendor-pkg-name-${option.id}`;
+                const adultInputId = `vendor-adult-rate-${option.id}`;
+                const childInputId = `vendor-child-rate-${option.id}`;
+
                 return (
-                  <button
-                    key={service}
-                    type="button"
-                    className="vendor-service-chip"
-                    data-active={active}
-                    onClick={() => toggleService(service)}
+                  <div
+                    className="vendor-pax-rate-box"
+                    key={option.id}
+                    role="group"
+                    aria-label={option.packageName.trim() || `Package Option ${index + 1}`}
                   >
-                    {active && <Check size={11} />}
-                    <span>{service}</span>
-                  </button>
+                    <div className="field-label-row">
+                      <span className="lead-pax-pill">
+                        Option {index + 1}
+                        {option.packageName.trim() ? ` · ${option.packageName.trim()}` : ""}
+                      </span>
+                      {options.length > 1 && (
+                        <button
+                          type="button"
+                          className="search-clear"
+                          aria-label={`Remove package option ${option.packageName.trim() || index + 1}`}
+                          title="Remove option"
+                          onClick={() => removeRateOption(option.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="lead-grid-3">
+                      <div className="field-label">
+                        <label htmlFor={pkgInputId}>Package Name</label>
+                        <input
+                          id={pkgInputId}
+                          className="field-control"
+                          list="vendor-package-name-suggestions"
+                          value={option.packageName}
+                          onChange={(event) =>
+                            updateRateOption(option.id, { packageName: event.target.value })
+                          }
+                          placeholder="e.g. Premium, Standard"
+                        />
+                      </div>
+
+                      <div className="field-label">
+                        <label htmlFor={adultInputId}>Adult Rate ({form.currency})</label>
+                        <input
+                          id={adultInputId}
+                          className="field-control"
+                          type="number"
+                          min={0}
+                          step="any"
+                          placeholder="0"
+                          value={option.adultRate}
+                          onChange={(event) =>
+                            updateRateOption(option.id, { adultRate: event.target.value })
+                          }
+                        />
+                        {isForeignCurrency && optAdult > 0 && (
+                          <small className="vendor-inr-sub">
+                            ≈ {formatCurrency(convertCurrencyToInr(optAdult, form.currency), "INR")}
+                          </small>
+                        )}
+                      </div>
+
+                      <div className="field-label">
+                        <label htmlFor={childInputId}>Child Rate ({form.currency})</label>
+                        <input
+                          id={childInputId}
+                          className="field-control"
+                          type="number"
+                          min={0}
+                          step="any"
+                          placeholder="0"
+                          disabled={option.sameChildRate}
+                          value={option.sameChildRate ? option.adultRate : option.childRate}
+                          onChange={(event) =>
+                            updateRateOption(option.id, { childRate: event.target.value })
+                          }
+                        />
+                        {isForeignCurrency && optChild > 0 && (
+                          <small className="vendor-inr-sub">
+                            ≈ {formatCurrency(convertCurrencyToInr(optChild, form.currency), "INR")}
+                          </small>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="vendor-same-rate-toggle">
+                      <input
+                        type="checkbox"
+                        checked={option.sameChildRate}
+                        onChange={(event) =>
+                          updateRateOption(option.id, {
+                            sameChildRate: event.target.checked,
+                            childRate: event.target.checked ? option.adultRate : option.childRate,
+                          })
+                        }
+                      />
+                      <span>Same rate for Children as Adults</span>
+                    </label>
+                  </div>
                 );
               })}
             </div>
 
-            <div className="package-expense-grid">
-              {(
-                [
-                  ["flights", "Flights"],
-                  ["hotels", "Hotels"],
-                  ["food", "Food & Dining"],
-                  ["transport", "Transfers"],
-                  ["activities", "Excursions"],
-                  ["other", "Other Arrangements"],
-                ] as const
-              ).map(([field, label]) => (
-                <label className="field-label" key={field}>
-                  {label}
-                  <input
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    step="any"
-                    placeholder="0"
-                    value={form[field]}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, [field]: event.target.value }))
-                    }
-                  />
-                </label>
-              ))}
-            </div>
+            {isForeignCurrency && (
+              <p className="muted-copy vendor-fx-hint">
+                Reference FX: 1 {form.currency} = ₹{exchangeRate} INR
+              </p>
+            )}
           </PackageFormSection>
         </div>
 
@@ -269,37 +556,39 @@ export function VendorForm({
           <PackageFormSection
             step={3}
             icon={<Calculator size={13} />}
-            title="Passenger Pricing & Commercials"
-            subtitle="Adult & child rates in local currency, settlement terms, and payables"
+            title="Commercials & Payables"
+            subtitle="Operating currency, settlement terms, and outstanding payables"
           >
             <div className="package-summary-strip package-summary-2col" aria-label="Vendor summary">
               <div>
-                <span>Adult Rate</span>
+                <span>Primary Adult Rate</span>
                 <strong>
-                  {formatVendorCurrency(adultRate, form.currency)}
-                  {isForeignCurrency && adultRate > 0 && (
+                  {formatVendorCurrency(primaryAdultRate, form.currency)}
+                  {isForeignCurrency && primaryAdultRate > 0 && (
                     <small className="vendor-inr-sub">
                       {" "}
-                      ≈ {formatCurrency(convertCurrencyToInr(adultRate, form.currency), "INR")}
+                      ≈ {formatCurrency(convertCurrencyToInr(primaryAdultRate, form.currency), "INR")}
                     </small>
                   )}
                 </strong>
               </div>
               <div>
-                <span>Child Rate</span>
+                <span>Primary Child Rate</span>
                 <strong>
-                  {formatVendorCurrency(childRate, form.currency)}
-                  {isForeignCurrency && childRate > 0 && (
+                  {formatVendorCurrency(primaryChildRate, form.currency)}
+                  {isForeignCurrency && primaryChildRate > 0 && (
                     <small className="vendor-inr-sub">
                       {" "}
-                      ≈ {formatCurrency(convertCurrencyToInr(childRate, form.currency), "INR")}
+                      ≈ {formatCurrency(convertCurrencyToInr(primaryChildRate, form.currency), "INR")}
                     </small>
                   )}
                 </strong>
               </div>
               <div>
-                <span>Rate Card Sum</span>
-                <strong>{formatVendorCurrency(rateCardTotal, form.currency)}</strong>
+                <span>Quoted Options</span>
+                <strong>
+                  {options.length} {options.length === 1 ? "package" : "packages"}
+                </strong>
               </div>
               <div>
                 <span>Outstanding Due</span>
@@ -308,6 +597,24 @@ export function VendorForm({
                 </strong>
               </div>
             </div>
+
+            {options.length > 0 && (
+              <div className="view-detail-list" aria-label="Vendor package quotes overview">
+                {options.map((opt, idx) => {
+                  const a = Math.max(0, Number(opt.adultRate) || 0);
+                  const c = opt.sameChildRate ? a : Math.max(0, Number(opt.childRate) || 0);
+                  return (
+                    <div className="view-detail-row" key={opt.id}>
+                      <span>{opt.packageName.trim() || (idx === 0 ? "Standard" : `Option ${idx + 1}`)}</span>
+                      <strong>
+                        {formatVendorCurrency(a, form.currency)} /{" "}
+                        {formatVendorCurrency(c, form.currency)}
+                      </strong>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="lead-grid-2">
               <label className="field-label">
@@ -354,104 +661,19 @@ export function VendorForm({
               </label>
             </div>
 
-            <div className="vendor-pax-rate-box">
-              <div className="lead-grid-2">
-                <label className="field-label">
-                  Adult Rate ({form.currency})
-                  <input
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    step="any"
-                    placeholder="0"
-                    value={form.adultRate}
-                    onChange={(event) => {
-                      const nextAdult = event.target.value;
-                      setForm((current) => ({
-                        ...current,
-                        adultRate: nextAdult,
-                        childRate: current.sameChildRate ? nextAdult : current.childRate,
-                        rate:
-                          current.rate === "" || current.rate === current.adultRate
-                            ? nextAdult
-                            : current.rate,
-                      }));
-                    }}
-                  />
-                </label>
-                <label className="field-label">
-                  Child Rate ({form.currency})
-                  <input
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    step="any"
-                    placeholder="0"
-                    disabled={form.sameChildRate}
-                    value={form.sameChildRate ? form.adultRate : form.childRate}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        childRate: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              </div>
-              <label className="vendor-same-rate-toggle">
-                <input
-                  type="checkbox"
-                  checked={form.sameChildRate}
-                  onChange={(event) => {
-                    const checked = event.target.checked;
-                    setForm((current) => ({
-                      ...current,
-                      sameChildRate: checked,
-                      childRate: checked ? current.adultRate : current.childRate,
-                    }));
-                  }}
-                />
-                <span>Same rate for Children as Adults</span>
-              </label>
-              {isForeignCurrency && (
-                <p className="muted-copy vendor-fx-hint">
-                  Reference FX: 1 {form.currency} = ₹{exchangeRate} INR
-                </p>
-              )}
-            </div>
-
-            <div className="lead-grid-2">
-              <label className="field-label">
-                Contracted Daily Rate ({form.currency})
-                <input
-                  className="field-control"
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={form.rate}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      rate: event.target.value,
-                      adultRate: current.adultRate === "" ? event.target.value : current.adultRate,
-                    }))
-                  }
-                />
-              </label>
-              <label className="field-label">
-                Outstanding Payables ({form.currency})
-                <input
-                  className="field-control"
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={form.pending}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, pending: event.target.value }))
-                  }
-                />
-              </label>
-            </div>
+            <label className="field-label">
+              Outstanding Payables ({form.currency})
+              <input
+                className="field-control"
+                type="number"
+                min={0}
+                step="any"
+                value={form.pending}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, pending: event.target.value }))
+                }
+              />
+            </label>
           </PackageFormSection>
         </div>
       </div>
@@ -459,8 +681,10 @@ export function VendorForm({
       <div className="modal-footer lead-form-footer">
         <span className="lead-footer-hint">
           <Sparkles size={14} />
-          Country rates ({form.currency}) sync into Lead Vendor &amp; Commission and Quote Creation
-          {dailyRate > 0 ? ` · Base ${formatVendorCurrency(dailyRate, form.currency)}` : ""}
+          Package quote options ({form.currency}) sync into Packages, Lead Vendor &amp; Commission, and Quote Creation
+          {primaryAdultRate > 0
+            ? ` · Primary ${formatVendorCurrency(primaryAdultRate, form.currency)}`
+            : ""}
         </span>
         <div className="lead-footer-actions">
           <Button variant="outline" type="button" onClick={onCancel}>

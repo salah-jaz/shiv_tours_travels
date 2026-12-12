@@ -10,8 +10,12 @@ export type Section =
   | "Quotes"
   | "Vendors"
   | "Finance"
+  | "Transactions"
+  | "Expenses"
+  | "Income"
   | "Reports"
-  | "Users";
+  | "Users"
+  | "Settings";
 
 export type DeskModuleSlug =
   | "overview"
@@ -25,8 +29,12 @@ export type DeskModuleSlug =
   | "destinations"
   | "vendors"
   | "finance"
+  | "transactions"
+  | "expenses"
+  | "income"
   | "reports"
-  | "users";
+  | "users"
+  | "settings";
 
 export type DeskRoutePath =
   | "/"
@@ -40,8 +48,12 @@ export type DeskRoutePath =
   | "/destinations"
   | "/vendors"
   | "/finance"
+  | "/transactions"
+  | "/expenses"
+  | "/income"
   | "/reports"
-  | "/users";
+  | "/users"
+  | "/settings";
 
 export type DeskModuleMeta = {
   section: Section;
@@ -52,6 +64,7 @@ export type DeskModuleMeta = {
   group: "Desk" | "Tools" | "Admin";
   title: string;
   description: string;
+  hidden?: boolean;
 };
 
 export const DESK_MODULES: readonly DeskModuleMeta[] = [
@@ -135,6 +148,7 @@ export const DESK_MODULES: readonly DeskModuleMeta[] = [
     group: "Tools",
     title: "Trip Builder · SHIV Travel Desk",
     description: "Build custom day-by-day itineraries, trip costing, margins, and quotes.",
+    hidden: true,
   },
   {
     section: "Destinations",
@@ -145,6 +159,7 @@ export const DESK_MODULES: readonly DeskModuleMeta[] = [
     group: "Tools",
     title: "Destinations · SHIV Travel Desk",
     description: "Explore destinations linked to packages, suppliers, and active bookings.",
+    hidden: true,
   },
   {
     section: "Vendors",
@@ -163,8 +178,38 @@ export const DESK_MODULES: readonly DeskModuleMeta[] = [
     apiPath: "/finance",
     shortLabel: "Accounts",
     group: "Tools",
-    title: "Finance · SHIV Travel Desk",
-    description: "Cash drawers, bank accounts, payment receipts, and ledger transactions.",
+    title: "Accounts · SHIV Travel Desk",
+    description: "Cash drawers, bank accounts, balances, and account reconciliation.",
+  },
+  {
+    section: "Transactions",
+    slug: "transactions",
+    path: "/transactions",
+    apiPath: "/transactions",
+    shortLabel: "Transactions",
+    group: "Tools",
+    title: "Transactions · SHIV Travel Desk",
+    description: "Cash and bank ledger entries, payment receipts, and account transfers.",
+  },
+  {
+    section: "Expenses",
+    slug: "expenses",
+    path: "/expenses",
+    apiPath: "/expenses",
+    shortLabel: "Expenses",
+    group: "Tools",
+    title: "Expenses · SHIV Travel Desk",
+    description: "Track agency overheads, supplier payouts, trip costs, and expense reimbursements.",
+  },
+  {
+    section: "Income",
+    slug: "income",
+    path: "/income",
+    apiPath: "/income",
+    shortLabel: "Income",
+    group: "Tools",
+    title: "Income · SHIV Travel Desk",
+    description: "Track agency earnings, vendor commissions, service fees, and non-booking revenue.",
   },
   {
     section: "Reports",
@@ -186,10 +231,21 @@ export const DESK_MODULES: readonly DeskModuleMeta[] = [
     title: "Users & Access · SHIV Travel Desk",
     description: "Create staff accounts, configure visible modules, and manage team permissions.",
   },
+  {
+    section: "Settings",
+    slug: "settings",
+    path: "/settings",
+    apiPath: "/settings",
+    shortLabel: "Settings",
+    group: "Admin",
+    title: "Settings · SHIV Travel Desk",
+    description:
+      "Configure company profile, logo, bank details, and Terms & Conditions for quote prints.",
+  },
 ] as const;
 
 export const ASSIGNABLE_DESK_MODULES: readonly DeskModuleMeta[] = DESK_MODULES.filter(
-  (mod) => mod.section !== "Users",
+  (mod) => mod.group !== "Admin" && !mod.hidden,
 );
 
 export const MODULE_PRESETS: ReadonlyArray<{
@@ -205,17 +261,17 @@ export const MODULE_PRESETS: ReadonlyArray<{
   {
     id: "lead_exec",
     label: "Lead Executive",
-    modules: ["Overview", "Leads", "Travel Packages", "Destinations"],
+    modules: ["Overview", "Leads", "Travel Packages"],
   },
   {
     id: "operations",
     label: "Operations & DMC",
-    modules: ["Overview", "Bookings", "Strangers Trips", "Vendors", "Travel Packages", "Destinations"],
+    modules: ["Overview", "Bookings", "Strangers Trips", "Vendors", "Travel Packages"],
   },
   {
     id: "finance_desk",
     label: "Finance & Reports",
-    modules: ["Overview", "Bookings", "Finance", "Reports"],
+    modules: ["Overview", "Bookings", "Finance", "Transactions", "Expenses", "Income", "Reports"],
   },
   {
     id: "full_access",
@@ -235,6 +291,10 @@ const MODULE_BY_SLUG = new Map<string, DeskModuleMeta>(
 const MODULE_BY_PATH = new Map<string, DeskModuleMeta>(
   DESK_MODULES.map((mod) => [mod.path, mod]),
 );
+
+export function isHiddenDeskModule(section: Section): boolean {
+  return Boolean(MODULE_BY_SECTION.get(section)?.hidden);
+}
 
 export function getModuleBySection(section: Section): DeskModuleMeta {
   return MODULE_BY_SECTION.get(section) ?? DESK_MODULES[0]!;

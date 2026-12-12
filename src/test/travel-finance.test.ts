@@ -1,28 +1,42 @@
 import { describe, expect, it } from "vitest";
 
-import type { Account, AccountTransaction, Booking, Payment, Quote } from "@/lib/travel-data";
+import type { Account, AccountTransaction, Booking, Expense, Income, Payment, Quote, Vendor } from "@/lib/travel-data";
 import {
+  calculateChargeSummary,
   calculatePackageCostSummary,
+  calculatePackageQuoteAmounts,
   calculateTripTotals,
+  chargesToInputs,
   computeAccountBalance,
   computeMonthlyRevenueTrend,
   computeRevenueTrend,
   createBankAccount,
+  deleteExpenseWithLedger,
+  deleteIncomeWithLedger,
   emptyExpenseBreakdown,
   emptyPackageCharges,
   emptyPackageExpenses,
   ensureDefaultCashAccount,
+  extractBaseAmountFromTotal,
   getBookingEffectiveIsoDate,
   groupCurrencyAmounts,
   isIsoDateInRange,
   packageUnitCost,
+  parseChargeInputs,
   parseDeskIsoDate,
   removeAccountTransaction,
   resolveHeroDateRange,
   syncAccountBalances,
+  syncExpenseFromAccountTransaction,
+  syncExpenseWithLedger,
+  syncIncomeFromAccountTransaction,
+  syncIncomeWithLedger,
+  unlinkExpenseForDeletedTransaction,
+  unlinkIncomeForDeletedTransaction,
   upsertAccountTransaction,
   type ExpenseBreakdown,
 } from "@/lib/travel-finance";
+import { calculateVendorPricingBreakdown } from "@/lib/vendor-pricing";
 
 const sampleExpenses: ExpenseBreakdown = {
   flights: 35000,
@@ -404,5 +418,366 @@ describe("accounts and transactions", () => {
         marginPct: 0,
       },
     ]);
+  });
+
+  it("calculates and round-trips quote/booking charges, taxes, and discounts", () => {
+    const inputs = chargesToInputs({
+      serviceCharge: 2500,
+      gatewayFee: 500,
+      gst: 2625,
+      discount: 1000,
+    });
+    expect(inputs).toEqual({
+      serviceCharge: "2500",
+      gatewayFee: "500",
+      gst: "2625",
+      tcs: "",
+      discount: "1000",
+    });
+
+    const parsed = parseChargeInputs(inputs);
+    expect(parsed).toEqual({
+      serviceCharge: 2500,
+      gatewayFee: 500,
+      gst: 2625,
+      discount: 1000,
+    });
+
+    const summary = calculateChargeSummary(50000, parsed);
+    expect(summary.totalTaxesAndFees).toBe(3125);
+    expect(summary.netAdjustment).toBe(4625);
+    expect(summary.finalAmount).toBe(54625);
+    expect(summary.hasAnyCharge).toBe(true);
+    expect(extractBaseAmountFromTotal(54625, parsed)).toBe(50000);
+  });
+
+  it("calculates package quote amounts accurately for adult/child vendor rates and vendor switches", () => {
+    const vendors: Vendor[] = [
+      {
+        id: "VD-1",
+        name: "Tariq",
+        company: "Desert Horizon DMC",
+        city: "Dubai",
+        country: "Dubai",
+        services: ["Hotels"],
+        currency: "AED",
+        rate: 400,
+        adultRate: 400,
+        childRate: 250,
+        sameChildRate: false,
+        terms: "Net 14 days",
+        pending: 0,
+        rating: "4.9",
+      },
+      {
+        id: "VD-2",
+        name: "Nadia",
+        company: "Skyline Arabia Tours",
+        city: "Dubai",
+        country: "Dubai",
+        services: ["Hotels"],
+        currency: "AED",
+        rate: 500,
+        adultRate: 500,
+        childRate: 500,
+        sameChildRate: true,
+        terms: "Net 7 days",
+        pending: 0,
+        rating: "4.8",
+      },
+    ];
+
+    // Package with 1 adult baseline (400 AED * 23 = 9200) + Flights 25000 + 3000 markup => price 37200
+    const pkg = {
+      price: 37200,
+      pricingBasis: "Per Person" as const,
+      expenses: {
+        flights: 25000,
+        dmcCharges: 9200,
+      },
+      vendorSelection: {
+        country: "Dubai",
+        vendorId: "VD-1",
+        vendorName: "Tariq",
+        vendorCompany: "Desert Horizon DMC",
+        currency: "AED",
+        adultRate: 400,
+        childRate: 250,
+        sameChildRate: false,
+        adults: 1,
+        children: 0,
+        commissionType: "percentage" as const,
+        commissionValue: 0,
+        exchangeRate: 23,
+      },
+    };
+
+    // 2 Adults + 1 Child (3 pax) with VD-1:
+    // Non-vendor cost: 25000 * 3 = 75000; Vendor: (2*400 + 1*250) * 23 = 24150 => costTotal = 99150
+    // Non-vendor sell: (37200 - 9200) * 3 = 84000; Vendor: 24150 => sellingPrice = 108150
+    const bdSplit = calculateVendorPricingBreakdown({
+      vendorId: "VD-1",
+      vendorName: "Tariq",
+      vendorCompany: "Desert Horizon DMC",
+      country: "Dubai",
+      currency: "AED",
+      exchangeRate: 23,
+      adults: 2,
+      children: 1,
+      adultRate: 400,
+      childRate: 250,
+      commissionType: "percentage",
+      commissionValue: 0,
+    });
+    const splitRes = calculatePackageQuoteAmounts({
+      pkg,
+      pax: 3,
+      activeVendorBreakdown: bdSplit,
+      vendors,
+    });
+    expect(splitRes.costTotal).toBe(99150);
+    expect(splitRes.sellingPrice).toBe(108150);
+
+    // Switch to VD-2 (same adult & child rate 500 AED): (2*500 + 1*500) * 23 = 34500
+    const bdSame = calculateVendorPricingBreakdown({
+      vendorId: "VD-2",
+      vendorName: "Nadia",
+      vendorCompany: "Skyline Arabia Tours",
+      country: "Dubai",
+      currency: "AED",
+      exchangeRate: 23,
+      adults: 2,
+      children: 1,
+      adultRate: 500,
+      childRate: 500,
+      commissionType: "percentage",
+      commissionValue: 0,
+    });
+    const sameRes = calculatePackageQuoteAmounts({
+      pkg,
+      pax: 3,
+      activeVendorBreakdown: bdSame,
+      vendors,
+    });
+    expect(sameRes.costTotal).toBe(109500);
+    expect(sameRes.sellingPrice).toBe(118500);
+  });
+
+  it("syncs Paid and Pending expenses with the account ledger and reverses on delete", () => {
+    const accounts: Account[] = [
+      {
+        id: "AC-CASH",
+        name: "Cash",
+        type: "Cash",
+        balance: 50000,
+        createdAt: "01 Dec 2026",
+      },
+    ];
+    const openingTxns: AccountTransaction[] = [
+      {
+        id: "TX-OPEN",
+        accountId: "AC-CASH",
+        direction: "in",
+        amount: 50000,
+        note: "Opening balance",
+        kind: "opening",
+        createdAt: "01 Dec 2026",
+      },
+    ];
+
+    const paidExpense: Expense = {
+      id: "EX-1001",
+      title: "Dubai Visa Processing",
+      category: "Visa & Permits",
+      amount: 12000,
+      date: "09 Dec 2026",
+      status: "Paid",
+      paymentMethod: "UPI",
+      accountId: "AC-CASH",
+      createdAt: "09 Dec 2026",
+    };
+
+    const afterPaid = syncExpenseWithLedger({
+      expense: paidExpense,
+      expenses: [],
+      accounts,
+      accountTransactions: openingTxns,
+    });
+    expect(afterPaid.expense.transactionId).toBe("TX-EX-1001");
+    expect(afterPaid.accountTransactions).toHaveLength(2);
+    expect(afterPaid.accounts[0]?.balance).toBe(38000);
+
+    // Updating transaction amount syncs back to the linked expense
+    const updatedTxn: AccountTransaction = {
+      ...afterPaid.accountTransactions[0]!,
+      amount: 10000,
+    };
+    const syncedExpenses = syncExpenseFromAccountTransaction({
+      transaction: updatedTxn,
+      expenses: afterPaid.expenses,
+    });
+    expect(syncedExpenses[0]?.amount).toBe(10000);
+
+    // Switching expense to Pending removes the ledger transaction and restores balance
+    const afterPending = syncExpenseWithLedger({
+      expense: { ...afterPaid.expense, status: "Pending" },
+      expenses: afterPaid.expenses,
+      accounts: afterPaid.accounts,
+      accountTransactions: afterPaid.accountTransactions,
+    });
+    expect(afterPending.expense.transactionId).toBeUndefined();
+    expect(afterPending.accountTransactions).toHaveLength(1);
+    expect(afterPending.accounts[0]?.balance).toBe(50000);
+
+    // Deleting a paid expense also removes its ledger entry and restores balance
+    const rePaid = syncExpenseWithLedger({
+      expense: { ...afterPending.expense, status: "Paid", amount: 5000 },
+      expenses: afterPending.expenses,
+      accounts: afterPending.accounts,
+      accountTransactions: afterPending.accountTransactions,
+    });
+    expect(rePaid.accounts[0]?.balance).toBe(45000);
+
+    const afterDelete = deleteExpenseWithLedger({
+      expenseId: "EX-1001",
+      expenses: rePaid.expenses,
+      accounts: rePaid.accounts,
+      accountTransactions: rePaid.accountTransactions,
+    });
+    expect(afterDelete.expenses).toHaveLength(0);
+    expect(afterDelete.accountTransactions).toHaveLength(1);
+    expect(afterDelete.accounts[0]?.balance).toBe(50000);
+
+    // Unlinking when transaction is deleted from Transactions module marks expense Pending
+    const unlinked = unlinkExpenseForDeletedTransaction({
+      transaction: rePaid.accountTransactions[0]!,
+      expenses: rePaid.expenses,
+    });
+    expect(unlinked[0]?.status).toBe("Pending");
+    expect(unlinked[0]?.transactionId).toBeUndefined();
+  });
+
+  it("syncs Received and Pending income with the account ledger and reverses on delete", () => {
+    const accounts: Account[] = [
+      {
+        id: "AC-CASH",
+        name: "Cash",
+        type: "Cash",
+        balance: 10000,
+        createdAt: "01 Dec 2026",
+      },
+    ];
+    const openingTxns: AccountTransaction[] = [
+      {
+        id: "TX-OPEN",
+        accountId: "AC-CASH",
+        direction: "in",
+        amount: 10000,
+        note: "Opening balance",
+        kind: "opening",
+        createdAt: "01 Dec 2026",
+      },
+    ];
+
+    const receivedIncome: Income = {
+      id: "IN-1001",
+      title: "Dubai DMC Commission",
+      category: "Vendor Commission",
+      amount: 15000,
+      date: "10 Dec 2026",
+      status: "Received",
+      paymentMethod: "Bank transfer",
+      accountId: "AC-CASH",
+      vendorId: "VD-1",
+      vendorName: "Skyline Arabia",
+      createdAt: "10 Dec 2026",
+    };
+
+    const afterReceived = syncIncomeWithLedger({
+      income: receivedIncome,
+      incomes: [],
+      accounts,
+      accountTransactions: openingTxns,
+    });
+    expect(afterReceived.income.transactionId).toBe("TX-IN-1001");
+    expect(afterReceived.accountTransactions).toHaveLength(2);
+    expect(afterReceived.accounts[0]?.balance).toBe(25000);
+
+    // Updating transaction amount syncs back to the linked income
+    const updatedTxn: AccountTransaction = {
+      ...afterReceived.accountTransactions[0]!,
+      amount: 18000,
+    };
+    const syncedIncomes = syncIncomeFromAccountTransaction({
+      transaction: updatedTxn,
+      incomes: afterReceived.incomes,
+    });
+    expect(syncedIncomes[0]?.amount).toBe(18000);
+
+    // Switching income to Pending removes the ledger transaction and restores balance
+    const afterPending = syncIncomeWithLedger({
+      income: { ...afterReceived.income, status: "Pending" },
+      incomes: afterReceived.incomes,
+      accounts: afterReceived.accounts,
+      accountTransactions: afterReceived.accountTransactions,
+    });
+    expect(afterPending.income.transactionId).toBeUndefined();
+    expect(afterPending.accountTransactions).toHaveLength(1);
+    expect(afterPending.accounts[0]?.balance).toBe(10000);
+
+    // Re-marking Received and deleting removes its ledger entry and restores balance
+    const reReceived = syncIncomeWithLedger({
+      income: { ...afterPending.income, status: "Received", amount: 7500 },
+      incomes: afterPending.incomes,
+      accounts: afterPending.accounts,
+      accountTransactions: afterPending.accountTransactions,
+    });
+    expect(reReceived.accounts[0]?.balance).toBe(17500);
+
+    const afterDelete = deleteIncomeWithLedger({
+      incomeId: "IN-1001",
+      incomes: reReceived.incomes,
+      accounts: reReceived.accounts,
+      accountTransactions: reReceived.accountTransactions,
+    });
+    expect(afterDelete.incomes).toHaveLength(0);
+    expect(afterDelete.accountTransactions).toHaveLength(1);
+    expect(afterDelete.accounts[0]?.balance).toBe(10000);
+
+    // Unlinking when transaction is deleted from Transactions module marks income Pending
+    const unlinked = unlinkIncomeForDeletedTransaction({
+      transaction: reReceived.accountTransactions[0]!,
+      incomes: reReceived.incomes,
+    });
+    expect(unlinked[0]?.status).toBe("Pending");
+    expect(unlinked[0]?.transactionId).toBeUndefined();
+  });
+
+  it("places newly added and updated transactions at index 0 via upsertAccountTransaction", () => {
+    const t1: AccountTransaction = {
+      id: "TX-1",
+      accountId: "AC-CASH",
+      direction: "in",
+      amount: 1000,
+      note: "First",
+      kind: "entry",
+      createdAt: "10 Dec 2026",
+    };
+    const t2: AccountTransaction = {
+      id: "TX-2",
+      accountId: "AC-CASH",
+      direction: "in",
+      amount: 2000,
+      note: "Second",
+      kind: "entry",
+      createdAt: "10 Dec 2026",
+    };
+    const list1 = upsertAccountTransaction([t1], t2);
+    expect(list1.map((t) => t.id)).toEqual(["TX-2", "TX-1"]);
+
+    // Updating TX-1 moves it to the top (most recent activity)
+    const list2 = upsertAccountTransaction(list1, { ...t1, amount: 1500 });
+    expect(list2.map((t) => t.id)).toEqual(["TX-1", "TX-2"]);
+    expect(list2[0]?.amount).toBe(1500);
   });
 });

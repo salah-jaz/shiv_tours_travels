@@ -19,5 +19,6 @@ class Lead extends Model
         'children' => 'integer',
         'infants' => 'integer',
         'follow_ups' => 'array',
+        'vendor_selection' => 'array',
     ];
 }

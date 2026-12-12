@@ -574,18 +574,49 @@ describe("group trip lead management", () => {
     // Switch to Leads module and filter by Group Trips
     fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
     expect(await screen.findByText("Private Client")).toBeInTheDocument();
-    expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText(
+        "Nawas Group Lead",
+      ),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Quick view options/i }));
     fireEvent.click(screen.getByRole("button", { name: /Group Trips 1/i }));
     expect(screen.queryByText("Private Client")).not.toBeInTheDocument();
     expect(screen.getByText("Nawas Group Lead")).toBeInTheDocument();
 
-    // Join Batch directly from the group lead card -> opens Move to Won modal -> create quote -> Convert to Trip opens pre-filled Book a Trip
+    // Join Batch is hidden in Contacted; move lead to Proposal sent first via Quote
+    expect(
+      screen.queryByRole("button", { name: /Join batch for lead Nawas Group Lead/i }),
+    ).not.toBeInTheDocument();
+
+    const contactedCol = screen.getByRole("region", { name: "Contacted column" });
+    const groupCard = within(contactedCol).getByText("Nawas Group Lead").closest("article")!;
+    const proposalCol = screen.getByRole("region", { name: "Proposal sent column" });
+    const dt = {
+      data: {} as Record<string, string>,
+      setData(key: string, val: string) {
+        this.data[key] = val;
+      },
+      getData(key: string) {
+        return this.data[key] ?? "";
+      },
+      effectAllowed: "move",
+    };
+    fireEvent.dragStart(groupCard, { dataTransfer: dt });
+    fireEvent.dragOver(proposalCol, { dataTransfer: dt });
+    fireEvent.drop(proposalCol, { dataTransfer: dt });
+
+    const quoteFormRegion = await screen.findByRole("region", { name: "New Quote" });
+    fireEvent.click(within(quoteFormRegion).getByRole("button", { name: /Send Quote/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    });
+
+    // Join Batch is now visible in Proposal sent -> opens Move to Won modal -> Convert to Trip opens pre-filled Book a Trip
     fireEvent.click(screen.getByRole("button", { name: /Join batch for lead Nawas Group Lead/i }));
     const wonDialog = await screen.findByRole("dialog");
     expect(within(wonDialog).getByText(/Book Trip for Nawas Group Lead/i)).toBeInTheDocument();
-    fireEvent.click(within(wonDialog).getByRole("button", { name: /Send Quote/i }));
     fireEvent.click(within(wonDialog).getByRole("button", { name: /Convert to Trip/i }));
 
     await waitFor(() => {

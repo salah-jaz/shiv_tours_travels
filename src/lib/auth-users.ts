@@ -1,4 +1,9 @@
-import { ASSIGNABLE_DESK_MODULES, DESK_MODULES, type Section } from "@/lib/desk-modules";
+import {
+  ASSIGNABLE_DESK_MODULES,
+  DESK_MODULES,
+  isHiddenDeskModule,
+  type Section,
+} from "@/lib/desk-modules";
 import type { Lead } from "@/lib/travel-data";
 
 export type DeskUserRole = "admin" | "user";
@@ -37,7 +42,7 @@ export const DEFAULT_ADMIN_USER: DeskUser = {
   role: "admin",
   password: "admin123",
   status: "Active",
-  allowedModules: DESK_MODULES.map((mod) => mod.section),
+  allowedModules: DESK_MODULES.filter((mod) => !mod.hidden).map((mod) => mod.section),
   createdAt: "01 Dec 2026",
 };
 
@@ -66,24 +71,34 @@ export const DEFAULT_DESK_USERS: DeskUser[] = [
     role: "user",
     password: "user123",
     status: "Active",
-    allowedModules: ["Leads", "Travel Packages", "Destinations"],
+    allowedModules: ["Leads", "Travel Packages"],
     createdAt: "01 Dec 2026",
   },
 ];
 
-function getBrowserStorage(): Storage | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
+let memoryUsers: DeskUser[] | null = null;
+let memorySession: DeskAuthSession | null = null;
+
+export function seedTestAuthState(
+  users: DeskUser[] = DEFAULT_DESK_USERS,
+  session: DeskAuthSession | null = {
+    userId: DEFAULT_ADMIN_USER.id,
+    signedInAt: "2026-12-03T00:00:00.000Z",
+  },
+): void {
+  memoryUsers = ensurePrimaryAdmin(users);
+  memorySession = session ? { ...session } : null;
+}
+
+export function clearTestAuthState(): void {
+  memoryUsers = ensurePrimaryAdmin(DEFAULT_DESK_USERS);
+  memorySession = null;
 }
 
 const VALID_ASSIGNABLE_SET = new Set<Section>(
   ASSIGNABLE_DESK_MODULES.map((mod) => mod.section),
 );
-const ALL_SECTIONS = DESK_MODULES.map((mod) => mod.section);
+const ALL_SECTIONS = DESK_MODULES.filter((mod) => !mod.hidden).map((mod) => mod.section);
 
 export function normalizeUserAllowedModules(
   role: DeskUserRole,
@@ -133,80 +148,24 @@ export function ensurePrimaryAdmin(users: DeskUser[]): DeskUser[] {
 }
 
 export function loadDeskUsers(): DeskUser[] {
-  const storage = getBrowserStorage();
-  if (!storage) {
-    return DEFAULT_DESK_USERS.map((user) => ({
-      ...user,
-      allowedModules: [...user.allowedModules],
-    }));
+  if (memoryUsers && memoryUsers.length > 0) {
+    return ensurePrimaryAdmin(memoryUsers);
   }
-
-  try {
-    const raw = storage.getItem(DESK_USERS_STORAGE_KEY);
-    if (!raw) {
-      const seeded = ensurePrimaryAdmin(DEFAULT_DESK_USERS);
-      storage.setItem(DESK_USERS_STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
-    }
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      const seeded = ensurePrimaryAdmin(DEFAULT_DESK_USERS);
-      storage.setItem(DESK_USERS_STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
-    }
-    return ensurePrimaryAdmin(parsed as DeskUser[]);
-  } catch {
-    return ensurePrimaryAdmin(DEFAULT_DESK_USERS);
-  }
+  return ensurePrimaryAdmin(DEFAULT_DESK_USERS);
 }
 
 export function saveDeskUsers(users: DeskUser[]): DeskUser[] {
   const next = ensurePrimaryAdmin(users);
-  const storage = getBrowserStorage();
-  if (storage) {
-    try {
-      storage.setItem(DESK_USERS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
+  memoryUsers = next;
   return next;
 }
 
 export function loadAuthSession(): DeskAuthSession | null {
-  const storage = getBrowserStorage();
-  if (!storage) return null;
-  try {
-    const raw = storage.getItem(DESK_AUTH_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<DeskAuthSession>;
-    if (typeof parsed.userId !== "string" || !parsed.userId.trim()) {
-      return null;
-    }
-    return {
-      userId: parsed.userId,
-      signedInAt: typeof parsed.signedInAt === "string" ? parsed.signedInAt : new Date().toISOString(),
-      ...(typeof parsed.impersonatedByUserId === "string" && parsed.impersonatedByUserId.trim()
-        ? { impersonatedByUserId: parsed.impersonatedByUserId }
-        : {}),
-    };
-  } catch {
-    return null;
-  }
+  return memorySession ? { ...memorySession } : null;
 }
 
 export function saveAuthSession(session: DeskAuthSession | null): void {
-  const storage = getBrowserStorage();
-  if (!storage) return;
-  try {
-    if (!session) {
-      storage.removeItem(DESK_AUTH_SESSION_KEY);
-    } else {
-      storage.setItem(DESK_AUTH_SESSION_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
+  memorySession = session ? { ...session } : null;
 }
 
 export function authenticateDeskUser(
@@ -241,8 +200,9 @@ export function authenticateDeskUser(
 
 export function canUserAccessSection(user: DeskUser | null | undefined, section: Section): boolean {
   if (!user || user.status !== "Active") return false;
+  if (isHiddenDeskModule(section)) return false;
   if (user.role === "admin") return true;
-  if (section === "Users") return false;
+  if (section === "Users" || section === "Settings") return false;
   return user.allowedModules.includes(section);
 }
 
@@ -251,7 +211,11 @@ export function getDefaultSectionForUser(user: DeskUser | null | undefined): Sec
   if (user.role === "admin") return "Overview";
   if (user.allowedModules.includes("Overview")) return "Overview";
   const firstPermitted = DESK_MODULES.find(
-    (mod) => mod.section !== "Users" && user.allowedModules.includes(mod.section),
+    (mod) =>
+      !mod.hidden &&
+      mod.section !== "Users" &&
+      mod.section !== "Settings" &&
+      user.allowedModules.includes(mod.section),
   );
   return firstPermitted?.section ?? "Overview";
 }

@@ -20,7 +20,6 @@ import {
   Plus,
   Search,
   Send,
-  Sparkles,
   Target,
   TrendingUp,
   Users,
@@ -935,13 +934,6 @@ export function OverviewDashboard({
               >
                 <FileText size={14} /> New Quote
               </Button>
-              <Button
-                variant="outline"
-                className="dash-hero-btn-soft"
-                onClick={() => onNavigate("Custom Trip Builder")}
-              >
-                <Sparkles size={14} /> Trip Builder
-              </Button>
             </div>
           </div>
 
@@ -1656,9 +1648,6 @@ export function OverviewDashboard({
               <span className="eyebrow">Routes</span>
               <h2>Revenue by Destination</h2>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate("Destinations")}>
-              Atlas <ArrowRight size={14} />
-            </Button>
           </div>
           {destinationPerformance.length === 0 ? (
             <div className="empty-state">No destination bookings recorded yet.</div>

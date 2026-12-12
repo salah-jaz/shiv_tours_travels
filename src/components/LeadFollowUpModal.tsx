@@ -269,7 +269,7 @@ export function LeadFollowUpModal({
             </div>
             <div className="followup-hero-meta-chips">
               <span className="followup-meta-chip">
-                <MapPin size={12} /> {lead.destination}
+                <MapPin size={12} /> {lead.destination.trim() || "Destination TBD"}
               </span>
               <span className="followup-meta-chip">
                 <Users size={12} /> {lead.travellers} pax

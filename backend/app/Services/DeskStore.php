@@ -7,8 +7,10 @@ use App\Models\AccountTransaction;
 use App\Models\Booking;
 use App\Models\Customer;
 use App\Models\CustomerMember;
+use App\Models\Expense;
 use App\Models\GroupTrip;
 use App\Models\GroupTripMember;
+use App\Models\Income;
 use App\Models\Lead;
 use App\Models\MemberDocument;
 use App\Models\Payment;
@@ -33,6 +35,9 @@ class DeskStore
         'destinations',
         'vendors',
         'finance',
+        'transactions',
+        'expenses',
+        'income',
         'reports',
     ];
 
@@ -47,6 +52,8 @@ class DeskStore
         'accounts',
         'accountTransactions',
         'groupTrips',
+        'expenses',
+        'incomes',
     ];
 
     public function normalizeModule(string $module): string
@@ -134,6 +141,29 @@ class DeskStore
                 'accountTransactions' => $snapshot['accountTransactions'],
                 'payments' => $snapshot['payments'],
             ],
+            'transactions' => [
+                'module' => 'transactions',
+                'count' => count($snapshot['accountTransactions']),
+                'accounts' => $snapshot['accounts'],
+                'accountTransactions' => $snapshot['accountTransactions'],
+                'payments' => $snapshot['payments'],
+                'expenses' => $snapshot['expenses'],
+                'incomes' => $snapshot['incomes'],
+            ],
+            'expenses' => [
+                'module' => 'expenses',
+                'count' => count($snapshot['expenses']),
+                'expenses' => $snapshot['expenses'],
+                'accounts' => $snapshot['accounts'],
+                'accountTransactions' => $snapshot['accountTransactions'],
+            ],
+            'income' => [
+                'module' => 'income',
+                'count' => count($snapshot['incomes']),
+                'incomes' => $snapshot['incomes'],
+                'accounts' => $snapshot['accounts'],
+                'accountTransactions' => $snapshot['accountTransactions'],
+            ],
             'reports' => [
                 'module' => 'reports',
                 'summary' => $this->buildSummary($snapshot),
@@ -145,6 +175,8 @@ class DeskStore
                 'quotes' => $snapshot['quotes'],
                 'accounts' => $snapshot['accounts'],
                 'accountTransactions' => $snapshot['accountTransactions'],
+                'expenses' => $snapshot['expenses'],
+                'incomes' => $snapshot['incomes'],
                 'groupTrips' => $snapshot['groupTrips'],
             ],
             default => [
@@ -204,6 +236,8 @@ class DeskStore
             'accounts' => Account::query()->orderBy('position')->get()->map(fn (Account $row) => $this->presentAccount($row))->values()->all(),
             'accountTransactions' => AccountTransaction::query()->orderBy('position')->get()->map(fn (AccountTransaction $row) => $this->presentTransaction($row))->values()->all(),
             'groupTrips' => GroupTrip::query()->orderBy('position')->get()->map(fn (GroupTrip $row) => $this->presentGroupTrip($row, $membersByGroupTrip))->values()->all(),
+            'expenses' => Expense::query()->orderBy('position')->get()->map(fn (Expense $row) => $this->presentExpense($row))->values()->all(),
+            'incomes' => Income::query()->orderBy('position')->get()->map(fn (Income $row) => $this->presentIncome($row))->values()->all(),
         ];
     }
 
@@ -247,6 +281,8 @@ class DeskStore
                     'custom_expenses' => $this->customExpenses($row['customExpenses'] ?? null),
                     'cost_total' => $this->money($row['costTotal'] ?? 0),
                     'notes' => $this->nullable($row, 'notes'),
+                    'itinerary' => is_array($row['itinerary'] ?? null) ? array_values($row['itinerary']) : null,
+                    'vendor_selection' => is_array($row['vendorSelection'] ?? null) ? $row['vendorSelection'] : null,
                 ]);
             }
 
@@ -279,6 +315,7 @@ class DeskStore
                         'position' => $memberIndex,
                         'name' => $this->text($member, 'name'),
                         'relation' => $this->text($member, 'relation', 'Self'),
+                        'passenger_type' => $this->nullable($member, 'passengerType'),
                         'phone' => $this->nullable($member, 'phone'),
                         'email' => $this->nullable($member, 'email'),
                         'dob' => $this->nullable($member, 'dob'),
@@ -344,6 +381,7 @@ class DeskStore
                     'hotel_category' => $this->nullable($row, 'hotelCategory'),
                     'meal_plan' => $this->nullable($row, 'mealPlan'),
                     'package_id' => $this->nullable($row, 'packageId'),
+                    'group_trip_id' => $this->nullable($row, 'groupTripId'),
                     'visa_required' => $this->nullable($row, 'visaRequired'),
                     'flight_required' => $this->nullable($row, 'flightRequired'),
                     'source' => $this->enum(
@@ -353,6 +391,8 @@ class DeskStore
                     ),
                     'priority' => $this->nullable($row, 'priority'),
                     'assigned_to' => $this->nullable($row, 'assignedTo'),
+                    'assigned_user_id' => $this->nullable($row, 'assignedUserId'),
+                    'created_by_user_id' => $this->nullable($row, 'createdByUserId'),
                     'status' => $this->enum($row['status'] ?? 'New', ['New', 'Contacted', 'Qualified', 'Proposal sent', 'Won', 'Lost'], 'New'),
                     'lost_reason' => $this->nullable($row, 'lostReason'),
                     'notes' => $this->nullable($row, 'notes'),
@@ -364,6 +404,7 @@ class DeskStore
                     'quote_id' => $this->nullable($row, 'quoteId'),
                     'booking_id' => $this->nullable($row, 'bookingId'),
                     'customer_id' => $this->nullable($row, 'customerId'),
+                    'vendor_selection' => is_array($row['vendorSelection'] ?? null) ? $row['vendorSelection'] : null,
                 ]);
             }
 
@@ -377,14 +418,33 @@ class DeskStore
                     'phone' => $this->nullable($row, 'phone'),
                     'destination' => $this->text($row, 'destination'),
                     'travellers' => max(1, (int) ($row['travellers'] ?? 1)),
+                    'adults' => isset($row['adults']) ? max(0, (int) $row['adults']) : null,
+                    'children' => isset($row['children']) ? max(0, (int) $row['children']) : null,
                     'travel_date' => $this->text($row, 'travelDate'),
+                    'booked_date' => $this->nullable($row, 'bookedDate'),
+                    'return_date' => $this->nullable($row, 'returnDate'),
+                    'days' => isset($row['days']) && (int) $row['days'] > 0 ? (int) $row['days'] : null,
+                    'nights' => isset($row['nights']) && (int) $row['nights'] > 0 ? (int) $row['nights'] : null,
                     'trip_title' => $this->text($row, 'tripTitle'),
                     'selling_price' => $this->money($row['sellingPrice'] ?? 0),
                     'cost_total' => $this->money($row['costTotal'] ?? 0),
-                    'status' => $this->enum($row['status'] ?? 'Draft', ['Draft', 'Sent', 'Accepted', 'Declined'], 'Draft'),
+                    'status' => $this->enum($row['status'] ?? 'Draft', ['Draft', 'Sent', 'Interested', 'Accepted', 'Declined'], 'Draft'),
                     'notes' => $this->nullable($row, 'notes'),
                     'created_label' => $this->text($row, 'createdAt'),
                     'booking_id' => $this->nullable($row, 'bookingId'),
+                    'package_id' => $this->nullable($row, 'packageId'),
+                    'quote_kind' => $this->nullable($row, 'quoteKind'),
+                    'vendor_id' => $this->nullable($row, 'vendorId'),
+                    'vendor_pricing' => is_array($row['vendorPricing'] ?? null) ? $row['vendorPricing'] : null,
+                    'service_charge' => isset($row['serviceCharge']) ? $this->money($row['serviceCharge']) : null,
+                    'charges' => $this->packageChargeMap($row['charges'] ?? null),
+                    'expense_breakdown' => is_array($row['expenseBreakdown'] ?? null) ? $row['expenseBreakdown'] : null,
+                    'itinerary' => is_array($row['itinerary'] ?? null) ? array_values($row['itinerary']) : null,
+                    'group_trip_id' => $this->nullable($row, 'groupTripId'),
+                    'room_preference' => $this->nullable($row, 'roomPreference'),
+                    'price_per_person' => isset($row['pricePerPerson']) ? $this->money($row['pricePerPerson']) : null,
+                    'token_amount' => isset($row['tokenAmount']) ? $this->money($row['tokenAmount']) : null,
+                    'created_by_user_id' => $this->nullable($row, 'createdByUserId'),
                 ]);
             }
 
@@ -396,17 +456,27 @@ class DeskStore
                     'initials' => $this->text($row, 'initials'),
                     'destination' => $this->text($row, 'destination'),
                     'travel_date' => $this->text($row, 'travelDate'),
+                    'booked_date' => $this->nullable($row, 'bookedDate'),
+                    'return_date' => $this->nullable($row, 'returnDate'),
+                    'days' => isset($row['days']) && (int) $row['days'] > 0 ? (int) $row['days'] : null,
+                    'nights' => isset($row['nights']) && (int) $row['nights'] > 0 ? (int) $row['nights'] : null,
                     'travellers' => max(1, (int) ($row['travellers'] ?? 1)),
+                    'adults' => isset($row['adults']) ? max(0, (int) $row['adults']) : null,
+                    'children' => isset($row['children']) ? max(0, (int) $row['children']) : null,
                     'amount' => $this->money($row['amount'] ?? 0),
                     'paid' => $this->money($row['paid'] ?? 0),
                     'status' => $this->enum($row['status'] ?? 'Awaiting payment', ['Awaiting payment', 'Partially paid', 'Confirmed', 'Closed'], 'Awaiting payment'),
                     'lead_id' => $this->nullable($row, 'leadId'),
                     'quote_id' => $this->nullable($row, 'quoteId'),
                     'customer_id' => $this->nullable($row, 'customerId'),
+                    'vendor_id' => $this->nullable($row, 'vendorId'),
+                    'vendor_pricing' => is_array($row['vendorPricing'] ?? null) ? $row['vendorPricing'] : null,
+                    'charges' => $this->packageChargeMap($row['charges'] ?? null),
                     'group_trip_id' => $this->nullable($row, 'groupTripId'),
                     'member_ids' => $this->stringList($row['memberIds'] ?? null),
                     'required_docs' => $this->stringList($row['requiredDocs'] ?? null),
                     'closed_at' => $this->nullable($row, 'closedAt'),
+                    'created_by_user_id' => $this->nullable($row, 'createdByUserId'),
                 ]);
             }
 
@@ -417,6 +487,7 @@ class DeskStore
                     'booking_id' => $this->text($row, 'bookingId'),
                     'account_id' => $this->nullable($row, 'accountId'),
                     'transaction_id' => $this->nullable($row, 'transactionId'),
+                    'income_id' => $this->nullable($row, 'incomeId'),
                     'amount' => $this->money($row['amount'] ?? 0),
                     'method' => $this->enum($row['method'] ?? 'UPI', ['UPI', 'Bank transfer', 'Card', 'Cash'], 'UPI'),
                     'paid_at_label' => $this->text($row, 'paidAt'),
@@ -425,6 +496,12 @@ class DeskStore
             }
 
             foreach ($this->rows($desk['vendors'] ?? []) as $index => $row) {
+                $rateOptions = $this->rateOptions($row['rateOptions'] ?? null);
+                $adultRate = isset($row['adultRate']) ? $this->money($row['adultRate']) : null;
+                $childRate = isset($row['childRate']) ? $this->money($row['childRate']) : null;
+                $sameChildRate = (bool) ($row['sameChildRate'] ?? false)
+                    && ($childRate === null || $adultRate === null || abs($childRate - $adultRate) < 0.005);
+
                 Vendor::query()->create([
                     'id' => $this->id($row),
                     'position' => $index,
@@ -433,11 +510,16 @@ class DeskStore
                     'email' => $this->nullable($row, 'email'),
                     'phone' => $this->nullable($row, 'phone'),
                     'rate_card' => $this->rateCard($row['rateCard'] ?? null),
+                    'custom_rate_card' => $this->customRateCard($row['customRateCard'] ?? null),
+                    'rate_options' => $rateOptions,
                     'city' => $this->text($row, 'city'),
                     'country' => $this->text($row, 'country'),
                     'services' => array_values(array_map('strval', $row['services'] ?? [])),
                     'currency' => $this->text($row, 'currency', 'INR'),
                     'rate' => $this->money($row['rate'] ?? 0),
+                    'adult_rate' => $adultRate,
+                    'child_rate' => $childRate,
+                    'same_child_rate' => $sameChildRate,
                     'terms' => $this->text($row, 'terms'),
                     'pending' => $this->money($row['pending'] ?? 0),
                     'rating' => $this->text($row, 'rating', 'New'),
@@ -483,12 +565,68 @@ class DeskStore
                     'position' => $index,
                     'account_id' => $this->text($row, 'accountId'),
                     'payment_id' => $this->nullable($row, 'paymentId'),
+                    'expense_id' => $this->nullable($row, 'expenseId'),
+                    'income_id' => $this->nullable($row, 'incomeId'),
                     'direction' => ($row['direction'] ?? '') === 'out' ? 'out' : 'in',
                     'amount' => $this->money($row['amount'] ?? 0),
                     'note' => $this->nullable($row, 'note'),
                     'kind' => ($row['kind'] ?? '') === 'opening' ? 'opening' : 'entry',
+                    'category' => $this->nullable($row, 'category'),
                     'created_label' => $this->text($row, 'createdAt'),
                 ]);
+            }
+
+            if (array_key_exists('expenses', $desk)) {
+                Expense::query()->delete();
+
+                foreach ($this->rows($desk['expenses'] ?? []) as $index => $row) {
+                    Expense::query()->create([
+                        'id' => $this->id($row),
+                        'position' => $index,
+                        'title' => $this->text($row, 'title', 'Expense'),
+                        'category' => $this->text($row, 'category', 'Other'),
+                        'amount' => $this->money($row['amount'] ?? 0),
+                        'date_label' => $this->text($row, 'date', now()->format('d M Y')),
+                        'status' => $this->enum($row['status'] ?? 'Paid', ['Paid', 'Pending', 'Reimbursable'], 'Paid'),
+                        'payment_method' => $this->enum($row['paymentMethod'] ?? 'UPI', ['UPI', 'Bank transfer', 'Card', 'Cash'], 'UPI'),
+                        'account_id' => $this->nullable($row, 'accountId'),
+                        'vendor_id' => $this->nullable($row, 'vendorId'),
+                        'vendor_name' => $this->nullable($row, 'vendorName'),
+                        'booking_id' => $this->nullable($row, 'bookingId'),
+                        'reference' => $this->nullable($row, 'reference'),
+                        'notes' => $this->nullable($row, 'notes'),
+                        'transaction_id' => $this->nullable($row, 'transactionId'),
+                        'created_label' => $this->text($row, 'createdAt', now()->format('d M Y')),
+                    ]);
+                }
+            }
+
+            if (array_key_exists('incomes', $desk)) {
+                Income::query()->delete();
+
+                foreach ($this->rows($desk['incomes'] ?? []) as $index => $row) {
+                    Income::query()->create([
+                        'id' => $this->id($row),
+                        'position' => $index,
+                        'title' => $this->text($row, 'title', 'Income'),
+                        'category' => $this->text($row, 'category', 'Other Income'),
+                        'amount' => $this->money($row['amount'] ?? 0),
+                        'date_label' => $this->text($row, 'date', now()->format('d M Y')),
+                        'status' => $this->enum($row['status'] ?? 'Received', ['Received', 'Pending'], 'Received'),
+                        'payment_method' => $this->enum($row['paymentMethod'] ?? 'UPI', ['UPI', 'Bank transfer', 'Card', 'Cash'], 'UPI'),
+                        'account_id' => $this->nullable($row, 'accountId'),
+                        'customer_id' => $this->nullable($row, 'customerId'),
+                        'customer_name' => $this->nullable($row, 'customerName'),
+                        'booking_id' => $this->nullable($row, 'bookingId'),
+                        'vendor_id' => $this->nullable($row, 'vendorId'),
+                        'vendor_name' => $this->nullable($row, 'vendorName'),
+                        'reference' => $this->nullable($row, 'reference'),
+                        'notes' => $this->nullable($row, 'notes'),
+                        'transaction_id' => $this->nullable($row, 'transactionId'),
+                        'payment_id' => $this->nullable($row, 'paymentId'),
+                        'created_label' => $this->text($row, 'createdAt', now()->format('d M Y')),
+                    ]);
+                }
             }
 
             if (array_key_exists('groupTrips', $desk)) {
@@ -629,11 +767,18 @@ class DeskStore
             'customExpenses' => $row->custom_expenses,
             'costTotal' => (float) $row->cost_total > 0 ? $this->number($row->cost_total) : null,
             'notes' => $row->notes,
+            'itinerary' => $row->itinerary,
+            'vendorSelection' => $row->vendor_selection,
         ]);
     }
 
     private function presentVendor(Vendor $row): array
     {
+        $hasDistinctChild =
+            $row->adult_rate !== null &&
+            $row->child_rate !== null &&
+            abs((float) $row->adult_rate - (float) $row->child_rate) >= 0.005;
+
         return $this->compact([
             'id' => $row->id,
             'name' => $row->name,
@@ -641,11 +786,18 @@ class DeskStore
             'email' => $row->email,
             'phone' => $row->phone,
             'rateCard' => $row->rate_card,
+            'customRateCard' => $row->custom_rate_card,
+            'rateOptions' => $row->rate_options,
             'city' => $row->city,
             'country' => $row->country,
             'services' => $row->services ?? [],
             'currency' => $row->currency,
             'rate' => $this->number($row->rate),
+            'adultRate' => $row->adult_rate !== null ? $this->number($row->adult_rate) : null,
+            'childRate' => $row->child_rate !== null ? $this->number($row->child_rate) : null,
+            'sameChildRate' => $row->adult_rate !== null || $row->child_rate !== null
+                ? ($hasDistinctChild ? false : (bool) $row->same_child_rate)
+                : null,
             'terms' => $row->terms,
             'pending' => $this->number($row->pending),
             'rating' => $row->rating,
@@ -690,6 +842,7 @@ class DeskStore
             'id' => $row->id,
             'name' => $row->name,
             'relation' => $row->relation,
+            'passengerType' => $row->passenger_type,
             'phone' => $row->phone,
             'email' => $row->email,
             'dob' => $row->dob,
@@ -745,11 +898,14 @@ class DeskStore
             'hotelCategory' => $row->hotel_category,
             'mealPlan' => $row->meal_plan,
             'packageId' => $row->package_id,
+            'groupTripId' => $row->group_trip_id,
             'visaRequired' => $row->visa_required,
             'flightRequired' => $row->flight_required,
             'source' => $row->source,
             'priority' => $row->priority,
             'assignedTo' => $row->assigned_to,
+            'assignedUserId' => $row->assigned_user_id,
+            'createdByUserId' => $row->created_by_user_id,
             'status' => $row->status,
             'lostReason' => $row->lost_reason,
             'notes' => $row->notes ?? '',
@@ -761,6 +917,7 @@ class DeskStore
             'quoteId' => $row->quote_id,
             'bookingId' => $row->booking_id,
             'customerId' => $row->customer_id,
+            'vendorSelection' => $row->vendor_selection,
         ]);
     }
 
@@ -774,7 +931,13 @@ class DeskStore
             'phone' => $row->phone ?? '',
             'destination' => $row->destination,
             'travellers' => (int) $row->travellers,
+            'adults' => $row->adults !== null ? (int) $row->adults : null,
+            'children' => $row->children !== null ? (int) $row->children : null,
             'travelDate' => $row->travel_date,
+            'bookedDate' => $row->booked_date,
+            'returnDate' => $row->return_date,
+            'days' => $row->days !== null ? (int) $row->days : null,
+            'nights' => $row->nights !== null ? (int) $row->nights : null,
             'tripTitle' => $row->trip_title,
             'sellingPrice' => $this->number($row->selling_price),
             'costTotal' => $this->number($row->cost_total),
@@ -782,6 +945,19 @@ class DeskStore
             'notes' => $row->notes ?? '',
             'createdAt' => $row->created_label,
             'bookingId' => $row->booking_id,
+            'packageId' => $row->package_id,
+            'quoteKind' => $row->quote_kind,
+            'vendorId' => $row->vendor_id,
+            'vendorPricing' => $row->vendor_pricing,
+            'serviceCharge' => $row->service_charge !== null ? $this->number($row->service_charge) : null,
+            'charges' => $row->charges,
+            'expenseBreakdown' => $row->expense_breakdown,
+            'itinerary' => $row->itinerary,
+            'groupTripId' => $row->group_trip_id,
+            'roomPreference' => $row->room_preference,
+            'pricePerPerson' => $row->price_per_person !== null ? $this->number($row->price_per_person) : null,
+            'tokenAmount' => $row->token_amount !== null ? $this->number($row->token_amount) : null,
+            'createdByUserId' => $row->created_by_user_id,
         ]);
     }
 
@@ -793,17 +969,27 @@ class DeskStore
             'initials' => $row->initials,
             'destination' => $row->destination,
             'travelDate' => $row->travel_date,
+            'bookedDate' => $row->booked_date,
+            'returnDate' => $row->return_date,
+            'days' => $row->days !== null ? (int) $row->days : null,
+            'nights' => $row->nights !== null ? (int) $row->nights : null,
             'travellers' => (int) $row->travellers,
+            'adults' => $row->adults !== null ? (int) $row->adults : null,
+            'children' => $row->children !== null ? (int) $row->children : null,
             'amount' => $this->number($row->amount),
             'paid' => $this->number($row->paid),
             'status' => $row->status,
             'leadId' => $row->lead_id,
             'quoteId' => $row->quote_id,
             'customerId' => $row->customer_id,
+            'vendorId' => $row->vendor_id,
+            'vendorPricing' => $row->vendor_pricing,
+            'charges' => $row->charges,
             'groupTripId' => $row->group_trip_id,
             'memberIds' => $row->member_ids,
             'requiredDocs' => $row->required_docs,
             'closedAt' => $row->closed_at,
+            'createdByUserId' => $row->created_by_user_id,
         ]);
     }
 
@@ -814,6 +1000,7 @@ class DeskStore
             'bookingId' => $row->booking_id,
             'accountId' => $row->account_id,
             'transactionId' => $row->transaction_id,
+            'incomeId' => $row->income_id,
             'amount' => $this->number($row->amount),
             'method' => $row->method,
             'paidAt' => $row->paid_at_label,
@@ -840,10 +1027,58 @@ class DeskStore
             'id' => $row->id,
             'accountId' => $row->account_id,
             'paymentId' => $row->payment_id,
+            'expenseId' => $row->expense_id,
+            'incomeId' => $row->income_id,
             'direction' => $row->direction,
             'amount' => $this->number($row->amount),
             'note' => $row->note ?? '',
             'kind' => $row->kind,
+            'category' => $row->category,
+            'createdAt' => $row->created_label,
+        ]);
+    }
+
+    private function presentExpense(Expense $row): array
+    {
+        return $this->compact([
+            'id' => $row->id,
+            'title' => $row->title,
+            'category' => $row->category,
+            'amount' => $this->number($row->amount),
+            'date' => $row->date_label,
+            'status' => $row->status,
+            'paymentMethod' => $row->payment_method,
+            'accountId' => $row->account_id,
+            'vendorId' => $row->vendor_id,
+            'vendorName' => $row->vendor_name,
+            'bookingId' => $row->booking_id,
+            'reference' => $row->reference,
+            'notes' => $row->notes,
+            'transactionId' => $row->transaction_id,
+            'createdAt' => $row->created_label,
+        ]);
+    }
+
+    private function presentIncome(Income $row): array
+    {
+        return $this->compact([
+            'id' => $row->id,
+            'title' => $row->title,
+            'category' => $row->category,
+            'amount' => $this->number($row->amount),
+            'date' => $row->date_label,
+            'status' => $row->status,
+            'paymentMethod' => $row->payment_method,
+            'accountId' => $row->account_id,
+            'customerId' => $row->customer_id,
+            'customerName' => $row->customer_name,
+            'bookingId' => $row->booking_id,
+            'vendorId' => $row->vendor_id,
+            'vendorName' => $row->vendor_name,
+            'reference' => $row->reference,
+            'notes' => $row->notes,
+            'transactionId' => $row->transaction_id,
+            'paymentId' => $row->payment_id,
             'createdAt' => $row->created_label,
         ]);
     }
@@ -992,13 +1227,47 @@ class DeskStore
         }
 
         $card = [];
-        foreach (['hotels', 'food', 'transport', 'activities'] as $key) {
-            if (isset($value[$key])) {
-                $card[$key] = $this->money($value[$key]);
+        foreach ($value as $rawKey => $rawAmount) {
+            $key = trim((string) $rawKey);
+            if ($key === '') {
+                continue;
+            }
+            $amount = $this->money($rawAmount);
+            if ($amount > 0) {
+                $card[$key] = $amount;
             }
         }
 
         return $card === [] ? null : $card;
+    }
+
+    private function customRateCard(mixed $value): ?array
+    {
+        if (! is_array($value)) {
+            return null;
+        }
+
+        $items = [];
+        foreach ($value as $index => $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $label = trim((string) ($entry['label'] ?? ''));
+            $amount = $this->money($entry['amount'] ?? 0);
+            $enabled = (bool) ($entry['enabled'] ?? true);
+            if ($label === '' && $amount <= 0) {
+                continue;
+            }
+            $id = trim((string) ($entry['id'] ?? ''));
+            $items[] = [
+                'id' => $id !== '' ? mb_substr($id, 0, 32) : 'VEXP-'.($index + 1),
+                'label' => $label !== '' ? $label : 'Custom Expense',
+                'amount' => $amount,
+                'enabled' => $enabled,
+            ];
+        }
+
+        return $items === [] ? null : $items;
     }
 
     private function packageExpenseMap(mixed $value): ?array
@@ -1074,6 +1343,41 @@ class DeskStore
                 'id' => $id !== '' ? mb_substr($id, 0, 32) : 'EXP-'.($index + 1),
                 'label' => $label !== '' ? $label : 'Extra Expense',
                 'amount' => $amount,
+            ];
+        }
+
+        return $items === [] ? null : $items;
+    }
+
+    private function rateOptions(mixed $value): ?array
+    {
+        if (! is_array($value)) {
+            return null;
+        }
+
+        $items = [];
+        foreach ($value as $index => $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+
+            $id = trim((string) ($entry['id'] ?? ''));
+            $packageName = trim((string) ($entry['packageName'] ?? ''));
+            $adultRate = $this->money($entry['adultRate'] ?? 0);
+            $hasExplicitChild = array_key_exists('childRate', $entry) && $entry['childRate'] !== null && $entry['childRate'] !== '';
+            $rawChild = $hasExplicitChild ? $this->money($entry['childRate']) : $adultRate;
+            $hasDistinctChild = $hasExplicitChild && abs($adultRate - $rawChild) >= 0.005;
+            $sameChild = $hasDistinctChild
+                ? false
+                : (bool) ($entry['sameChildRate'] ?? ! $hasExplicitChild);
+            $childRate = $sameChild ? $adultRate : $rawChild;
+
+            $items[] = [
+                'id' => $id !== '' ? mb_substr($id, 0, 48) : 'VOPT-'.($index + 1),
+                'packageName' => $packageName !== '' ? $packageName : ($index === 0 ? 'Standard' : 'Option '.($index + 1)),
+                'adultRate' => $this->number($adultRate),
+                'childRate' => $this->number($childRate),
+                'sameChildRate' => $sameChild,
             ];
         }
 
