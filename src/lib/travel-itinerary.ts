@@ -10,6 +10,7 @@ export type ItineraryDay = {
   day: string;
   title: string;
   detail: string;
+  image?: string;
   slots: ItineraryTimeSlot[];
 };
 
@@ -95,9 +96,9 @@ export function createItineraryDay(dayNumber: number): ItineraryDay {
   return {
     id: createUniqueId("day"),
     day: formatDayLabel(dayNumber),
-    title: "A day to remember",
-    detail: "Add a local experience",
-    slots: [createTimeSlot("10:00", ""), createTimeSlot("12:00", "")],
+    title: "",
+    detail: "",
+    slots: [],
   };
 }
 
@@ -194,4 +195,36 @@ export function diffDaysBetweenIsoDates(startIso: string, endIso: string): numbe
   const startDate = new Date(Number(s[1]), Number(s[2]) - 1, Number(s[3]), 12, 0, 0, 0);
   const endDate = new Date(Number(e[1]), Number(e[2]) - 1, Number(e[3]), 12, 0, 0, 0);
   return Math.round((endDate.getTime() - startDate.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+/**
+ * Resolves the effective itinerary for a quote, preferring the linked package's live
+ * itinerary (and per-day images) for non-custom quotes so package updates flow through immediately.
+ */
+export function resolveQuoteItinerary(
+  quote: {
+    quoteKind?: string;
+    itinerary?: ItineraryDay[];
+  },
+  matchedPackage?: { itinerary?: ItineraryDay[] },
+): ItineraryDay[] {
+  const pkgItinerary = matchedPackage?.itinerary ?? [];
+  const quoteItinerary = quote.itinerary ?? [];
+
+  if (quote.quoteKind !== "custom" && pkgItinerary.length > 0) {
+    return pkgItinerary;
+  }
+
+  if (quoteItinerary.length > 0) {
+    if (pkgItinerary.length === 0) return quoteItinerary;
+    return quoteItinerary.map((day, index) => {
+      if (day.image?.trim()) return day;
+      const fallbackPkgDay = pkgItinerary[index];
+      return fallbackPkgDay?.image?.trim()
+        ? { ...day, image: fallbackPkgDay.image.trim() }
+        : day;
+    });
+  }
+
+  return pkgItinerary;
 }

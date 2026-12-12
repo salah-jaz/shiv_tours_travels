@@ -17,6 +17,8 @@ class TravelPackage extends Model
         'expenses' => 'array',
         'charges' => 'array',
         'custom_expenses' => 'array',
+        'itinerary' => 'array',
+        'vendor_selection' => 'array',
         'price' => 'float',
         'cost_total' => 'float',
         'nights' => 'integer',

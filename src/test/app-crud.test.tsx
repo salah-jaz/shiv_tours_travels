@@ -379,42 +379,29 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
     expect(screen.queryByText("Made Putra")).not.toBeInTheDocument();
 
-    // 7. Destinations (Places): View -> Edit -> Delete
-    openTool("Places");
-    fireEvent.click(screen.getByRole("button", { name: "View destination Bali" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Record Details" })).getByText("Bali, Bali")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Places" }));
+    // 7. Hidden modules: Trip Builder and Places (Destinations) are hidden from navigation
+    expect(within(nav).queryByRole("button", { name: "Places" })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("button", { name: "Trip Builder" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit destination Bali" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    const destPage = screen.getByRole("region", { name: /Edit Destination/i });
-    fireEvent.change(within(destPage).getByLabelText("Country / Destination"), {
-      target: { value: "Indonesia" },
-    });
-    fireEvent.click(within(destPage).getByRole("button", { name: /Save Destination/i }));
-    expect(screen.getAllByText("Indonesia").length).toBeGreaterThanOrEqual(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete destination Indonesia" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
-    expect(screen.queryByRole("button", { name: "View destination Indonesia" })).not.toBeInTheDocument();
-
-    // 8. Finance (Accounts & Transactions): View -> Edit -> Delete
+    // 8. Finance (Accounts) & Transactions (standalone): View -> Edit -> Delete
     openTool("Accounts");
     fireEvent.click(screen.getByRole("button", { name: "View account HDFC Current" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Record Details" })).getByText("AC-102")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to Accounts" }));
+    expect(screen.queryByRole("button", { name: "View transaction TX-102" })).not.toBeInTheDocument();
 
+    openTool("Transactions");
     fireEvent.click(screen.getByRole("button", { name: "View transaction TX-102" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Record Details" })).getByText("TX-102")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Accounts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Transactions" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Delete transaction TX-102" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
     expect(screen.queryByRole("button", { name: "View transaction TX-102" })).not.toBeInTheDocument();
 
+    openTool("Accounts");
     fireEvent.click(screen.getByRole("button", { name: "Delete account HDFC Current" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
     expect(screen.queryByText("HDFC Current")).not.toBeInTheDocument();
@@ -452,7 +439,7 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "Edit cash account" })).not.toBeInTheDocument();
     });
-    expect(screen.getByText("₹5,000")).toBeInTheDocument();
+    expect(screen.getAllByText("₹5,000").length).toBeGreaterThanOrEqual(1);
 
     // Attempting to delete the default Cash account is blocked
     fireEvent.click(screen.getByRole("button", { name: "Delete account Cash" }));
@@ -482,12 +469,21 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     fireEvent.change(within(pkgFormPage).getByLabelText("Departure City"), {
       target: { value: "Chennai" },
     });
-    fireEvent.change(within(pkgFormPage).getByLabelText("Days"), {
-      target: { value: "6" },
-    });
-    fireEvent.change(within(pkgFormPage).getByLabelText("Nights"), {
+    // Verify Nights appears before Days in Program Identity & Stay Setup
+    const nightsInput = within(pkgFormPage).getByLabelText("Nights");
+    const daysInput = within(pkgFormPage).getByLabelText("Days");
+    expect(
+      nightsInput.compareDocumentPosition(daysInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.change(nightsInput, {
       target: { value: "5" },
     });
+    fireEvent.change(daysInput, {
+      target: { value: "6" },
+    });
+    // Switch to Travels Direct to enter direct itemized Package Expenses
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Travels Direct/i }));
     fireEvent.change(within(pkgFormPage).getByLabelText("Flights / Airfare"), {
       target: { value: "24000" },
     });
@@ -507,22 +503,28 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     fireEvent.change(within(pkgFormPage).getByLabelText("Custom expense amount"), {
       target: { value: "2000" },
     });
-    fireEvent.change(within(pkgFormPage).getByLabelText("Service / Agency Fee"), {
-      target: { value: "4000" },
-    });
-    fireEvent.change(within(pkgFormPage).getByLabelText("GST"), {
-      target: { value: "2600" },
-    });
 
-    // Auto-calc Base Rate should be 24000 + 18000 + 3500 + 500 + 2000 + 4000 + 2600 = 54600
-    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(54600);
+    // Charges, GST, TCS, Discount, and Est. Profit fields are removed from Package module
+    expect(within(pkgFormPage).queryByLabelText("Service / Agency Fee")).not.toBeInTheDocument();
+    expect(within(pkgFormPage).queryByLabelText("GST")).not.toBeInTheDocument();
+    expect(within(pkgFormPage).queryByLabelText("Discount")).not.toBeInTheDocument();
 
-    fireEvent.change(within(pkgFormPage).getByLabelText("Inclusions (comma-separated)"), {
-      target: { value: "Flights, 4-Star Stay, Breakfast" },
+    // Auto-calc Base Rate should be total expenses: 24000 + 18000 + 3500 + 500 + 2000 = 48000
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(48000);
+
+    const inclusionsField = within(pkgFormPage).getByLabelText("Inclusions (comma-separated)");
+    expect(inclusionsField.tagName).toBe("TEXTAREA");
+    fireEvent.change(inclusionsField, {
+      target: { value: "Flights, 4-Star Stay, 𝓑𝓻𝓮𝓪𝓴𝓯𝓪𝓼𝓽" },
     });
-    fireEvent.change(within(pkgFormPage).getByLabelText("Exclusions (comma-separated)"), {
-      target: { value: "Personal shopping" },
+    expect(inclusionsField).toHaveValue("Flights, 4-Star Stay, 𝓑𝓻𝓮𝓪𝓴𝓯𝓪𝓼𝓽");
+
+    const exclusionsField = within(pkgFormPage).getByLabelText("Exclusions (comma-separated)");
+    expect(exclusionsField.tagName).toBe("TEXTAREA");
+    fireEvent.change(exclusionsField, {
+      target: { value: "1. Personal 𝓼𝓱𝓸𝓹𝓹𝓲𝓷𝓰\n2. Optional rides" },
     });
+    expect(exclusionsField).toHaveValue("1. Personal 𝓼𝓱𝓸𝓹𝓹𝓲𝓷𝓰\n2. Optional rides");
 
     fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Save as Active Program/i }));
     await waitFor(() => {
@@ -535,7 +537,7 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     const viewPage = screen.getByRole("region", { name: "Record Details" });
     expect(within(viewPage).getByText("Flights / Airfare")).toBeInTheDocument();
     expect(within(viewPage).getByText("Coral Island Speedboat")).toBeInTheDocument();
-    expect(within(viewPage).getByText("Personal shopping")).toBeInTheDocument();
+    expect(within(viewPage).getByText(/1\. Personal 𝓼𝓱𝓸𝓹𝓹𝓲𝓷𝓰/)).toBeInTheDocument();
   }, 15000);
 
   it("supports advanced lead fields, follow-up logging, and adding required documents", async () => {
@@ -679,7 +681,7 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(screen.getByText("asiq@example.com · +91 98765 43210")).toBeInTheDocument();
   }, 15000);
 
-  it("lets staff create a quote from an existing package or via Custom Trip Builder without overwriting previous quotes", async () => {
+  it("lets staff create a quote from an existing package in Quotes (hiding Custom Trip Builder) and via Trip Builder in Leads without overwriting previous quotes", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
@@ -687,15 +689,19 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
 
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
 
-    // 1. Open Quotes -> "+ New Quote" should present From Package & Custom Trip Builder options
+    // 1. Open Quotes -> "+ New Quote" should present From Package & Group Batch while hiding Custom Trip Builder
     fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
 
     const newQuotePage = screen.getByRole("region", { name: "New Quote" });
     expect(within(newQuotePage).getByRole("button", { name: /From Package/i })).toBeInTheDocument();
+    expect(within(newQuotePage).getByRole("button", { name: /Group Batch/i })).toBeInTheDocument();
     expect(
-      within(newQuotePage).getByRole("button", { name: /Custom Trip Builder/i }),
-    ).toBeInTheDocument();
+      within(newQuotePage).queryByRole("button", { name: /Custom Trip Builder/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(newQuotePage).queryByRole("button", { name: /Customize in Trip Builder/i }),
+    ).not.toBeInTheDocument();
 
     // Create a quote directly from an existing package
     fireEvent.click(within(newQuotePage).getByRole("button", { name: /Bali Heritage Escape/i }));
@@ -715,19 +721,25 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(screen.getByText("2 of 2 quotes")).toBeInTheDocument();
     expect(screen.getByText("Zayd Khan")).toBeInTheDocument();
 
-    // 2. Open an existing quote in Trip Builder via View -> Trip Builder
+    // View quote QT-101 in Quotes hides Trip Builder
     fireEvent.click(screen.getByRole("button", { name: "View quote QT-101" }));
     const recordDetails = screen.getByRole("region", { name: "Record Details" });
-    fireEvent.click(within(recordDetails).getByRole("button", { name: /Trip Builder/i }));
+    expect(
+      within(recordDetails).queryByRole("button", { name: /Trip Builder/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(recordDetails).getByRole("button", { name: "Back to Quotes" }));
+
+    // 2. Open Trip Builder from Leads -> List view -> Expand lead -> Advanced
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand lead Priya Nair" }));
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
 
     expect(screen.getByLabelText("Linked pipeline records")).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toHaveValue("Priya Nair");
 
-    // Go back to Quotes -> "+ New Quote" -> "Custom Trip Builder"
-    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
-    fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
-    const quoteChooserPage = screen.getByRole("region", { name: "New Quote" });
-    fireEvent.click(within(quoteChooserPage).getByRole("button", { name: /Custom Trip Builder/i }));
+    // Click "New quote" inside Trip Builder to reset fields cleanly
+    fireEvent.click(screen.getByRole("button", { name: /New quote/i }));
 
     // Previous quote context and fields must be cleared
     expect(screen.queryByLabelText("Linked pipeline records")).not.toBeInTheDocument();
@@ -759,13 +771,14 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     if (sendButton) fireEvent.click(sendButton);
 
     // Original QT-101, package quote (Zayd Khan), and both custom quotes (Mohamed & Asiq) should exist
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     expect(screen.getByText("4 of 4 quotes")).toBeInTheDocument();
     expect(screen.getByText("QT-101")).toBeInTheDocument();
     expect(screen.getByText("Priya Nair")).toBeInTheDocument();
     expect(screen.getByText("Zayd Khan")).toBeInTheDocument();
     expect(screen.getByText("Mohamed")).toBeInTheDocument();
     expect(screen.getByText("Asiq")).toBeInTheDocument();
-  }, 15000);
+  }, 20000);
 
   it("removes Quick Pick Client/Open Lead from New Quote and supports searchable client dropdown + quick add client in both Quote and Trip Builder", async () => {
     render(<App />);
@@ -818,8 +831,14 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(within(newQuotePage).getByLabelText("Client Email")).toHaveValue("nadia@example.com");
     expect(within(newQuotePage).getByLabelText("Client Phone")).toHaveValue("+91 91111 22222");
 
-    // 2. Switch to Custom Trip Builder and verify the Name field works identically
-    fireEvent.click(within(newQuotePage).getByRole("button", { name: /Custom Trip Builder/i }));
+    // 2. Open Custom Trip Builder via Leads -> View Lead -> Quote -> New Quote -> Custom Trip Builder and verify the Name field works identically
+    fireEvent.click(within(newQuotePage).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "View lead Priya Nair" }));
+    const leadRecord = screen.getByRole("region", { name: "Record Details" });
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /New Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Custom Trip Builder/i }));
 
     const builderNameInput = screen.getByLabelText("Name");
     fireEvent.focus(builderNameInput);
@@ -893,20 +912,33 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(within(pkgFormPage).getByText("Day-by-Day Itinerary")).toBeInTheDocument();
     expect(within(pkgFormPage).getByText("0 scheduled days")).toBeInTheDocument();
 
-    // Add 2 days
+    // Add 2 days — no automatic time slots and "A day to remember" is placeholder
     fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Add day/i }));
     fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Add day/i }));
     expect(within(pkgFormPage).getByText("2 scheduled days")).toBeInTheDocument();
     expect(within(pkgFormPage).getByText("Day 01")).toBeInTheDocument();
     expect(within(pkgFormPage).getByText("Day 02")).toBeInTheDocument();
 
-    // Edit Day 01 title, local experience, and slots (add + sort + remove)
-    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 title"), {
+    const day01TitleInput = within(pkgFormPage).getByLabelText("Day 01 title");
+    expect(day01TitleInput.tagName).toBe("TEXTAREA");
+    expect(day01TitleInput).toHaveValue("");
+    expect(day01TitleInput).toHaveAttribute("placeholder", "A day to remember");
+    expect(within(pkgFormPage).queryAllByLabelText("Day 01 time")).toHaveLength(0);
+
+    // Edit Day 01 title, local experience (multi-line textarea), and slots (add + sort)
+    fireEvent.change(day01TitleInput, {
       target: { value: "Arrival & Beach" },
     });
-    fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 details"), {
+    expect(day01TitleInput).toHaveValue("Arrival & Beach");
+    const day01Details = within(pkgFormPage).getByLabelText("Day 01 details");
+    expect(day01Details.tagName).toBe("TEXTAREA");
+    fireEvent.change(day01Details, {
       target: { value: "Airport pickup and sunset shack dinner" },
     });
+
+    const addTimeButtons = within(pkgFormPage).getAllByRole("button", { name: /Add time/i });
+    fireEvent.click(addTimeButtons[0]!);
+    fireEvent.click(addTimeButtons[0]!);
     fireEvent.change(within(pkgFormPage).getByLabelText("Day 01 10:00 AM activity"), {
       target: { value: "Airport pickup" },
     });
@@ -914,7 +946,6 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
       target: { value: "Resort check-in" },
     });
 
-    const addTimeButtons = within(pkgFormPage).getAllByRole("button", { name: /Add time/i });
     fireEvent.click(addTimeButtons[0]!);
     const day01Times = within(pkgFormPage).getAllByLabelText("Day 01 time");
     expect(day01Times).toHaveLength(3);
@@ -929,10 +960,11 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
       within(pkgFormPage).getAllByLabelText("Day 01 time").map((el) => (el as HTMLInputElement).value),
     ).toEqual(["08:30", "10:00", "12:00"]);
 
-    // Edit Day 02 title & remove one slot
+    // Edit Day 02 title & add a time slot
     fireEvent.change(within(pkgFormPage).getByLabelText("Day 02 title"), {
       target: { value: "Old Goa Heritage" },
     });
+    fireEvent.click(addTimeButtons[1]!);
     fireEvent.change(within(pkgFormPage).getByLabelText("Day 02 10:00 AM activity"), {
       target: { value: "Fort Aguada & Basilica tour" },
     });
@@ -1023,9 +1055,13 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(within(vaultPage).getByText(/Self · Child/)).toBeInTheDocument();
     fireEvent.click(within(vaultPage).getByRole("button", { name: "Cancel" }));
 
-    // 2. Custom Trip Builder -> verify Passengers, Booked/Departure/Return Date, Days/Nights & slot heading+desc
-    fireEvent.click(within(nav).getByRole("button", { name: "Trip Builder" }));
-    fireEvent.click(screen.getByRole("button", { name: /Build Trip/i }));
+    // 2. Custom Trip Builder (from Leads -> View Lead -> Quote -> New Quote) -> verify Passengers, Booked/Departure/Return Date, Days/Nights & slot heading+desc
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "View lead Priya Nair" }));
+    const leadRecord = screen.getByRole("region", { name: "Record Details" });
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /New Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Custom Trip Builder/i }));
 
     expect(screen.getByLabelText("Passengers")).toBeInTheDocument();
     expect(screen.queryByLabelText(/^Pax$/i)).not.toBeInTheDocument();
@@ -1047,8 +1083,9 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
     expect(nightsInput.value).toBe("5");
     expect(returnInput.value).toBe("2026-12-15");
 
-    // Day-by-Day Itinerary slot has both Heading and Description
+    // Day-by-Day Itinerary slot has both Heading and Description when + Add time is clicked
     fireEvent.click(screen.getByRole("button", { name: /Add day/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Add time/i }));
     fireEvent.change(screen.getByLabelText("Day 01 10:00 AM heading"), {
       target: { value: "Airport Arrival" },
     });
@@ -1060,4 +1097,419 @@ describe("Book-a-Trip in Bookings & universal CRUD icons", () => {
       "Meet & greet at Bali airport",
     );
   }, 20000);
+
+  it("supports Service Fee, Gateway Fee, GST, TCS, and Discount in Quote and Booking modules", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // 1. Create Quote with Service Fee, GST (5%), Gateway Fee, TCS, and Discount
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
+    const quotePage = screen.getByRole("region", { name: "New Quote" });
+
+    fireEvent.change(within(quotePage).getByLabelText("Client Name"), {
+      target: { value: "Asiq Rahman" },
+    });
+    fireEvent.change(within(quotePage).getByLabelText("Destination"), {
+      target: { value: "Bali" },
+    });
+    fireEvent.change(within(quotePage).getByLabelText("Selling Price (₹)"), {
+      target: { value: "50000" },
+    });
+    fireEvent.change(within(quotePage).getByLabelText("Service / Agency Fee"), {
+      target: { value: "2000" },
+    });
+    fireEvent.change(within(quotePage).getByLabelText("Payment Gateway / Card Fee"), {
+      target: { value: "500" },
+    });
+    // Click 5% GST -> 5% of (50000 + 2000) = 2600
+    const taxButtons = within(quotePage).getAllByRole("button", { name: "5%" });
+    fireEvent.click(taxButtons[0]!);
+    expect(within(quotePage).getByLabelText("GST")).toHaveValue(2600);
+    fireEvent.change(within(quotePage).getByLabelText("TCS"), {
+      target: { value: "1000" },
+    });
+    fireEvent.change(within(quotePage).getByLabelText("Discount"), {
+      target: { value: "1100" },
+    });
+
+    // Final Quote Total = 50000 + 2000 + 500 + 2600 + 1000 - 1100 = 55000
+    expect(within(quotePage).getAllByText("₹55,000").length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(within(quotePage).getByRole("button", { name: /Send Quote/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByText("₹55,000").length).toBeGreaterThanOrEqual(1);
+
+    // 2. Book a Trip directly with Service Fee, GST, and Discount, then Edit Booking
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add Booking/i }));
+    const bookPage = screen.getByRole("region", { name: "Book a Trip" });
+
+    fireEvent.change(within(bookPage).getByLabelText("Customer name"), {
+      target: { value: "Nadia Kapoor" },
+    });
+    fireEvent.change(within(bookPage).getByLabelText("Phone"), {
+      target: { value: "+91 98111 22233" },
+    });
+    fireEvent.click(within(bookPage).getByRole("button", { name: /Next/i }));
+
+    fireEvent.change(within(bookPage).getByLabelText("Destination"), {
+      target: { value: "Dubai" },
+    });
+    fireEvent.change(within(bookPage).getByLabelText("Total trip price (₹)"), {
+      target: { value: "40000" },
+    });
+    fireEvent.change(within(bookPage).getByLabelText("Service / Agency Fee"), {
+      target: { value: "2000" },
+    });
+    fireEvent.change(within(bookPage).getByLabelText("GST"), {
+      target: { value: "2100" },
+    });
+    fireEvent.change(within(bookPage).getByLabelText("Discount"), {
+      target: { value: "600" },
+    });
+
+    // Total = 40000 + 2000 + 2100 - 600 = 43500
+    expect(within(bookPage).getAllByText("₹43,500").length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(within(bookPage).getByRole("button", { name: /Next/i }));
+    fireEvent.click(within(bookPage).getByRole("button", { name: /Confirm Booking/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Book a Trip" })).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByText("₹43,500").length).toBeGreaterThanOrEqual(1);
+  }, 20000);
+
+  it("expands and collapses listing rows when clicking anywhere on the row without hijacking nested controls", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // Bookings: clicking a non-button cell in the row expands and collapses; clicking Pay button does not toggle
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    expect(screen.queryByText("PY-1001")).not.toBeInTheDocument();
+    const bookingRow = screen.getByText("SH-1001").closest("tr")!;
+    fireEvent.click(within(bookingRow).getByText("SH-1001"));
+    expect(screen.getByText("PY-1001")).toBeInTheDocument();
+    fireEvent.click(within(bookingRow).getByRole("button", { name: /Pay/i }));
+    expect(screen.getByText("PY-1001")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByText("SH-1001"));
+    expect(screen.queryByText("PY-1001")).not.toBeInTheDocument();
+
+    // Leads List view: clicking checkbox does not expand; clicking lead name expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    expect(screen.queryByText("Honeymoon")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select lead Priya Nair" }));
+    expect(screen.queryByText("Honeymoon")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Priya Nair"));
+    expect(screen.getByText("Honeymoon")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Priya Nair"));
+    expect(screen.queryByText("Honeymoon")).not.toBeInTheDocument();
+
+    // Quotes: clicking row code expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    expect(screen.queryByText("Pool villa")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("QT-101"));
+    expect(screen.getByText("Pool villa")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("QT-101"));
+    expect(screen.queryByText("Pool villa")).not.toBeInTheDocument();
+
+    // Clients: clicking row text expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Clients" }));
+    expect(screen.queryByText("asiq@example.com · +91 98765 43210")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Asiq Rahman"));
+    expect(screen.getByText("asiq@example.com · +91 98765 43210")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Asiq Rahman"));
+    expect(screen.queryByText("asiq@example.com · +91 98765 43210")).not.toBeInTheDocument();
+
+    // Packages: clicking package row expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Packages" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    const baliTitle = screen.getByText("Bali Heritage Escape");
+    const baliRow = baliTitle.closest<HTMLElement>(".package-list-row")!;
+    expect(baliRow).not.toHaveClass("is-expanded-parent");
+    fireEvent.click(baliTitle);
+    expect(baliRow).toHaveClass("is-expanded-parent");
+    fireEvent.click(baliTitle);
+    expect(baliRow).not.toHaveClass("is-expanded-parent");
+
+    // Vendors: clicking vendor row expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Vendors" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    const vendorExpandBtn = screen.getAllByRole("button", { name: /^Expand vendor /i })[0]!;
+    const vendorRow = vendorExpandBtn.closest<HTMLElement>(".package-list-row")!;
+    fireEvent.click(within(vendorRow).getByText(vendorRow.querySelector(".quotes-code-pill")!.textContent!));
+    expect(vendorRow).toHaveClass("is-expanded-parent");
+
+    // Accounts (List view): clicking account row expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Accounts" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    const accountExpandBtn = screen.getAllByRole("button", { name: /^Expand account /i })[0]!;
+    const accountRow = accountExpandBtn.closest<HTMLElement>(".package-list-row")!;
+    fireEvent.click(within(accountRow).getByText(accountRow.querySelector(".quotes-code-pill")!.textContent!));
+    expect(accountRow).toHaveClass("is-expanded-parent");
+
+    // Reports: clicking report row expands and collapses
+    fireEvent.click(within(nav).getByRole("button", { name: "Reports" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    const reportExpandBtn = screen.getAllByRole("button", { name: /^Expand report /i })[0]!;
+    const reportRow = reportExpandBtn.closest<HTMLElement>(".package-list-row")!;
+    fireEvent.click(within(reportRow).getByText(reportRow.querySelector(".quotes-code-pill")!.textContent!));
+    expect(reportRow).toHaveClass("is-expanded-parent");
+  }, 25000);
+
+  it("supports standalone Transactions and Expenses modules with full CRUD and ledger sync", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // 1. Standalone Transactions module: add manual entry and verify filter/view
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Transactions" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Transactions summary")).toBeInTheDocument();
+    expect(screen.getByText("TX-102")).toBeInTheDocument();
+
+    // 2. Standalone Expenses module: create Pending expense, Mark Paid -> syncs to Transactions
+    fireEvent.click(within(nav).getByRole("button", { name: "Expenses" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Expenses" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Expenses summary")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Add Expense/i })[0]!);
+    const expensePage = screen.getByRole("region", { name: "Record Expense" });
+    expect(within(expensePage).getByLabelText("Expense preview")).toBeInTheDocument();
+    fireEvent.change(within(expensePage).getByLabelText("Expense title"), {
+      target: { value: "Office Broadband Bill" },
+    });
+    fireEvent.change(within(expensePage).getByLabelText("Amount (₹)"), {
+      target: { value: "2500" },
+    });
+    fireEvent.change(within(expensePage).getByLabelText("Status"), {
+      target: { value: "Pending" },
+    });
+    fireEvent.click(within(expensePage).getByRole("button", { name: /Record expense/i }));
+
+    expect(screen.getByText("Office Broadband Bill")).toBeInTheDocument();
+    expect(screen.getByText("Not in ledger")).toBeInTheDocument();
+
+    // Mark Paid -> auto-syncs to Transactions ledger
+    fireEvent.click(screen.getByRole("button", { name: /Mark Paid/i }));
+    expect(screen.queryByText("Not in ledger")).not.toBeInTheDocument();
+
+    // Verify synced transaction appears in Transactions module
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.getByText("Office Broadband Bill · Office & Operations")).toBeInTheDocument();
+
+    // Delete expense from Expenses module -> removes synced ledger entry
+    fireEvent.click(within(nav).getByRole("button", { name: "Expenses" }));
+    fireEvent.click(screen.getByRole("button", { name: "View expense Office Broadband Bill" }));
+    expect(within(screen.getByRole("region", { name: "Record Details" })).getByText("Office Broadband Bill")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Expenses" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete expense Office Broadband Bill" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+    expect(screen.queryByText("Office Broadband Bill")).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.queryByText("Office Broadband Bill · Office & Operations")).not.toBeInTheDocument();
+
+    // 3. Standalone Income module: create Pending income, Mark Received -> syncs to Transactions, View -> Delete
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Income" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Income summary")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Add Income/i })[0]!);
+    const incomePage = screen.getByRole("region", { name: "Record Income" });
+    expect(within(incomePage).getByLabelText("Income preview")).toBeInTheDocument();
+    fireEvent.change(within(incomePage).getByLabelText("Income title"), {
+      target: { value: "Bali DMC Commission" },
+    });
+    fireEvent.change(within(incomePage).getByLabelText("Amount (₹)"), {
+      target: { value: "12000" },
+    });
+    fireEvent.change(within(incomePage).getByLabelText("Status"), {
+      target: { value: "Pending" },
+    });
+    fireEvent.click(within(incomePage).getByRole("button", { name: /Record income/i }));
+
+    expect(screen.getByText("Bali DMC Commission")).toBeInTheDocument();
+    expect(screen.getByText("Not in ledger")).toBeInTheDocument();
+
+    // Mark Received -> auto-syncs to Transactions ledger
+    fireEvent.click(screen.getByRole("button", { name: /Mark Received/i }));
+    expect(screen.queryByText("Not in ledger")).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.getByText("Bali DMC Commission · Vendor Commission")).toBeInTheDocument();
+
+    // View & Delete income -> removes synced ledger entry
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    fireEvent.click(screen.getByRole("button", { name: "View income Bali DMC Commission" }));
+    expect(within(screen.getByRole("region", { name: "Record Details" })).getByText("Bali DMC Commission")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Income" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete income Bali DMC Commission" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+    expect(screen.queryByText("Bali DMC Commission")).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.queryByText("Bali DMC Commission · Vendor Commission")).not.toBeInTheDocument();
+  }, 25000);
+
+  it("records booking-linked income onto the booking module, updates paid and balance, and reverses on delete", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // SH-1001 starts at 65,000 total, 20,000 paid, 45,000 due
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    const initialRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(initialRow).not.toBeNull();
+    expect(within(initialRow!).getByText("₹20,000")).toBeInTheDocument();
+    expect(within(initialRow!).getByText("₹45,000 due")).toBeInTheDocument();
+
+    // Add partial income of 25,000 linked to SH-1001
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Add Income/i })[0]!);
+    const linkedIncomePage = screen.getByRole("region", { name: "Record Income" });
+    fireEvent.change(within(linkedIncomePage).getByLabelText(/Linked Booking/i), {
+      target: { value: "SH-1001" },
+    });
+    fireEvent.change(within(linkedIncomePage).getByLabelText("Income title"), {
+      target: { value: "Asiq 2nd Installment" },
+    });
+    fireEvent.change(within(linkedIncomePage).getByLabelText("Amount (₹)"), {
+      target: { value: "25000" },
+    });
+    fireEvent.click(within(linkedIncomePage).getByRole("button", { name: /Record income/i }));
+
+    // Booking shows Paid ₹45,000, Balance ₹20,000 due, and payment entry
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    const partialRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(partialRow).not.toBeNull();
+    expect(within(partialRow!).getByText("₹45,000")).toBeInTheDocument();
+    expect(within(partialRow!).getByText("₹20,000 due")).toBeInTheDocument();
+    expect(screen.getByText("Asiq 2nd Installment")).toBeInTheDocument();
+
+    // Edit income to full remaining 45,000 -> updates in-place (no duplicate!) and booking becomes Confirmed & Settled (₹65,000 paid)
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit income Asiq 2nd Installment" }));
+    const editIncomePage = screen.getByRole("region", { name: /Edit Income/i });
+    fireEvent.change(within(editIncomePage).getByLabelText("Amount (₹)"), {
+      target: { value: "45000" },
+    });
+    fireEvent.click(within(editIncomePage).getByRole("button", { name: /Save income/i }));
+    expect(screen.getAllByText("Asiq 2nd Installment")).toHaveLength(1);
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    const settledRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(settledRow).not.toBeNull();
+    expect(within(settledRow!).getAllByText("₹65,000")).toHaveLength(2);
+    expect(within(settledRow!).getByText("Settled")).toBeInTheDocument();
+    expect(within(settledRow!).getByText("Confirmed")).toBeInTheDocument();
+    expect(screen.getByText("Paid ₹65,000 · Balance ₹0")).toBeInTheDocument();
+    expect(screen.getAllByText("Asiq 2nd Installment")).toHaveLength(1);
+
+    // Editing the linked payment from Bookings module opens the Edit Income form
+    const paymentRowItem = screen.getByText("Asiq 2nd Installment").closest(".booking-payment-item") as HTMLElement | null;
+    expect(paymentRowItem).not.toBeNull();
+    const editPaymentBtn = within(paymentRowItem!).getByRole("button", { name: /Edit payment/i });
+    fireEvent.click(editPaymentBtn);
+    const editIncomeFromBooking = screen.getByRole("region", { name: /Edit Income/i });
+    expect(within(editIncomeFromBooking).getByLabelText("Income title")).toHaveValue("Asiq 2nd Installment");
+    fireEvent.change(within(editIncomeFromBooking).getByLabelText("Amount (₹)"), {
+      target: { value: "30000" },
+    });
+    fireEvent.click(within(editIncomeFromBooking).getByRole("button", { name: /Save income/i }));
+
+    // Booking reflects ₹50,000 paid and ₹15,000 due
+    const editedFromBookingRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(editedFromBookingRow).not.toBeNull();
+    expect(within(editedFromBookingRow!).getByText("₹50,000")).toBeInTheDocument();
+    expect(within(editedFromBookingRow!).getByText("₹15,000 due")).toBeInTheDocument();
+
+    // Deleting the linked payment from Bookings module deletes from Booking, Income, and Transactions
+    const updatedPaymentItem = screen.getByText("Asiq 2nd Installment").closest(".booking-payment-item") as HTMLElement | null;
+    expect(updatedPaymentItem).not.toBeNull();
+    fireEvent.click(within(updatedPaymentItem!).getByRole("button", { name: /Delete payment/i }));
+
+    const afterBookingPayDeleteRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(afterBookingPayDeleteRow).not.toBeNull();
+    expect(within(afterBookingPayDeleteRow!).getByText("₹20,000")).toBeInTheDocument();
+    expect(within(afterBookingPayDeleteRow!).getByText("₹45,000 due")).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    expect(screen.queryByText("Asiq 2nd Installment")).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.queryByText(/Asiq 2nd Installment/)).not.toBeInTheDocument();
+
+    // Add another booking-linked income and delete it from Income module -> deletes from Income, Transactions, and Booking
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Add Income/i })[0]!);
+    const secondIncomePage = screen.getByRole("region", { name: "Record Income" });
+    fireEvent.change(within(secondIncomePage).getByLabelText(/Linked Booking/i), {
+      target: { value: "SH-1001" },
+    });
+    fireEvent.change(within(secondIncomePage).getByLabelText("Income title"), {
+      target: { value: "Asiq 3rd Installment" },
+    });
+    fireEvent.change(within(secondIncomePage).getByLabelText("Amount (₹)"), {
+      target: { value: "10000" },
+    });
+    fireEvent.click(within(secondIncomePage).getByRole("button", { name: /Record income/i }));
+
+    // Most recent transaction appears at the very top of Transactions module
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    const txnRows = document.querySelectorAll(".package-list .package-list-row");
+    expect(txnRows.length).toBeGreaterThan(0);
+    expect(txnRows[0]?.textContent).toContain("Asiq 3rd Installment");
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete income Asiq 3rd Installment" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
+    expect(screen.queryByText("Asiq 3rd Installment")).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Transactions" }));
+    expect(screen.queryByText(/Asiq 3rd Installment/)).not.toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    const revertedRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(revertedRow).not.toBeNull();
+    expect(within(revertedRow!).getByText("₹20,000")).toBeInTheDocument();
+    expect(within(revertedRow!).getByText("₹45,000 due")).toBeInTheDocument();
+    expect(within(revertedRow!).getByText("Partially paid")).toBeInTheDocument();
+    expect(screen.queryByText("Asiq 3rd Installment")).not.toBeInTheDocument();
+
+    // Clicking Pay in Bookings module opens the Record Income form pre-filled for SH-1001
+    fireEvent.click(within(revertedRow!).getByRole("button", { name: /Pay/i }));
+    const bookingPayIncomePage = screen.getByRole("region", { name: "Record Income" });
+    expect(within(bookingPayIncomePage).getByLabelText(/Linked Booking/i)).toHaveValue("SH-1001");
+    expect(within(bookingPayIncomePage).getByLabelText("Amount (₹)")).toHaveValue(45000);
+    fireEvent.click(within(bookingPayIncomePage).getByRole("button", { name: /Record income/i }));
+
+    const settledViaPayRow = screen.getByText("Asiq Rahman").closest("tr");
+    expect(settledViaPayRow).not.toBeNull();
+    expect(within(settledViaPayRow!).getByText("Settled")).toBeInTheDocument();
+    expect(within(settledViaPayRow!).getByText("Confirmed")).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Income" }));
+    expect(screen.getByText("Booking payment · SH-1001")).toBeInTheDocument();
+  }, 30000);
 });

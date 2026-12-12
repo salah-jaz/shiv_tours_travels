@@ -5,6 +5,7 @@ import type {
   BookingStatus,
   Customer,
   GroupTrip,
+  Income,
   Lead,
   LeadStatus,
   Payment,
@@ -20,7 +21,15 @@ import {
   findMatchingCustomer,
   mergeCustomerMembers,
 } from "@/lib/customer-documents";
-import { syncAccountBalances, upsertAccountTransaction } from "@/lib/travel-finance";
+import {
+  buildIncomeTransactionNote,
+  deleteIncomeWithLedger,
+  findIncomeLinkedTransaction,
+  formatCurrency,
+  syncAccountBalances,
+  syncIncomeWithLedger,
+  upsertAccountTransaction,
+} from "@/lib/travel-finance";
 
 export function deriveBookingStatus(amount: number, paid: number, closed = false): BookingStatus {
   if (closed) return "Closed";
@@ -276,6 +285,11 @@ export function saveBookingPaymentLedger(params: {
     method: PaymentMethod;
     note: string;
     paidAt: string;
+    incomeId?: string | undefined;
+    category?: string | undefined;
+    transactionId?: string | undefined;
+    transactionNote?: string | undefined;
+    updatePaidAtOnEdit?: boolean | undefined;
   };
   createIds?: () => { paymentId: string; transactionId: string };
 }): {
@@ -307,7 +321,9 @@ export function saveBookingPaymentLedger(params: {
 
   const existingTxn = existingPayment
     ? findPaymentLinkedTransaction(accountTransactions, existingPayment)
-    : undefined;
+    : input.transactionId
+      ? accountTransactions.find((transaction) => transaction.id === input.transactionId)
+      : undefined;
 
   const ids = params.createIds?.() ?? {
     paymentId: nextScopedId(
@@ -323,9 +339,18 @@ export function saveBookingPaymentLedger(params: {
 
   const paymentId = existingPayment?.id ?? ids.paymentId;
   const transactionId =
-    existingTxn?.id ?? existingPayment?.transactionId ?? `TX-${paymentId}`;
+    existingTxn?.id ?? existingPayment?.transactionId ?? input.transactionId ?? `TX-${paymentId}`;
   const cleanNote = input.note.trim() || "Client installment";
-  const paidAt = existingPayment?.paidAt || input.paidAt;
+  const paidAt = input.updatePaidAtOnEdit
+    ? input.paidAt
+    : existingPayment?.paidAt || input.paidAt;
+  const linkedIncomeId = input.incomeId ?? existingPayment?.incomeId ?? existingTxn?.incomeId;
+  const linkedCategory = input.category ?? existingTxn?.category;
+  const transactionNote =
+    input.transactionNote?.trim() || buildBookingPaymentTransactionNote(booking, cleanNote);
+  const transactionCreatedAt = input.updatePaidAtOnEdit
+    ? input.paidAt
+    : existingTxn?.createdAt ?? paidAt;
 
   const nextPayment: Payment = {
     id: paymentId,
@@ -336,6 +361,7 @@ export function saveBookingPaymentLedger(params: {
     note: cleanNote,
     accountId: input.accountId,
     transactionId,
+    ...(linkedIncomeId ? { incomeId: linkedIncomeId } : {}),
   };
 
   const nextTransaction: AccountTransaction = {
@@ -343,10 +369,12 @@ export function saveBookingPaymentLedger(params: {
     accountId: input.accountId,
     direction: "in",
     amount: applied,
-    note: buildBookingPaymentTransactionNote(booking, cleanNote),
+    note: transactionNote,
     kind: "entry",
-    createdAt: existingTxn?.createdAt ?? paidAt,
+    createdAt: transactionCreatedAt,
     paymentId,
+    ...(linkedIncomeId ? { incomeId: linkedIncomeId } : {}),
+    ...(linkedCategory ? { category: linkedCategory } : {}),
   };
 
   const nextPayments = existingPayment
@@ -747,5 +775,346 @@ export function getQuoteTypeMeta(
   return {
     kind: "custom",
     label: "Custom Trip",
+  };
+}
+
+export function findPaymentForIncome(
+  income: Pick<Income, "id" | "paymentId" | "transactionId">,
+  payments: Payment[],
+  accountTransactions: AccountTransaction[] = [],
+): Payment | undefined {
+  const txnPaymentIds = new Set(
+    accountTransactions
+      .filter(
+        (txn) =>
+          Boolean(txn.paymentId) &&
+          (txn.incomeId === income.id ||
+            (income.transactionId && txn.id === income.transactionId) ||
+            txn.id === `TX-${income.id}`),
+      )
+      .map((txn) => txn.paymentId!),
+  );
+
+  return payments.find(
+    (payment) =>
+      payment.incomeId === income.id ||
+      (income.paymentId && payment.id === income.paymentId) ||
+      txnPaymentIds.has(payment.id) ||
+      (income.transactionId && payment.transactionId === income.transactionId) ||
+      payment.transactionId === `TX-${income.id}`,
+  );
+}
+
+export function findIncomeForPayment(
+  payment: Pick<Payment, "id" | "incomeId" | "transactionId">,
+  incomes: Income[],
+  accountTransactions: AccountTransaction[] = [],
+): Income | undefined {
+  const txnIncomeIds = new Set(
+    accountTransactions
+      .filter(
+        (txn) =>
+          Boolean(txn.incomeId) &&
+          (txn.paymentId === payment.id ||
+            (payment.transactionId && txn.id === payment.transactionId) ||
+            txn.id === `TX-${payment.id}`),
+      )
+      .map((txn) => txn.incomeId!),
+  );
+
+  return incomes.find(
+    (income) =>
+      (payment.incomeId && income.id === payment.incomeId) ||
+      income.paymentId === payment.id ||
+      txnIncomeIds.has(income.id) ||
+      (payment.transactionId && income.transactionId === payment.transactionId) ||
+      (payment.transactionId && payment.transactionId === `TX-${income.id}`),
+  );
+}
+
+/**
+ * Synchronizes an Income record with both the cash/bank account ledger and,
+ * when linked to a Booking and Received, the booking's Payment list, paid total,
+ * balance due, status, and customer spent.
+ */
+export function syncIncomeAndBookingLedger(params: {
+  income: Income;
+  previousIncome?: Income | null | undefined;
+  incomes: Income[];
+  bookings: Booking[];
+  payments: Payment[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+  customers: Customer[];
+  createIds?: () => { paymentId?: string; transactionId?: string };
+}): {
+  income: Income;
+  incomes: Income[];
+  bookings: Booking[];
+  payments: Payment[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+  customers: Customer[];
+  affectedBookingIds: string[];
+  error?: string;
+} {
+  const { income, incomes, bookings, payments, accounts, accountTransactions, customers } = params;
+  const previousIncome =
+    params.previousIncome ?? incomes.find((item) => item.id === income.id) ?? null;
+
+  const oldLinkedPayment =
+    findPaymentForIncome(income, payments, accountTransactions) ??
+    (previousIncome ? findPaymentForIncome(previousIncome, payments, accountTransactions) : undefined);
+
+  const targetBooking = income.bookingId
+    ? bookings.find((booking) => booking.id === income.bookingId)
+    : undefined;
+  const validAccount =
+    income.accountId && accounts.some((account) => account.id === income.accountId)
+      ? income.accountId
+      : undefined;
+  const shouldRecordBookingPayment = Boolean(
+    targetBooking && income.status === "Received" && validAccount && income.amount > 0,
+  );
+
+  const reusablePaymentId =
+    oldLinkedPayment && targetBooking && oldLinkedPayment.bookingId === targetBooking.id
+      ? oldLinkedPayment.id
+      : undefined;
+
+  if (targetBooking && income.status === "Received") {
+    const maxAllowed = maxEditablePaymentAmount(targetBooking, payments, reusablePaymentId);
+    if (maxAllowed <= 0) {
+      return {
+        income,
+        incomes,
+        bookings,
+        payments,
+        accounts,
+        accountTransactions,
+        customers,
+        affectedBookingIds: [],
+        error: `Booking ${targetBooking.id} is already fully paid`,
+      };
+    }
+    if (income.amount > maxAllowed) {
+      return {
+        income,
+        incomes,
+        bookings,
+        payments,
+        accounts,
+        accountTransactions,
+        customers,
+        affectedBookingIds: [],
+        error: `Amount exceeds ${targetBooking.id} balance due (${formatCurrency(maxAllowed)})`,
+      };
+    }
+  }
+
+  let workingBookings = bookings;
+  let workingPayments = payments;
+  let workingAccounts = accounts;
+  let workingTransactions = accountTransactions;
+  let workingCustomers = customers;
+  const affectedBookingIds: string[] = [];
+
+  if (oldLinkedPayment && (!shouldRecordBookingPayment || oldLinkedPayment.bookingId !== targetBooking?.id)) {
+    const oldBooking = workingBookings.find(
+      (booking) => booking.id === oldLinkedPayment.bookingId,
+    );
+    if (oldBooking) {
+      const reversed = deleteBookingPaymentLedger({
+        booking: oldBooking,
+        paymentId: oldLinkedPayment.id,
+        payments: workingPayments,
+        accounts: workingAccounts,
+        accountTransactions: workingTransactions,
+        customers: workingCustomers,
+      });
+      workingPayments = reversed.payments;
+      workingAccounts = reversed.accounts;
+      workingTransactions = reversed.accountTransactions;
+      workingCustomers = reversed.customers;
+      workingBookings = workingBookings.map((booking) =>
+        booking.id === oldBooking.id ? { ...booking, ...reversed.bookingUpdate } : booking,
+      );
+      affectedBookingIds.push(oldBooking.id);
+    } else {
+      workingPayments = workingPayments.filter((payment) => payment.id !== oldLinkedPayment.id);
+    }
+  }
+
+  if (shouldRecordBookingPayment && targetBooking && validAccount) {
+    const bookingForPayment =
+      workingBookings.find((booking) => booking.id === targetBooking.id) ?? targetBooking;
+    const existingIncomeTxn = findIncomeLinkedTransaction(workingTransactions, income);
+    const cleanTitle = income.title.trim() || income.category;
+    const cleanNotes = income.notes?.trim() ?? "";
+    const paymentNote =
+      cleanNotes && cleanNotes !== cleanTitle ? `${cleanTitle} · ${cleanNotes}` : cleanTitle;
+    const fallbackTxnId = existingIncomeTxn?.id ?? income.transactionId ?? `TX-${income.id}`;
+
+    const ledger = saveBookingPaymentLedger({
+      booking: bookingForPayment,
+      payments: workingPayments,
+      accounts: workingAccounts,
+      accountTransactions: workingTransactions,
+      customers: workingCustomers,
+      input: {
+        ...(reusablePaymentId ? { paymentId: reusablePaymentId } : {}),
+        amount: income.amount,
+        accountId: validAccount,
+        method: income.paymentMethod,
+        note: paymentNote,
+        paidAt: income.date || income.createdAt,
+        incomeId: income.id,
+        category: income.category,
+        transactionId: params.createIds?.().transactionId ?? fallbackTxnId,
+        transactionNote: buildIncomeTransactionNote(income),
+        updatePaidAtOnEdit: true,
+      },
+      createIds: () => ({
+        paymentId:
+          params.createIds?.().paymentId ??
+          nextScopedId(
+            "PY",
+            workingPayments.map((item) => item.id),
+          ),
+        transactionId: params.createIds?.().transactionId ?? fallbackTxnId,
+      }),
+    });
+
+    workingPayments = ledger.payments;
+    workingAccounts = ledger.accounts;
+    workingTransactions = ledger.accountTransactions;
+    workingCustomers = ledger.customers;
+    workingBookings = workingBookings.map((booking) =>
+      booking.id === bookingForPayment.id ? { ...booking, ...ledger.bookingUpdate } : booking,
+    );
+    if (!affectedBookingIds.includes(bookingForPayment.id)) {
+      affectedBookingIds.push(bookingForPayment.id);
+    }
+
+    const nextIncome: Income = {
+      ...income,
+      accountId: validAccount,
+      transactionId: ledger.transaction.id,
+      paymentId: ledger.payment.id,
+    };
+    const exists = incomes.some((item) => item.id === nextIncome.id);
+    const nextIncomes = exists
+      ? incomes.map((item) => (item.id === nextIncome.id ? nextIncome : item))
+      : [nextIncome, ...incomes];
+
+    return {
+      income: nextIncome,
+      incomes: nextIncomes,
+      bookings: workingBookings,
+      payments: workingPayments,
+      accounts: workingAccounts,
+      accountTransactions: workingTransactions,
+      customers: workingCustomers,
+      affectedBookingIds,
+    };
+  }
+
+  const { paymentId: _removedPaymentId, ...incomeWithoutPayment } = income;
+  const ledgerSynced = syncIncomeWithLedger({
+    income: incomeWithoutPayment,
+    incomes,
+    accounts: workingAccounts,
+    accountTransactions: workingTransactions,
+  });
+
+  return {
+    income: ledgerSynced.income,
+    incomes: ledgerSynced.incomes,
+    bookings: workingBookings,
+    payments: workingPayments,
+    accounts: ledgerSynced.accounts,
+    accountTransactions: ledgerSynced.accountTransactions,
+    customers: workingCustomers,
+    affectedBookingIds,
+  };
+}
+
+/**
+ * Deletes an Income record and reverses any linked Booking Payment, Booking paid/status,
+ * customer spent, AccountTransaction, and account balance.
+ */
+export function deleteIncomeAndBookingLedger(params: {
+  incomeId: string;
+  incomes: Income[];
+  bookings: Booking[];
+  payments: Payment[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+  customers: Customer[];
+}): {
+  incomes: Income[];
+  bookings: Booking[];
+  payments: Payment[];
+  accounts: Account[];
+  accountTransactions: AccountTransaction[];
+  customers: Customer[];
+  affectedBookingIds: string[];
+} {
+  const { incomeId, incomes, bookings, payments, accounts, accountTransactions, customers } = params;
+  const targetIncome = incomes.find((item) => item.id === incomeId);
+  const linkedPayment = findPaymentForIncome(
+    targetIncome ?? { id: incomeId },
+    payments,
+    accountTransactions,
+  );
+
+  let workingBookings = bookings;
+  let workingPayments = payments;
+  let workingAccounts = accounts;
+  let workingTransactions = accountTransactions;
+  let workingCustomers = customers;
+  const affectedBookingIds: string[] = [];
+
+  if (linkedPayment) {
+    const linkedBooking = workingBookings.find(
+      (booking) => booking.id === linkedPayment.bookingId,
+    );
+    if (linkedBooking) {
+      const reversed = deleteBookingPaymentLedger({
+        booking: linkedBooking,
+        paymentId: linkedPayment.id,
+        payments: workingPayments,
+        accounts: workingAccounts,
+        accountTransactions: workingTransactions,
+        customers: workingCustomers,
+      });
+      workingPayments = reversed.payments;
+      workingAccounts = reversed.accounts;
+      workingTransactions = reversed.accountTransactions;
+      workingCustomers = reversed.customers;
+      workingBookings = workingBookings.map((booking) =>
+        booking.id === linkedBooking.id ? { ...booking, ...reversed.bookingUpdate } : booking,
+      );
+      affectedBookingIds.push(linkedBooking.id);
+    } else {
+      workingPayments = workingPayments.filter((payment) => payment.id !== linkedPayment.id);
+    }
+  }
+
+  const deletedIncome = deleteIncomeWithLedger({
+    incomeId,
+    incomes,
+    accounts: workingAccounts,
+    accountTransactions: workingTransactions,
+  });
+
+  return {
+    incomes: deletedIncome.incomes,
+    bookings: workingBookings,
+    payments: workingPayments,
+    accounts: deletedIncome.accounts,
+    accountTransactions: deletedIncome.accountTransactions,
+    customers: workingCustomers,
+    affectedBookingIds,
   };
 }

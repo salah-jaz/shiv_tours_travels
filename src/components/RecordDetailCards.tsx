@@ -30,7 +30,7 @@ import type {
   Quote,
   TravelPackage,
 } from "@/lib/travel-data";
-import { formatCurrency } from "@/lib/travel-finance";
+import { formatCurrency, PACKAGE_CHARGE_FIELDS } from "@/lib/travel-finance";
 import { formatVendorCurrency } from "@/lib/vendor-pricing";
 
 type LeadDetailCardProps = {
@@ -80,7 +80,7 @@ export function LeadDetailCard({
             <div className="record-hero-copy">
               <div className="record-hero-title-row">
                 <h3>
-                  {lead.destination}
+                  {lead.destination.trim() || "Destination TBD"}
                   {lead.nights ? ` · ${lead.nights}N` : ""}
                 </h3>
                 <span className="booking-code">{lead.id}</span>
@@ -502,6 +502,26 @@ export function BookingDetailCard({
                   </div>
                 );
               })()}
+            {(() => {
+              const activeCharges = booking.charges ?? linkedQuote?.charges;
+              const chargeRows = activeCharges
+                ? PACKAGE_CHARGE_FIELDS.filter((field) => (activeCharges[field.key] ?? 0) > 0)
+                : [];
+              if (chargeRows.length === 0 || !activeCharges) return null;
+              return (
+                <div className="record-linked-item">
+                  <span className="price-caption">Charges, Taxes &amp; Discount</span>
+                  <strong>
+                    {chargeRows
+                      .map((field) => {
+                        const val = activeCharges[field.key] ?? 0;
+                        return `${field.label}: ${field.key === "discount" ? `−${formatCurrency(val)}` : formatCurrency(val)}`;
+                      })
+                      .join(" · ")}
+                  </strong>
+                </div>
+              );
+            })()}
           </div>
         </section>
 

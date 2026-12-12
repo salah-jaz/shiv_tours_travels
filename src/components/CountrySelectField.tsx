@@ -4,6 +4,9 @@ import { VENDOR_COUNTRY_SUGGESTIONS } from "../lib/vendor-pricing";
 
 interface CountrySelectFieldProps {
   label?: string;
+  hideLabel?: boolean;
+  ariaLabel?: string;
+  className?: string;
   value: string;
   onChangeValue: (nextCountry: string) => void;
   countries?: readonly string[];
@@ -14,6 +17,9 @@ interface CountrySelectFieldProps {
 
 export function CountrySelectField({
   label = "Country",
+  hideLabel = false,
+  ariaLabel,
+  className,
   value,
   onChangeValue,
   countries = VENDOR_COUNTRY_SUGGESTIONS,
@@ -120,8 +126,11 @@ export function CountrySelectField({
   };
 
   return (
-    <div className="field-label client-picker-field" ref={containerRef}>
-      <label htmlFor={inputId}>{label}</label>
+    <div
+      className={`${hideLabel ? "" : "field-label "}client-picker-field${className ? ` ${className}` : ""}`}
+      ref={containerRef}
+    >
+      {!hideLabel && <label htmlFor={inputId}>{label}</label>}
       <div className="client-picker-input-wrap">
         <input
           id={inputId}
@@ -132,6 +141,7 @@ export function CountrySelectField({
           placeholder={placeholder}
           autoComplete="off"
           role="combobox"
+          aria-label={ariaLabel ?? label}
           aria-expanded={isOpen}
           aria-controls={listboxId}
           aria-autocomplete="list"

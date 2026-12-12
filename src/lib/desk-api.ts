@@ -5,13 +5,16 @@ import maldivesImage from "@/assets/maldives-travel.webp";
 import singaporeImage from "@/assets/singapore-travel.webp";
 import swissImage from "@/assets/swiss-travel.webp";
 import thailandImage from "@/assets/thailand-travel.webp";
+import type { DeskAuthSession, DeskUser } from "@/lib/auth-users";
 import type { DeskModuleSlug } from "@/lib/desk-modules";
 import type {
   Account,
   AccountTransaction,
   Booking,
   Customer,
+  Expense,
   GroupTrip,
+  Income,
   Lead,
   Payment,
   Quote,
@@ -34,6 +37,8 @@ export type DeskSnapshot = {
   accounts: Account[];
   accountTransactions: AccountTransaction[];
   groupTrips?: GroupTrip[];
+  expenses?: Expense[];
+  incomes?: Income[];
 };
 
 export type DeskApiPayload = Omit<DeskSnapshot, "packages"> & {
@@ -100,6 +105,8 @@ export function toDeskSnapshot(payload: DeskApiPayload): DeskSnapshot {
     accounts: payload.accounts ?? [],
     accountTransactions: payload.accountTransactions ?? [],
     groupTrips: payload.groupTrips ?? [],
+    expenses: payload.expenses ?? [],
+    incomes: payload.incomes ?? [],
   };
 }
 
@@ -118,6 +125,8 @@ export function toDeskApiPayload(snapshot: DeskSnapshot): DeskApiPayload {
     accounts: snapshot.accounts,
     accountTransactions: snapshot.accountTransactions,
     groupTrips: snapshot.groupTrips ?? [],
+    expenses: snapshot.expenses ?? [],
+    incomes: snapshot.incomes ?? [],
   };
 }
 
@@ -234,4 +243,99 @@ export async function uploadMemberDocumentFile(file: File): Promise<UploadedDocu
     mimeType: file.type || "application/octet-stream",
     fileUrl: dataUrl,
   };
+}
+
+export type AuthStatePayload = {
+  users: DeskUser[];
+  session: DeskAuthSession | null;
+};
+
+export async function fetchAuthState(signal?: AbortSignal): Promise<AuthStatePayload> {
+  const response = await fetch(`${API_BASE_URL}/auth/session`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to load user session (${response.status})`);
+  }
+
+  return (await response.json()) as AuthStatePayload;
+}
+
+export async function loginDeskAccount(
+  identifier: string,
+  password: string,
+): Promise<
+  | { ok: true; user: DeskUser; session: DeskAuthSession }
+  | { ok: false; error: string }
+> {
+  const response = await fetch(`${API_BASE_URL}/auth/login`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ identifier, password }),
+  });
+
+  const data = (await response.json().catch(() => null)) as
+    | { ok?: boolean; user?: DeskUser; session?: DeskAuthSession; error?: string }
+    | null;
+
+  if (!response.ok || !data?.ok || !data.user || !data.session) {
+    return {
+      ok: false,
+      error: data?.error ?? `Sign in failed (${response.status})`,
+    };
+  }
+
+  return { ok: true, user: data.user, session: data.session };
+}
+
+export async function saveAuthSessionRemote(
+  session: DeskAuthSession | null,
+): Promise<DeskAuthSession | null> {
+  if (!session) {
+    await fetch(`${API_BASE_URL}/auth/logout`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    return null;
+  }
+
+  const response = await fetch(`${API_BASE_URL}/auth/session`, {
+    method: "PUT",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(session),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to save session (${response.status})`);
+  }
+
+  const data = (await response.json()) as { session?: DeskAuthSession | null };
+  return data.session ?? session;
+}
+
+export async function saveDeskUsersRemote(users: DeskUser[]): Promise<DeskUser[]> {
+  const response = await fetch(`${API_BASE_URL}/auth/users`, {
+    method: "PUT",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ users }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to save users (${response.status})`);
+  }
+
+  const data = (await response.json()) as { users?: DeskUser[] };
+  return data.users ?? users;
 }

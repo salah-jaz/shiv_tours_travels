@@ -532,9 +532,17 @@ describe("Customer Journey Workflow Bar on Edit pages", () => {
     expect(within(editBookingPage).getByLabelText("Destination")).toHaveValue("Bali");
     fireEvent.click(within(editBookingPage).getByRole("button", { name: /Back to Bookings/i }));
 
-    // 3. Trip Builder Edit -> shows workflow bar for the trip's customer
-    fireEvent.click(within(nav).getByRole("button", { name: "Trip Builder" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit trip Bali Honeymoon Villa" }));
+    // 3. Quotes -> Edit hides Open in Trip Builder; Trip Builder Edit (via Leads -> List -> Advanced) shows workflow bar for the trip's customer
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit quote QT-101" }));
+    expect(screen.queryByRole("button", { name: /Open in Trip Builder/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Custom Trip Builder/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to Quotes/i }));
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand lead Priya Nair" }));
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
     const tripBuilderEditPage = screen.getByRole("region", { name: /Edit Trip · QT-101/i });
     expect(
       within(tripBuilderEditPage).getByRole("region", {
@@ -949,5 +957,45 @@ describe("Customer Journey Workflow Bar on Edit pages", () => {
     expect(within(multiLeadPage).getByText(/Lead #2 of 2/i)).toBeInTheDocument();
     expect(within(multiLeadPage).getByRole("button", { name: /Lead #1 · LD-501/i })).toBeInTheDocument();
     expect(within(multiLeadPage).getByRole("button", { name: /Lead #2 · LD-502/i })).toBeInTheDocument();
+  }, 20000);
+
+  it("syncs linked lead amount when editing quote amount in Quote module and from Edit Lead Quote tab", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit quote QT-101" }));
+
+    const quotePage = screen.getByRole("region", { name: /Edit Quote · QT-101/i });
+    const sellInput = within(quotePage).getByLabelText(/Selling Price/i);
+    fireEvent.change(sellInput, { target: { value: "175000" } });
+    fireEvent.click(within(quotePage).getByRole("button", { name: /Save Quote/i }));
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    expect(screen.getAllByText(/₹1,75,000/).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Priya Nair" }));
+    const editLeadPage = screen.getByRole("region", { name: /Edit Lead · Priya Nair/i });
+    expect(within(editLeadPage).getByLabelText(/Budget \(₹\)/i)).toHaveValue(175000);
+
+    // Edit quote from inside Edit Lead -> Quote tab and verify returning to Edit Lead shows the newly updated budget
+    const workflow = within(editLeadPage).getByRole("region", {
+      name: "Customer workflow for Priya Nair",
+    });
+    fireEvent.click(within(workflow).getByRole("button", { name: /Quote/i }));
+    const quoteCard = within(editLeadPage).getByRole("article", { name: "Quote QT-101" });
+    fireEvent.click(within(quoteCard).getAllByRole("button", { name: /Edit/i })[0]!);
+
+    const nestedQuotePage = screen.getByRole("region", { name: /Edit Quote · QT-101/i });
+    fireEvent.change(within(nestedQuotePage).getByLabelText(/Selling Price/i), {
+      target: { value: "192500" },
+    });
+    fireEvent.click(within(nestedQuotePage).getByRole("button", { name: /Save Quote/i }));
+
+    const restoredEditLead = screen.getByRole("region", { name: /Edit Lead · Priya Nair/i });
+    expect(within(restoredEditLead).getByText("₹1,92,500")).toBeInTheDocument();
   }, 20000);
 });

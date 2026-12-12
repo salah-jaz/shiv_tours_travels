@@ -10,22 +10,32 @@ import {
   Trash2,
   Wallet,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { DayByDayItinerarySection } from "@/components/DayByDayItinerarySection";
+import {
+  createEmptyPackageVendorDraft,
+  PackageVendorDetailsSection,
+  packageVendorDraftToSelection,
+  vendorSelectionToPackageDraft,
+  type PackageVendorDraft,
+} from "@/components/PackageVendorDetailsSection";
 import { Button } from "@/components/ui/button";
+import { packageImageFromKey } from "@/lib/desk-api";
+import { normalizePackagePoints } from "@/lib/lead-utils";
 import type {
   PackageChargeKey,
   PackageExpenseKey,
   PackagePricingBasis,
   TravelPackage,
+  Vendor,
 } from "@/lib/travel-data";
 import {
   calculatePackageCostSummary,
   formatCurrency,
-  PACKAGE_CHARGE_FIELDS,
   PACKAGE_EXPENSE_FIELDS,
 } from "@/lib/travel-finance";
+import { convertCurrencyToInr, getExchangeRateToInr } from "@/lib/vendor-pricing";
 import type { ItineraryDay } from "@/lib/travel-itinerary";
 
 export type PackageCustomExpenseDraft = {
@@ -42,15 +52,16 @@ export type PackageFormState = {
   hotelCategory: string;
   mealPlan: string;
   pricingBasis: PackagePricingBasis;
-  minPax: string;
   days: string;
   nights: string;
   status: "Published" | "Draft";
   price: string;
   autoPrice: boolean;
+  handlingMode: "vendor" | "direct";
   expenses: Record<PackageExpenseKey, string>;
   charges: Record<PackageChargeKey, string>;
   customExpenses: PackageCustomExpenseDraft[];
+  vendorDetails: PackageVendorDraft;
   inclusions: string;
   exclusions: string;
   notes: string;
@@ -85,7 +96,22 @@ const MEAL_PLANS = [
   "AI (All Inclusive)",
 ] as const;
 
-const PRICING_BASES: PackagePricingBasis[] = ["Per Person", "Per Couple", "Per Group"];
+const PRICING_BASES: PackagePricingBasis[] = ["Per Person", "Per Couple", "Family"];
+
+export function getDefaultPaxForPricingBasis(basis: PackagePricingBasis): {
+  adults: string;
+  children: string;
+} {
+  if (basis === "Per Couple") return { adults: "2", children: "0" };
+  if (basis === "Family") return { adults: "2", children: "1" };
+  return { adults: "1", children: "0" };
+}
+
+function normalizePricingBasis(basis?: string): PackagePricingBasis {
+  if (basis === "Per Couple") return "Per Couple";
+  if (basis === "Family" || basis === "Per Group") return "Family";
+  return "Per Person";
+}
 
 const CORE_EXPENSE_KEYS = new Set<PackageExpenseKey>([
   "flights",
@@ -144,15 +170,16 @@ export function createEmptyPackageForm(): PackageFormState {
     hotelCategory: "4-Star",
     mealPlan: "CP (Breakfast)",
     pricingBasis: "Per Person",
-    minPax: "2",
     days: "",
     nights: "",
     status: "Draft",
     price: "",
     autoPrice: true,
+    handlingMode: "vendor",
     expenses: emptyExpenseInputs(),
     charges: emptyChargeInputs(),
     customExpenses: [],
+    vendorDetails: createEmptyPackageVendorDraft(),
     inclusions: "",
     exclusions: "",
     notes: "",
@@ -171,9 +198,21 @@ export function packageToFormState(pkg: TravelPackage): PackageFormState {
   }
 
   const charges = emptyChargeInputs();
-  for (const field of PACKAGE_CHARGE_FIELDS) {
-    charges[field.key] = amountToInput(pkg.charges?.[field.key]);
-  }
+  const baseSummary = calculatePackageCostSummary({
+    expenses: pkg.expenses,
+    customExpenses: pkg.customExpenses,
+    charges: pkg.charges,
+    vendorSelection: pkg.vendorSelection,
+  });
+  const matchesSuggested =
+    pkg.price === 0 || Math.abs(pkg.price - baseSummary.suggestedPrice) <= 1;
+
+  const resolvedBasis = normalizePricingBasis(pkg.pricingBasis);
+  const basePax = getDefaultPaxForPricingBasis(resolvedBasis);
+  const rawVendorDetails = vendorSelectionToPackageDraft(pkg.vendorSelection, pkg.country);
+  const vendorDetails = pkg.vendorSelection?.vendorId
+    ? rawVendorDetails
+    : { ...rawVendorDetails, ...basePax };
 
   return {
     title: pkg.title,
@@ -182,13 +221,13 @@ export function packageToFormState(pkg: TravelPackage): PackageFormState {
     departureCity: pkg.departureCity ?? "",
     hotelCategory: pkg.hotelCategory ?? "4-Star",
     mealPlan: pkg.mealPlan ?? "CP (Breakfast)",
-    pricingBasis: pkg.pricingBasis ?? "Per Person",
-    minPax: pkg.minPax ? String(pkg.minPax) : "2",
+    pricingBasis: resolvedBasis,
     days: String(pkg.days),
     nights: String(pkg.nights),
     status: pkg.status,
     price: String(pkg.price),
-    autoPrice: false,
+    autoPrice: matchesSuggested,
+    handlingMode: pkg.vendorSelection?.vendorId ? "vendor" : "direct",
     expenses,
     charges,
     customExpenses: (pkg.customExpenses ?? []).map((item) => ({
@@ -196,8 +235,9 @@ export function packageToFormState(pkg: TravelPackage): PackageFormState {
       label: item.label,
       amount: amountToInput(item.amount),
     })),
-    inclusions: pkg.inclusions.join(", "),
-    exclusions: (pkg.exclusions ?? []).join(", "),
+    vendorDetails,
+    inclusions: normalizePackagePoints(pkg.inclusions).join("\n"),
+    exclusions: normalizePackagePoints(pkg.exclusions).join("\n"),
     notes: pkg.notes ?? "",
     itinerary: (pkg.itinerary ?? []).map((day) => ({
       ...day,
@@ -206,7 +246,7 @@ export function packageToFormState(pkg: TravelPackage): PackageFormState {
   };
 }
 
-export function parsePackageFormNumbers(form: PackageFormState) {
+export function parsePackageFormNumbers(form: PackageFormState, vendors: Vendor[] = []) {
   const expensesNumeric: Partial<Record<PackageExpenseKey, number>> = {};
   for (const field of PACKAGE_EXPENSE_FIELDS) {
     const val = Math.max(0, Number(form.expenses[field.key]) || 0);
@@ -216,12 +256,6 @@ export function parsePackageFormNumbers(form: PackageFormState) {
   }
 
   const chargesNumeric: Partial<Record<PackageChargeKey, number>> = {};
-  for (const field of PACKAGE_CHARGE_FIELDS) {
-    const val = Math.max(0, Number(form.charges[field.key]) || 0);
-    if (val > 0) {
-      chargesNumeric[field.key] = val;
-    }
-  }
 
   const customExpensesNumeric = form.customExpenses
     .map((item, idx) => ({
@@ -235,12 +269,14 @@ export function parsePackageFormNumbers(form: PackageFormState) {
       label: item.label || "Extra Expense",
     }));
 
+  const vendorSelection = packageVendorDraftToSelection(form.vendorDetails, vendors);
   const manualPrice = form.price.trim() !== "" ? Math.max(0, Number(form.price) || 0) : undefined;
 
   const summary = calculatePackageCostSummary({
     expenses: expensesNumeric,
     customExpenses: customExpensesNumeric,
     charges: chargesNumeric,
+    vendorSelection,
     sellingPrice: manualPrice,
   });
 
@@ -248,6 +284,7 @@ export function parsePackageFormNumbers(form: PackageFormState) {
     expensesNumeric,
     chargesNumeric,
     customExpensesNumeric,
+    vendorSelection,
     summary,
   };
 }
@@ -257,6 +294,7 @@ type PackageFormProps = {
   setForm: React.Dispatch<React.SetStateAction<PackageFormState>>;
   editingPackage: TravelPackage | null;
   destinationSuggestions: string[];
+  vendors?: Vendor[];
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 };
@@ -266,11 +304,15 @@ export function PackageForm({
   setForm,
   editingPackage,
   destinationSuggestions,
+  vendors = [],
   onSubmit,
   onCancel,
 }: PackageFormProps) {
   const [showExtraExpenses, setShowExtraExpenses] = useState(false);
-  const { summary } = parsePackageFormNumbers(form);
+  const vendorSyncedRef = useRef<{
+    fields: Partial<Record<PackageExpenseKey, string>>;
+  }>({ fields: {} });
+  const { summary } = parsePackageFormNumbers(form, vendors);
   const hasAncillaryExpenses = ANCILLARY_EXPENSE_FIELDS.some(
     (field) => (Number(form.expenses[field.key]) || 0) > 0,
   );
@@ -281,7 +323,7 @@ export function PackageForm({
 
   const syncPriceIfAuto = (next: PackageFormState): PackageFormState => {
     if (!next.autoPrice) return next;
-    const { summary: nextSummary } = parsePackageFormNumbers({ ...next, price: "" });
+    const { summary: nextSummary } = parsePackageFormNumbers({ ...next, price: "" }, vendors);
     return {
       ...next,
       price: nextSummary.suggestedPrice > 0 ? String(nextSummary.suggestedPrice) : "",
@@ -295,21 +337,6 @@ export function PackageForm({
         expenses: { ...current.expenses, [key]: value },
       }),
     );
-  };
-
-  const updateCharge = (key: PackageChargeKey, value: string) => {
-    setForm((current) =>
-      syncPriceIfAuto({
-        ...current,
-        charges: { ...current.charges, [key]: value },
-      }),
-    );
-  };
-
-  const applyTaxPercent = (key: "gst" | "tcs", percent: number) => {
-    const base = summary.totalExpenses + summary.serviceCharge;
-    const calculated = Math.round((base * percent) / 100);
-    updateCharge(key, calculated > 0 ? String(calculated) : "");
   };
 
   const addCustomExpenseRow = () => {
@@ -349,6 +376,251 @@ export function PackageForm({
     );
   };
 
+  const handleVendorDraftChange = (
+    nextVendorDetails: PackageVendorDraft,
+    options?: { syncExpenses?: boolean; cleared?: boolean; selectedVendor?: Vendor },
+  ) => {
+    setForm((current) => {
+      let nextExpenses = { ...current.expenses };
+      let nextCustomExpenses = [...current.customExpenses];
+
+      const clearPreviousVendorSynced = () => {
+        for (const [k, prevVal] of Object.entries(vendorSyncedRef.current.fields)) {
+          const key = k as PackageExpenseKey;
+          if (nextExpenses[key] === prevVal) {
+            nextExpenses[key] = "";
+          }
+        }
+        nextCustomExpenses = nextCustomExpenses.filter((item) => !item.id.startsWith("VEND-"));
+        vendorSyncedRef.current = { fields: {} };
+      };
+
+      if (options?.cleared) {
+        clearPreviousVendorSynced();
+      } else if (options?.syncExpenses) {
+        const vendor =
+          options.selectedVendor ?? vendors.find((item) => item.id === nextVendorDetails.vendorId);
+        clearPreviousVendorSynced();
+
+        if (vendor) {
+          const adults = Math.max(0, Math.floor(Number(nextVendorDetails.adults) || 0));
+          const children = Math.max(0, Math.floor(Number(nextVendorDetails.children) || 0));
+          const adultRate = Math.max(0, Number(nextVendorDetails.adultRate) || 0);
+          const childRate = Math.max(0, Number(nextVendorDetails.childRate) || 0);
+          const fx =
+            Number(nextVendorDetails.exchangeRate) > 0
+              ? Number(nextVendorDetails.exchangeRate)
+              : getExchangeRateToInr(vendor.currency);
+          const totalLocal = adults * adultRate + children * childRate;
+
+          const rc = vendor.rateCard ?? {};
+          const customRc = (vendor.customRateCard ?? []).filter(
+            (item) => item.enabled !== false && item.amount > 0,
+          );
+          const baseRcSum =
+            Object.values(rc).reduce<number>((sum, val) => sum + (Number(val) || 0), 0) +
+            customRc.reduce<number>((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+          const syncedFields: Partial<Record<PackageExpenseKey, string>> = {};
+          const scale = baseRcSum > 0 && totalLocal > 0 ? totalLocal / baseRcSum : 1;
+          const toInr = (amt: number) =>
+            convertCurrencyToInr(amt * scale, vendor.currency, fx);
+
+          if (baseRcSum > 0 && totalLocal > 0) {
+            const hasActivities = Number(rc.activities) > 0;
+            const hasSightseeing = Number(rc.sightseeing) > 0;
+
+            const fieldAmounts: Partial<Record<PackageExpenseKey, number>> = {
+              ...(Number(rc.flights) > 0 ? { flights: toInr(Number(rc.flights)) } : {}),
+              ...(Number(rc.hotels) > 0 ? { hotels: toInr(Number(rc.hotels)) } : {}),
+              ...(Number(rc.food) > 0 ? { food: toInr(Number(rc.food)) } : {}),
+              ...(Number(rc.transport) > 0 ? { transport: toInr(Number(rc.transport)) } : {}),
+              ...(hasActivities
+                ? { activities: toInr(Number(rc.activities)) }
+                : hasSightseeing
+                  ? { activities: toInr(Number(rc.sightseeing)) }
+                  : {}),
+              ...(Number(rc.tourGuide) > 0 ? { guide: toInr(Number(rc.tourGuide)) } : {}),
+              ...(Number(rc.visaPermits) > 0 ? { visa: toInr(Number(rc.visaPermits)) } : {}),
+              ...(Number(rc.other) > 0 ? { other: toInr(Number(rc.other)) } : {}),
+            };
+
+            for (const [k, amt] of Object.entries(fieldAmounts)) {
+              if (amt && amt > 0) {
+                const key = k as PackageExpenseKey;
+                const valStr = String(amt);
+                nextExpenses[key] = valStr;
+                syncedFields[key] = valStr;
+              }
+            }
+
+            if (hasActivities && hasSightseeing) {
+              const amt = toInr(Number(rc.sightseeing));
+              if (amt > 0) {
+                nextCustomExpenses.push({
+                  id: "VEND-sightseeing",
+                  label: "Sightseeing",
+                  amount: String(amt),
+                });
+              }
+            }
+          } else if (totalLocal > 0) {
+            const totalInr = convertCurrencyToInr(totalLocal, vendor.currency, fx);
+            if (totalInr > 0) {
+              const valStr = String(totalInr);
+              nextExpenses.dmcCharges = valStr;
+              syncedFields.dmcCharges = valStr;
+            }
+          }
+
+          const addedCustomLabels = new Set<string>(
+            nextCustomExpenses.map((c) => c.label.trim().toLowerCase()),
+          );
+
+          const hasDesertSafariService = (vendor.services ?? []).some(
+            (s) => s.trim().toLowerCase() === "desert safari",
+          );
+          if (Number(rc.desertSafari) > 0 || hasDesertSafariService) {
+            const amt =
+              Number(rc.desertSafari) > 0 && totalLocal > 0
+                ? toInr(Number(rc.desertSafari))
+                : 0;
+            nextCustomExpenses.push({
+              id: "VEND-desertSafari",
+              label: "Desert Safari",
+              amount: amt > 0 ? String(amt) : "",
+            });
+            addedCustomLabels.add("desert safari");
+          }
+
+          for (const item of vendor.customRateCard ?? []) {
+            if (item.enabled === false) continue;
+            const amt = item.amount > 0 && totalLocal > 0 ? toInr(item.amount) : 0;
+            nextCustomExpenses.push({
+              id: `VEND-${item.id}`,
+              label: item.label,
+              amount: amt > 0 ? String(amt) : "",
+            });
+            addedCustomLabels.add(item.label.trim().toLowerCase());
+          }
+
+          const standardHandledLower = new Set([
+            "flights",
+            "hotels",
+            "stays",
+            "meals",
+            "dining",
+            "food",
+            "transfers",
+            "transport",
+            "activities",
+            "excursions",
+            "sightseeing",
+            "tour guide",
+            "guides",
+            "visa & permits",
+            "desert safari",
+            "other",
+          ]);
+
+          (vendor.services ?? []).forEach((service, idx) => {
+            const lower = service.trim().toLowerCase();
+            if (!lower || standardHandledLower.has(lower) || addedCustomLabels.has(lower)) {
+              return;
+            }
+            nextCustomExpenses.push({
+              id: `VEND-srv-${idx}`,
+              label: service.trim(),
+              amount: "",
+            });
+            addedCustomLabels.add(lower);
+          });
+
+          vendorSyncedRef.current = { fields: syncedFields };
+        }
+      }
+
+      const isVendorOrOptionSwitch =
+        nextVendorDetails.vendorId !== current.vendorDetails.vendorId ||
+        nextVendorDetails.rateOptionId !== current.vendorDetails.rateOptionId;
+
+      return syncPriceIfAuto({
+        ...current,
+        ...(isVendorOrOptionSwitch ? { autoPrice: true } : {}),
+        vendorDetails: nextVendorDetails,
+        expenses: nextExpenses,
+        customExpenses: nextCustomExpenses,
+      });
+    });
+  };
+
+  const handlePricingBasisChange = (nextBasis: PackagePricingBasis) => {
+    const nextPax = getDefaultPaxForPricingBasis(nextBasis);
+    const nextVendorDetails: PackageVendorDraft = {
+      ...form.vendorDetails,
+      adults: nextPax.adults,
+      children: nextPax.children,
+    };
+    setForm((current) => ({
+      ...current,
+      pricingBasis: nextBasis,
+    }));
+    if (form.handlingMode === "vendor" && form.vendorDetails.vendorId) {
+      handleVendorDraftChange(nextVendorDetails, { syncExpenses: true });
+    } else {
+      setForm((current) => ({
+        ...current,
+        pricingBasis: nextBasis,
+        vendorDetails: {
+          ...current.vendorDetails,
+          adults: nextPax.adults,
+          children: nextPax.children,
+        },
+      }));
+    }
+  };
+
+  const handleHandlingModeChange = (nextMode: "vendor" | "direct") => {
+    setForm((current) => {
+      if (current.handlingMode === nextMode) return current;
+      const basisPax = getDefaultPaxForPricingBasis(current.pricingBasis);
+      if (nextMode === "direct") {
+        const nextExpenses = { ...current.expenses };
+        for (const [k, prevVal] of Object.entries(vendorSyncedRef.current.fields)) {
+          const key = k as PackageExpenseKey;
+          if (nextExpenses[key] === prevVal) {
+            nextExpenses[key] = "";
+          }
+        }
+        const nextCustomExpenses = current.customExpenses.filter(
+          (item) => !item.id.startsWith("VEND-"),
+        );
+        vendorSyncedRef.current = { fields: {} };
+        return syncPriceIfAuto({
+          ...current,
+          handlingMode: "direct",
+          vendorDetails: {
+            ...createEmptyPackageVendorDraft(current.country),
+            ...basisPax,
+          },
+          expenses: nextExpenses,
+          customExpenses: nextCustomExpenses,
+        });
+      }
+      vendorSyncedRef.current = { fields: {} };
+      return syncPriceIfAuto({
+        ...current,
+        handlingMode: "vendor",
+        vendorDetails: {
+          ...current.vendorDetails,
+          ...basisPax,
+        },
+        expenses: emptyExpenseInputs(),
+        customExpenses: [],
+      });
+    });
+  };
+
   const renderExpenseField = (field: (typeof PACKAGE_EXPENSE_FIELDS)[number]) => {
     const inputId = `pkg-expense-${field.key}`;
     return (
@@ -383,8 +655,8 @@ export function PackageForm({
             {form.title.trim() || "Untitled Package"} · {form.country.trim() || "Destination TBD"}
           </strong>
           <span className="lead-summary-meta">
-            {form.category} · {form.days || "—"}D / {form.nights || "—"}N · {form.hotelCategory} ·{" "}
-            {form.mealPlan}
+            {form.category} · {form.nights || "—"}N / {form.days || "—"}D
+            {form.handlingMode === "direct" ? ` · ${form.hotelCategory} · ${form.mealPlan}` : ""}
             {form.departureCity.trim() ? ` · From ${form.departureCity.trim()}` : ""}
           </span>
         </div>
@@ -418,9 +690,7 @@ export function PackageForm({
                   </p>
                 </div>
               </div>
-              <span className="lead-pax-pill">
-                Min {form.minPax || "2"} pax · {form.pricingBasis}
-              </span>
+              <span className="lead-pax-pill">{form.pricingBasis}</span>
             </div>
 
             <div className="lead-grid-3">
@@ -443,9 +713,23 @@ export function PackageForm({
                   list="package-destination-options"
                   required
                   value={form.country}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, country: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    const nextCountry = event.target.value;
+                    setForm((current) => ({
+                      ...current,
+                      country: nextCountry,
+                      ...(!current.vendorDetails.vendorId &&
+                      (!current.vendorDetails.country ||
+                        current.vendorDetails.country === current.country)
+                        ? {
+                            vendorDetails: {
+                              ...current.vendorDetails,
+                              country: nextCountry,
+                            },
+                          }
+                        : {}),
+                    }));
+                  }}
                   placeholder="e.g. Bali, Goa, Paris, Dubai"
                 />
                 <datalist id="package-destination-options">
@@ -467,20 +751,7 @@ export function PackageForm({
               </label>
             </div>
 
-            <div className="lead-grid-4">
-              <label className="field-label">
-                Days
-                <input
-                  className="field-control"
-                  type="number"
-                  min={2}
-                  required
-                  value={form.days}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, days: event.target.value }))
-                  }
-                />
-              </label>
+            <div className="lead-grid-3">
               <label className="field-label">
                 Nights
                 <input
@@ -495,14 +766,15 @@ export function PackageForm({
                 />
               </label>
               <label className="field-label">
-                Min Pax
+                Days
                 <input
                   className="field-control"
                   type="number"
-                  min={1}
-                  value={form.minPax}
+                  min={2}
+                  required
+                  value={form.days}
                   onChange={(event) =>
-                    setForm((current) => ({ ...current, minPax: event.target.value }))
+                    setForm((current) => ({ ...current, days: event.target.value }))
                   }
                 />
               </label>
@@ -512,10 +784,7 @@ export function PackageForm({
                   className="field-control"
                   value={form.pricingBasis}
                   onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      pricingBasis: event.target.value as PackagePricingBasis,
-                    }))
+                    handlePricingBasisChange(event.target.value as PackagePricingBasis)
                   }
                 >
                   {PRICING_BASES.map((basis) => (
@@ -527,7 +796,7 @@ export function PackageForm({
               </label>
             </div>
 
-            <div className="lead-grid-4">
+            <div className={form.handlingMode === "direct" ? "lead-grid-4" : "lead-grid-2"}>
               <label className="field-label">
                 Category
                 <select
@@ -544,38 +813,42 @@ export function PackageForm({
                   ))}
                 </select>
               </label>
-              <label className="field-label">
-                Hotel Category
-                <select
-                  className="field-control"
-                  value={form.hotelCategory}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, hotelCategory: event.target.value }))
-                  }
-                >
-                  {HOTEL_CATEGORIES.map((tier) => (
-                    <option key={tier} value={tier}>
-                      {tier}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-label">
-                Meal Plan
-                <select
-                  className="field-control"
-                  value={form.mealPlan}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, mealPlan: event.target.value }))
-                  }
-                >
-                  {MEAL_PLANS.map((plan) => (
-                    <option key={plan} value={plan}>
-                      {plan}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {form.handlingMode === "direct" && (
+                <>
+                  <label className="field-label">
+                    Hotel Category
+                    <select
+                      className="field-control"
+                      value={form.hotelCategory}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, hotelCategory: event.target.value }))
+                      }
+                    >
+                      {HOTEL_CATEGORIES.map((tier) => (
+                        <option key={tier} value={tier}>
+                          {tier}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Meal Plan
+                    <select
+                      className="field-control"
+                      value={form.mealPlan}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, mealPlan: event.target.value }))
+                      }
+                    >
+                      {MEAL_PLANS.map((plan) => (
+                        <option key={plan} value={plan}>
+                          {plan}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               <label className="field-label">
                 Status
                 <select
@@ -595,11 +868,22 @@ export function PackageForm({
             </div>
           </section>
 
+          <PackageVendorDetailsSection
+            step={2}
+            packageCountry={form.country}
+            vendors={vendors}
+            handlingMode={form.handlingMode}
+            onChangeHandlingMode={handleHandlingModeChange}
+            draft={form.vendorDetails}
+            onChangeDraft={handleVendorDraftChange}
+          />
+
+          {form.handlingMode === "direct" && (
           <section className="lead-form-section">
             <div className="lead-section-head">
               <div className="lead-section-title">
                 <span className="lead-step-badge" aria-hidden="true">
-                  2
+                  3
                 </span>
                 <div>
                   <span className="lead-section-eyebrow">
@@ -607,6 +891,9 @@ export function PackageForm({
                   </span>
                   <p className="lead-section-sub">
                     Total Expenses: {formatCurrency(summary.totalExpenses)}
+                    {summary.conversionAmountInr > 0
+                      ? ` (Expenses ${formatCurrency(summary.directExpenses)} + Conversion ${formatCurrency(summary.conversionAmountInr)})`
+                      : ""}
                   </p>
                 </div>
               </div>
@@ -689,9 +976,14 @@ export function PackageForm({
               )}
             </div>
           </section>
+          )}
 
           <DayByDayItinerarySection
-            step={3}
+            step={form.handlingMode === "direct" ? 4 : 3}
+            defaultImage={
+              editingPackage?.image ||
+              (form.country.trim() ? packageImageFromKey(undefined, form.country) : undefined)
+            }
             itinerary={form.itinerary}
             onUpdate={(updater) =>
               setForm((current) => ({
@@ -705,14 +997,14 @@ export function PackageForm({
             <div className="lead-section-head">
               <div className="lead-section-title">
                 <span className="lead-step-badge" aria-hidden="true">
-                  4
+                  {form.handlingMode === "direct" ? 5 : 4}
                 </span>
                 <div>
                   <span className="lead-section-eyebrow">
                     <ListChecks size={13} /> Inclusions, Exclusions &amp; Terms
                   </span>
                   <p className="lead-section-sub">
-                    Comma-separated highlights printed on quotes and proposals
+                    Enter one point per line or comma-separated — printed as bullet points on quotes
                   </p>
                 </div>
               </div>
@@ -720,24 +1012,26 @@ export function PackageForm({
             <div className="lead-grid-2">
               <label className="field-label">
                 Inclusions (comma-separated)
-                <input
-                  className="field-control"
+                <textarea
+                  className="field-control field-textarea"
+                  rows={3}
                   value={form.inclusions}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, inclusions: event.target.value }))
                   }
-                  placeholder="Flights, 4-Star Stay, Breakfast, Transfers"
+                  placeholder={"Return flights\n4-Star Stay\nBreakfast\nAirport Transfers"}
                 />
               </label>
               <label className="field-label">
                 Exclusions (comma-separated)
-                <input
-                  className="field-control"
+                <textarea
+                  className="field-control field-textarea"
+                  rows={3}
                   value={form.exclusions}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, exclusions: event.target.value }))
                   }
-                  placeholder="Personal expenses, Tips, Optional rides"
+                  placeholder={"Personal expenses\nTips\nOptional rides"}
                 />
               </label>
             </div>
@@ -761,14 +1055,14 @@ export function PackageForm({
             <div className="lead-section-head">
               <div className="lead-section-title">
                 <span className="lead-step-badge" aria-hidden="true">
-                  5
+                  {form.handlingMode === "direct" ? 6 : 5}
                 </span>
                 <div>
                   <span className="lead-section-eyebrow">
-                    <Calculator size={13} /> Charges, Taxes &amp; Pricing
+                    <Calculator size={13} /> Expense Summary &amp; Rate
                   </span>
                   <p className="lead-section-sub">
-                    Suggested Rate: {formatCurrency(summary.suggestedPrice)}
+                    Total Expenses: {formatCurrency(summary.totalExpenses)}
                   </p>
                 </div>
               </div>
@@ -779,177 +1073,75 @@ export function PackageForm({
               aria-label="Package pricing summary"
             >
               <div>
-                <span>Expenses</span>
+                <span>Total Expenses</span>
                 <strong>{formatCurrency(summary.totalExpenses)}</strong>
-              </div>
-              <div>
-                <span>Taxes &amp; Gateway</span>
-                <strong>{formatCurrency(summary.totalTaxesAndFees)}</strong>
               </div>
               <div>
                 <span>Base Rate</span>
                 <strong>{formatCurrency(summary.sellingPrice)}</strong>
               </div>
-              <div>
-                <span>Est. Profit</span>
-                <strong className={summary.estimatedProfit < 0 ? "is-negative" : "is-positive"}>
-                  {formatCurrency(summary.estimatedProfit)} ({summary.marginPct.toFixed(1)}%)
-                </strong>
-              </div>
+              {summary.conversionAmountInr > 0 && (
+                <>
+                  <div>
+                    <span>Package Expenses</span>
+                    <strong>{formatCurrency(summary.directExpenses)}</strong>
+                  </div>
+                  <div>
+                    <span>Conversion Amount</span>
+                    <strong>{formatCurrency(summary.conversionAmountInr)}</strong>
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="lead-grid-2">
-              <div className="field-block">
-                <label className="field-label" htmlFor="pkg-charge-service">
-                  Service / Agency Fee
+            <div className="field-block">
+              <div className="field-label-row">
+                <label className="field-label" htmlFor="pkg-base-rate">
+                  Base Rate (₹)
                 </label>
-                <div className="money-input-wrap">
-                  <span aria-hidden="true">₹</span>
-                  <input
-                    id="pkg-charge-service"
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={form.charges.serviceCharge}
-                    onChange={(event) => updateCharge("serviceCharge", event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field-block">
-                <label className="field-label" htmlFor="pkg-charge-gateway">
-                  Payment Gateway / Card Fee
-                </label>
-                <div className="money-input-wrap">
-                  <span aria-hidden="true">₹</span>
-                  <input
-                    id="pkg-charge-gateway"
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={form.charges.gatewayFee}
-                    onChange={(event) => updateCharge("gatewayFee", event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field-block">
-                <div className="field-label-row">
-                  <label className="field-label" htmlFor="pkg-charge-gst">
-                    GST
-                  </label>
-                  <button
-                    type="button"
-                    className="inline-chip-btn"
-                    onClick={() => applyTaxPercent("gst", 5)}
-                    title="Apply 5% GST on expenses + service fee"
-                  >
-                    5%
-                  </button>
-                </div>
-                <div className="money-input-wrap">
-                  <span aria-hidden="true">₹</span>
-                  <input
-                    id="pkg-charge-gst"
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={form.charges.gst}
-                    onChange={(event) => updateCharge("gst", event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field-block">
-                <div className="field-label-row">
-                  <label className="field-label" htmlFor="pkg-charge-tcs">
-                    TCS
-                  </label>
-                  <button
-                    type="button"
-                    className="inline-chip-btn"
-                    onClick={() => applyTaxPercent("tcs", 5)}
-                    title="Apply 5% TCS on expenses + service fee"
-                  >
-                    5%
-                  </button>
-                </div>
-                <div className="money-input-wrap">
-                  <span aria-hidden="true">₹</span>
-                  <input
-                    id="pkg-charge-tcs"
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={form.charges.tcs}
-                    onChange={(event) => updateCharge("tcs", event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field-block">
-                <label className="field-label" htmlFor="pkg-charge-discount">
-                  Discount
-                </label>
-                <div className="money-input-wrap">
-                  <span aria-hidden="true">₹</span>
-                  <input
-                    id="pkg-charge-discount"
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={form.charges.discount}
-                    onChange={(event) => updateCharge("discount", event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="field-block">
-                <div className="field-label-row">
-                  <label className="field-label" htmlFor="pkg-base-rate">
-                    Base Rate (₹)
-                  </label>
-                  <button
-                    type="button"
-                    className={`inline-chip-btn ${form.autoPrice ? "is-active" : ""}`}
-                    onClick={() => {
-                      const { summary: nextSummary } = parsePackageFormNumbers({
+                <button
+                  type="button"
+                  className={`inline-chip-btn ${form.autoPrice ? "is-active" : ""}`}
+                  onClick={() => {
+                    const { summary: nextSummary } = parsePackageFormNumbers(
+                      {
                         ...form,
                         price: "",
-                      });
-                      setForm((current) => ({
-                        ...current,
-                        autoPrice: true,
-                        price:
-                          nextSummary.suggestedPrice > 0
-                            ? String(nextSummary.suggestedPrice)
-                            : current.price,
-                      }));
-                    }}
-                    title="Auto-calculate Base Rate from expenses + charges - discount"
-                  >
-                    <Calculator size={11} /> Auto-calc
-                  </button>
-                </div>
-                <div className="money-input-wrap">
-                  <span aria-hidden="true">₹</span>
-                  <input
-                    id="pkg-base-rate"
-                    className="field-control"
-                    type="number"
-                    min={0}
-                    required
-                    placeholder="0"
-                    value={form.price}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        autoPrice: false,
-                        price: event.target.value,
-                      }))
-                    }
-                  />
-                </div>
+                      },
+                      vendors,
+                    );
+                    setForm((current) => ({
+                      ...current,
+                      autoPrice: true,
+                      price:
+                        nextSummary.suggestedPrice > 0
+                          ? String(nextSummary.suggestedPrice)
+                          : current.price,
+                    }));
+                  }}
+                  title="Auto-calculate Base Rate from total expenses"
+                >
+                  <Calculator size={11} /> Auto-calc
+                </button>
+              </div>
+              <div className="money-input-wrap">
+                <span aria-hidden="true">₹</span>
+                <input
+                  id="pkg-base-rate"
+                  className="field-control"
+                  type="number"
+                  min={0}
+                  required
+                  placeholder="0"
+                  value={form.price}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      autoPrice: false,
+                      price: event.target.value,
+                    }))
+                  }
+                />
               </div>
             </div>
           </section>

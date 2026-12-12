@@ -52,6 +52,7 @@ import {
 } from "@/lib/lead-utils";
 import type { GroupTrip, Lead, LeadPriority, LeadStatus } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
+import { handleExpandableRowClick } from "@/lib/utils";
 
 export type LeadsSubTab = "pipeline" | "callbacks";
 export type LeadsViewMode = "board" | "list";
@@ -1306,9 +1307,9 @@ export function LeadsModule({
                                   <div className="leads-card-trip-row">
                                     <span
                                       className="leads-card-subtitle"
-                                      title={`${lead.destination}${lead.nights ? ` · ${lead.nights}N` : ""}`}
+                                      title={`${lead.destination.trim() || "Destination TBD"}${lead.nights ? ` · ${lead.nights}N` : ""}`}
                                     >
-                                      {lead.destination}
+                                      {lead.destination.trim() || "Destination TBD"}
                                       {lead.nights ? ` · ${lead.nights}N` : ""}
                                     </span>
                                     {lead.priority && (
@@ -1496,6 +1497,8 @@ export function LeadsModule({
                                     </button>
                                   )}
                                   {callbackInfo.isOpen &&
+                                    lead.status !== "New" &&
+                                    lead.status !== "Contacted" &&
                                     (isGroupLead ? (
                                       <button
                                         type="button"
@@ -1751,7 +1754,12 @@ export function LeadsModule({
 
                       return (
                         <Fragment key={lead.id}>
-                          <tr className={isExpanded ? "is-expanded-parent" : undefined}>
+                          <tr
+                            className={`is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                            onClick={(event) =>
+                              handleExpandableRowClick(event, () => onToggleExpandLead(lead.id))
+                            }
+                          >
                             <td className="leads-check-col">
                               <input
                                 type="checkbox"
@@ -1798,7 +1806,7 @@ export function LeadsModule({
                             </td>
                             <td>
                               <span className="table-nowrap-group">
-                                <strong>{lead.destination}</strong>
+                                <strong>{lead.destination.trim() || "Destination TBD"}</strong>
                                 {lead.nights ? (
                                   <span className="table-inline-muted"> · {lead.nights}N</span>
                                 ) : null}
@@ -1983,6 +1991,8 @@ export function LeadsModule({
                                     )}
                                     {lead.status !== "Won" &&
                                       lead.status !== "Lost" &&
+                                      lead.status !== "New" &&
+                                      lead.status !== "Contacted" &&
                                       (isGroupLead ? (
                                         <Button
                                           className="row-action"
@@ -2285,7 +2295,7 @@ export function LeadsModule({
                           <div className="callbacks-item-title">
                             <strong>{lead.name}</strong>
                             <span>
-                              · {lead.destination}
+                              · {lead.destination.trim() || "Destination TBD"}
                               {lead.nights ? ` (${lead.nights}N)` : ""} · {lead.travellers} pax ·{" "}
                               {formatCurrency(lead.budget)}
                             </span>
@@ -2376,31 +2386,35 @@ export function LeadsModule({
                         >
                           <CalendarClock size={13} /> Follow up
                         </Button>
-                        {isGroupLead ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="button-hero"
-                            onClick={() =>
-                              onJoinGroupTripFromLead
-                                ? onJoinGroupTripFromLead(lead, lead.groupTripId)
-                                : onBookLead(lead)
-                            }
-                            aria-label={`Join batch for lead ${lead.name}`}
-                          >
-                            <Users size={13} /> Join Batch
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="button-hero"
-                            onClick={() => onBookLead(lead)}
-                            aria-label={`Confirm and book lead ${lead.name}`}
-                          >
-                            <CheckCircle2 size={13} /> Confirm
-                          </Button>
-                        )}
+                        {lead.status !== "Won" &&
+                          lead.status !== "Lost" &&
+                          lead.status !== "New" &&
+                          lead.status !== "Contacted" &&
+                          (isGroupLead ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="button-hero"
+                              onClick={() =>
+                                onJoinGroupTripFromLead
+                                  ? onJoinGroupTripFromLead(lead, lead.groupTripId)
+                                  : onBookLead(lead)
+                              }
+                              aria-label={`Join batch for lead ${lead.name}`}
+                            >
+                              <Users size={13} /> Join Batch
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="button-hero"
+                              onClick={() => onBookLead(lead)}
+                              aria-label={`Confirm and book lead ${lead.name}`}
+                            >
+                              <CheckCircle2 size={13} /> Confirm
+                            </Button>
+                          ))}
                       </div>
                     </div>
                   </article>

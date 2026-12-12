@@ -584,6 +584,9 @@ class DeskApiTest extends TestCase
             'destinations' => ['module', 'count', 'destinations'],
             'vendors' => ['module', 'count', 'vendors'],
             'finance' => ['module', 'accounts', 'accountTransactions', 'payments'],
+            'transactions' => ['module', 'count', 'accounts', 'accountTransactions'],
+            'expenses' => ['module', 'count', 'expenses'],
+            'income' => ['module', 'count', 'incomes'],
             'reports' => ['module', 'summary', 'bookings', 'packages'],
         ];
 
@@ -642,5 +645,215 @@ class DeskApiTest extends TestCase
 
         // Invalid empty PUT returns 422
         $this->putJson('/api/leads', [])->assertStatus(422);
+    }
+
+    public function test_persists_vendor_rate_options_and_distinct_adult_child_rates(): void
+    {
+        $payload = [
+            'packages' => [],
+            'vendors' => [
+                [
+                    'id' => 'VD-774',
+                    'name' => 'jainul',
+                    'company' => 'geartaxwell',
+                    'city' => 'srilanka',
+                    'country' => 'Sri Lanka',
+                    'services' => ['Hotels', 'Transfers'],
+                    'currency' => 'LKR',
+                    'rate' => 250000,
+                    'adultRate' => 250000,
+                    'childRate' => 150000,
+                    'sameChildRate' => true, // intentionally mismatched to verify backend normalizes to false
+                    'rateOptions' => [
+                        [
+                            'id' => 'OPT-STD',
+                            'packageName' => 'Standard',
+                            'adultRate' => 250000,
+                            'childRate' => 150000,
+                            'sameChildRate' => true,
+                        ],
+                        [
+                            'id' => 'OPT-PREM',
+                            'packageName' => 'Premium',
+                            'adultRate' => 350000,
+                            'childRate' => 250000,
+                            'sameChildRate' => false,
+                        ],
+                    ],
+                    'terms' => 'Net 14 days',
+                    'pending' => 0,
+                    'rating' => 'New',
+                ],
+            ],
+            'customers' => [],
+            'leads' => [],
+            'quotes' => [],
+            'bookings' => [],
+            'payments' => [],
+            'accounts' => [],
+            'accountTransactions' => [],
+        ];
+
+        $this->putJson('/api/vendors?include=desk', $payload)
+            ->assertOk()
+            ->assertJsonPath('vendors.0.sameChildRate', false)
+            ->assertJsonCount(2, 'vendors.0.rateOptions')
+            ->assertJsonPath('vendors.0.rateOptions.0.packageName', 'Standard')
+            ->assertJsonPath('vendors.0.rateOptions.0.sameChildRate', false)
+            ->assertJsonPath('vendors.0.rateOptions.1.packageName', 'Premium')
+            ->assertJsonPath('vendors.0.rateOptions.1.adultRate', 350000)
+            ->assertJsonPath('vendors.0.rateOptions.1.childRate', 250000);
+
+        $this->getJson('/api/packages?include=desk')
+            ->assertOk()
+            ->assertJsonCount(2, 'vendors.0.rateOptions')
+            ->assertJsonPath('vendors.0.sameChildRate', false)
+            ->assertJsonPath('vendors.0.rateOptions.1.packageName', 'Premium');
+    }
+
+    public function test_persists_expenses_incomes_and_linked_transactions(): void
+    {
+        $this->seed(DeskSeeder::class);
+
+        $expensePayload = [
+            'expenses' => [
+                [
+                    'id' => 'EX-1001',
+                    'title' => 'Office Broadband Bill',
+                    'category' => 'Office & Operations',
+                    'amount' => 2500,
+                    'date' => '10 Dec 2026',
+                    'status' => 'Paid',
+                    'paymentMethod' => 'UPI',
+                    'accountId' => 'AC-CASH',
+                    'reference' => 'INV-900',
+                    'notes' => 'Monthly internet',
+                    'transactionId' => 'TX-EX-1001',
+                    'createdAt' => '10 Dec 2026',
+                ],
+            ],
+            'accountTransactions' => [
+                [
+                    'id' => 'TX-EX-1001',
+                    'accountId' => 'AC-CASH',
+                    'expenseId' => 'EX-1001',
+                    'direction' => 'out',
+                    'amount' => 2500,
+                    'note' => 'Office Broadband Bill · Office & Operations',
+                    'kind' => 'entry',
+                    'category' => 'Office & Operations',
+                    'createdAt' => '10 Dec 2026',
+                ],
+            ],
+        ];
+
+        $this->putJson('/api/expenses?include=desk', $expensePayload)
+            ->assertOk()
+            ->assertJsonCount(1, 'expenses')
+            ->assertJsonPath('expenses.0.id', 'EX-1001')
+            ->assertJsonPath('expenses.0.transactionId', 'TX-EX-1001')
+            ->assertJsonPath('accountTransactions.0.expenseId', 'EX-1001');
+
+        $incomePayload = [
+            'incomes' => [
+                [
+                    'id' => 'IN-1001',
+                    'title' => 'Dubai DMC Commission',
+                    'category' => 'Vendor Commission',
+                    'amount' => 15000,
+                    'date' => '10 Dec 2026',
+                    'status' => 'Received',
+                    'paymentMethod' => 'Bank transfer',
+                    'accountId' => 'AC-CASH',
+                    'vendorId' => 'VD-1',
+                    'vendorName' => 'Skyline Arabia',
+                    'transactionId' => 'TX-IN-1001',
+                    'createdAt' => '10 Dec 2026',
+                ],
+            ],
+            'accountTransactions' => [
+                $expensePayload['accountTransactions'][0],
+                [
+                    'id' => 'TX-IN-1001',
+                    'accountId' => 'AC-CASH',
+                    'incomeId' => 'IN-1001',
+                    'direction' => 'in',
+                    'amount' => 15000,
+                    'note' => 'Dubai DMC Commission · Vendor Commission · Skyline Arabia',
+                    'kind' => 'entry',
+                    'category' => 'Vendor Commission',
+                    'createdAt' => '10 Dec 2026',
+                ],
+            ],
+        ];
+
+        $this->putJson('/api/income?include=desk', $incomePayload)
+            ->assertOk()
+            ->assertJsonCount(1, 'incomes')
+            ->assertJsonPath('incomes.0.id', 'IN-1001')
+            ->assertJsonPath('incomes.0.transactionId', 'TX-IN-1001')
+            ->assertJsonCount(2, 'accountTransactions');
+
+        $this->assertDatabaseHas('expenses', [
+            'id' => 'EX-1001',
+            'title' => 'Office Broadband Bill',
+            'amount' => 2500,
+            'transaction_id' => 'TX-EX-1001',
+        ]);
+
+        $this->assertDatabaseHas('incomes', [
+            'id' => 'IN-1001',
+            'title' => 'Dubai DMC Commission',
+            'amount' => 15000,
+            'transaction_id' => 'TX-IN-1001',
+        ]);
+
+        $this->assertDatabaseHas('account_transactions', [
+            'id' => 'TX-IN-1001',
+            'income_id' => 'IN-1001',
+            'category' => 'Vendor Commission',
+        ]);
+
+        // Full desk GET still returns both collections
+        $this->getJson('/api/desk')
+            ->assertOk()
+            ->assertJsonCount(1, 'expenses')
+            ->assertJsonCount(1, 'incomes')
+            ->assertJsonPath('expenses.0.title', 'Office Broadband Bill')
+            ->assertJsonPath('incomes.0.title', 'Dubai DMC Commission');
+
+        // Booking-linked income persists paymentId and incomeId across module saves
+        $linkedIncomePayload = [
+            'payments' => [
+                [
+                    'id' => 'PY-5001',
+                    'bookingId' => 'SH-1001',
+                    'accountId' => 'AC-CASH',
+                    'transactionId' => 'TX-IN-1001',
+                    'incomeId' => 'IN-1001',
+                    'amount' => 15000,
+                    'method' => 'Bank transfer',
+                    'paidAt' => '10 Dec 2026',
+                    'note' => 'Dubai DMC Commission',
+                ],
+            ],
+            'incomes' => [
+                [
+                    ...$incomePayload['incomes'][0],
+                    'bookingId' => 'SH-1001',
+                    'paymentId' => 'PY-5001',
+                ],
+            ],
+        ];
+
+        $this->putJson('/api/income?include=desk', $linkedIncomePayload)
+            ->assertOk()
+            ->assertJsonPath('incomes.0.paymentId', 'PY-5001')
+            ->assertJsonPath('payments.0.incomeId', 'IN-1001');
+
+        $this->getJson('/api/desk')
+            ->assertOk()
+            ->assertJsonPath('incomes.0.paymentId', 'PY-5001')
+            ->assertJsonPath('payments.0.incomeId', 'IN-1001');
     }
 }

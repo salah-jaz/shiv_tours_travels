@@ -4,10 +4,12 @@ import type {
   LeadPriority,
   LeadSource,
   LeadStatus,
+  PackageCharges,
   Quote,
   TravelPackage,
 } from "@/lib/travel-data";
 import { formatCurrency } from "@/lib/travel-finance";
+import { resolveQuoteItinerary } from "@/lib/travel-itinerary";
 import { nextScopedId } from "@/lib/travel-pipeline";
 
 const MONTHS: Record<string, number> = {
@@ -24,6 +26,151 @@ const MONTHS: Record<string, number> = {
   nov: 10,
   dec: 11,
 };
+
+const ABBREVIATION_BEFORE_DOT = new Set([
+  "eg",
+  "e.g",
+  "ie",
+  "i.e",
+  "etc",
+  "approx",
+  "incl",
+  "excl",
+  "hrs",
+  "hr",
+  "nos",
+  "no",
+  "rs",
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "st",
+  "vs",
+]);
+
+const BULLET_CHAR_SPLIT_RE = /\n|[•●◦▪▫‣✓✔✕✖✗✘]+/;
+const LEADING_BULLET_RE = /^[•●◦▪▫‣✓✔✕✖✗✘\-*]+\s*/;
+const LEADING_NUMBER_RE = /^\d{1,2}[.)]\s+/;
+
+function splitSentenceParagraph(text: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  const pattern = /([.!?])\s+(?=[A-Z0-9])/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(text)) !== null) {
+    const endIdx = match.index + (match[1]?.length ?? 1);
+    const before = text.slice(start, match.index);
+    const lastToken = before.split(/\s+/).pop() ?? "";
+    const normalizedToken = lastToken.replace(/[^a-zA-Z0-9.]/g, "").toLowerCase();
+
+    const isAbbreviation =
+      ABBREVIATION_BEFORE_DOT.has(normalizedToken) ||
+      /^\d+$/.test(normalizedToken) ||
+      /^(?:[a-z]\.){1,}[a-z]?$/i.test(normalizedToken) ||
+      /^[a-z]$/i.test(normalizedToken);
+
+    if (isAbbreviation) {
+      continue;
+    }
+
+    const slice = text.slice(start, endIdx).trim();
+    if (slice) parts.push(slice);
+    start = match.index + match[0].length;
+  }
+
+  const tail = text.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts.length > 0 ? parts : [text];
+}
+
+/**
+ * Splits a raw inclusions/exclusions string (newlines, bullets, numbered items,
+ * semicolons, sentence paragraphs, or comma-separated tags) into clean points.
+ */
+export function parsePackagePoints(
+  raw: string,
+  options?: { stripLeadingNumbers?: boolean; allowCommaSplit?: boolean },
+): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  const normalized = trimmed.replace(/\r\n?/g, "\n");
+  const hasExplicitMultiline = normalized.includes("\n");
+  const allowCommaSplit = options?.allowCommaSplit ?? true;
+  const primaryChunks = normalized
+    .split(BULLET_CHAR_SPLIT_RE)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+
+  const results: string[] = [];
+
+  for (const chunk of primaryChunks) {
+    const semiParts = chunk
+      .split(/;/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    for (const semiPart of semiParts) {
+      const numberedMatches = semiPart.match(/(?:^|\s)\d{1,2}[.)]\s+/g);
+      const numberedParts =
+        (numberedMatches?.length ?? 0) >= 2
+          ? semiPart
+              .split(/(?:^|\s+)(?=\d{1,2}[.)]\s+)/)
+              .map((part) => part.trim())
+              .filter(Boolean)
+          : [semiPart];
+
+      for (const part of numberedParts) {
+        const sentenceParts = splitSentenceParagraph(part);
+        const canSplitCommas =
+          allowCommaSplit && !hasExplicitMultiline && sentenceParts.length === 1;
+        const commaParts = canSplitCommas
+          ? sentenceParts.flatMap((sentence) =>
+              sentence
+                .split(/(?<!\d),|,(?!\d)/)
+                .map((item) => item.trim())
+                .filter(Boolean),
+            )
+          : sentenceParts;
+
+        for (const item of commaParts) {
+          let cleaned = item
+            .replace(LEADING_BULLET_RE, "")
+            .replace(/[,;]+$/, "")
+            .trim();
+          if (options?.stripLeadingNumbers) {
+            cleaned = cleaned.replace(LEADING_NUMBER_RE, "").trim();
+          }
+          if (cleaned) {
+            results.push(cleaned);
+          }
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Normalizes a package's inclusions or exclusions list into clean bullet points,
+ * splitting any legacy multi-line, bulleted, or paragraph entries.
+ */
+export function normalizePackagePoints(
+  items?: string[] | string | null,
+  options?: { stripLeadingNumbers?: boolean },
+): string[] {
+  if (!items) return [];
+  const rawList = Array.isArray(items) ? items : [items];
+  const allowCommaSplit = !Array.isArray(items) || rawList.length <= 1;
+  return rawList.flatMap((entry) =>
+    typeof entry === "string"
+      ? parsePackagePoints(entry, { ...options, allowCommaSplit })
+      : [],
+  );
+}
 
 export type PipelineColumnKey = "New" | "Contacted" | "Proposal sent" | "Won" | "Lost";
 
@@ -43,6 +190,122 @@ export function getPipelineColumn(status: LeadStatus): PipelineColumnKey {
   if (status === "Won") return "Won";
   if (status === "Lost") return "Lost";
   return "Proposal sent";
+}
+
+export type LeadFormDetailFields = {
+  name: string;
+  phone: string;
+  email: string;
+  whatsapp: string;
+  city: string;
+  company: string;
+  destination: string;
+  departureCity: string;
+  tripType: string;
+  packageId: string;
+  groupTripId: string;
+  roomPreference: string;
+  travelDate: string;
+  returnDate: string;
+  nights: string;
+  budget: string;
+  budgetType: string;
+  adults: string;
+  children: string;
+  infants: string;
+  hotelCategory: string;
+  mealPlan: string;
+  visaRequired: string;
+  flightRequired: string;
+  source: string;
+  priority: string;
+  assignedTo: string;
+  followUp: string;
+  followUpTime: string;
+  followUpType: string;
+  notes: string;
+};
+
+const LEAD_EXTRA_STRING_FIELDS: readonly Exclude<
+  keyof LeadFormDetailFields,
+  "name" | "phone" | "budget"
+>[] = [
+  "email",
+  "whatsapp",
+  "city",
+  "company",
+  "destination",
+  "departureCity",
+  "tripType",
+  "packageId",
+  "groupTripId",
+  "roomPreference",
+  "travelDate",
+  "returnDate",
+  "nights",
+  "budgetType",
+  "adults",
+  "children",
+  "infants",
+  "hotelCategory",
+  "mealPlan",
+  "visaRequired",
+  "flightRequired",
+  "source",
+  "priority",
+  "assignedTo",
+  "followUp",
+  "followUpTime",
+  "followUpType",
+  "notes",
+];
+
+const LEAD_OPTIONAL_TEXT_FIELDS: readonly Exclude<
+  keyof LeadFormDetailFields,
+  "name" | "phone" | "budget" | "assignedTo"
+>[] = [
+  "email",
+  "whatsapp",
+  "city",
+  "company",
+  "destination",
+  "departureCity",
+  "packageId",
+  "groupTripId",
+  "travelDate",
+  "returnDate",
+  "notes",
+];
+
+/**
+ * Returns true when any field other than `name` and `phone` differs from `baseline`.
+ */
+export function hasLeadDetailsChangedBeyondNameAndPhone(
+  current: LeadFormDetailFields,
+  baseline: LeadFormDetailFields,
+): boolean {
+  if ((Number(current.budget) || 0) !== (Number(baseline.budget) || 0)) {
+    return true;
+  }
+  return LEAD_EXTRA_STRING_FIELDS.some(
+    (field) => current[field].trim() !== baseline[field].trim(),
+  );
+}
+
+/**
+ * Returns true when a newly created lead has any detail entered beyond `name` and `phone`.
+ */
+export function hasNewLeadExtraDetails(
+  current: LeadFormDetailFields,
+  baseline: LeadFormDetailFields,
+  isAdmin = true,
+): boolean {
+  if ((Number(current.budget) || 0) > 0) return true;
+  if (isAdmin && current.assignedTo.trim().length > 0) return true;
+  if (LEAD_OPTIONAL_TEXT_FIELDS.some((field) => current[field].trim().length > 0)) {
+    return true;
+  }
+  return hasLeadDetailsChangedBeyondNameAndPhone(current, baseline);
 }
 
 export function getLeadInitials(name: string): string {
@@ -284,9 +547,15 @@ export type SharedQuoteData = {
   customerName: string;
   destination: string;
   travelDate: string;
+  returnDate?: string;
+  departureCity?: string;
   travellers: number;
+  adults?: number;
+  children?: number;
   tripTitle: string;
   sellingPrice: number;
+  serviceCharge?: number;
+  charges?: Partial<PackageCharges>;
   status: Quote["status"];
   notes: string;
   createdAt: string;
@@ -323,20 +592,32 @@ function fromBase64Url(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-const SHARED_QUOTES_STORAGE_KEY = "shiv_shared_quotes_v1";
-
 export function buildSharedQuoteData(
   quote: Quote,
   matchedPackage?: TravelPackage,
 ): SharedQuoteData {
+  const normalizedInclusions = normalizePackagePoints(matchedPackage?.inclusions, {
+    stripLeadingNumbers: true,
+  });
+  const normalizedExclusions = normalizePackagePoints(matchedPackage?.exclusions, {
+    stripLeadingNumbers: true,
+  });
+  const resolvedItinerary = resolveQuoteItinerary(quote, matchedPackage);
+
   return {
     id: quote.id,
     customerName: quote.customerName,
     destination: quote.destination,
     travelDate: quote.travelDate,
+    ...(quote.returnDate ? { returnDate: quote.returnDate } : {}),
+    ...(matchedPackage?.departureCity ? { departureCity: matchedPackage.departureCity } : {}),
     travellers: quote.travellers,
+    ...(quote.adults !== undefined ? { adults: quote.adults } : {}),
+    ...(quote.children !== undefined ? { children: quote.children } : {}),
     tripTitle: quote.tripTitle,
     sellingPrice: quote.sellingPrice,
+    ...(quote.serviceCharge !== undefined ? { serviceCharge: quote.serviceCharge } : {}),
+    ...(quote.charges ? { charges: quote.charges } : {}),
     status: quote.status,
     notes: quote.notes,
     createdAt: quote.createdAt,
@@ -346,45 +627,29 @@ export function buildSharedQuoteData(
     ...(quote.tokenAmount && quote.tokenAmount > 0 ? { tokenAmount: quote.tokenAmount } : {}),
     ...(quote.roomPreference ? { roomPreference: quote.roomPreference } : {}),
     ...(quote.groupTripId ? { groupTripId: quote.groupTripId } : {}),
-    ...(matchedPackage?.days ? { days: matchedPackage.days, nights: matchedPackage.nights } : {}),
+    ...(quote.days ?? matchedPackage?.days
+      ? {
+          days: quote.days ?? matchedPackage?.days ?? 0,
+          nights:
+            quote.nights ??
+            matchedPackage?.nights ??
+            Math.max((quote.days ?? matchedPackage?.days ?? 1) - 1, 0),
+        }
+      : {}),
     ...(matchedPackage?.hotelCategory ? { hotelCategory: matchedPackage.hotelCategory } : {}),
     ...(matchedPackage?.mealPlan ? { mealPlan: matchedPackage.mealPlan } : {}),
-    ...(matchedPackage?.inclusions?.length ? { inclusions: matchedPackage.inclusions } : {}),
-    ...(matchedPackage?.exclusions?.length ? { exclusions: matchedPackage.exclusions } : {}),
-    ...(quote.itinerary?.length
-      ? { itinerary: quote.itinerary }
-      : matchedPackage?.itinerary?.length
-        ? { itinerary: matchedPackage.itinerary }
-        : {}),
+    ...(normalizedInclusions.length ? { inclusions: normalizedInclusions } : {}),
+    ...(normalizedExclusions.length ? { exclusions: normalizedExclusions } : {}),
+    ...(resolvedItinerary.length ? { itinerary: resolvedItinerary } : {}),
   };
 }
 
-export function saveSharedQuoteCache(quote: Quote, matchedPackage?: TravelPackage): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
-  try {
-    const raw = window.localStorage.getItem(SHARED_QUOTES_STORAGE_KEY);
-    const map = (raw ? JSON.parse(raw) : {}) as Record<string, SharedQuoteData>;
-    map[quote.id] = buildSharedQuoteData(quote, matchedPackage);
-    window.localStorage.setItem(SHARED_QUOTES_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota or serialization errors
-  }
+export function saveSharedQuoteCache(_quote: Quote, _matchedPackage?: TravelPackage): void {
+  // Quotes are stored in the database; browser storage is not used.
 }
 
-export function readSharedQuoteCache(quoteId: string): SharedQuoteData | null {
-  if (typeof window === "undefined" || !window.localStorage) return null;
-  try {
-    const raw = window.localStorage.getItem(SHARED_QUOTES_STORAGE_KEY);
-    if (!raw) return null;
-    const map = JSON.parse(raw) as Record<string, SharedQuoteData>;
-    const direct = map[quoteId];
-    if (direct) return direct;
-    const lower = quoteId.toLowerCase();
-    const matchedKey = Object.keys(map).find((key) => key.toLowerCase() === lower);
-    return matchedKey ? (map[matchedKey] ?? null) : null;
-  } catch {
-    return null;
-  }
+export function readSharedQuoteCache(_quoteId: string): SharedQuoteData | null {
+  return null;
 }
 
 export function encodeQuoteSharePayload(quote: Quote, matchedPackage?: TravelPackage): string {

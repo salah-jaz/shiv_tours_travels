@@ -248,7 +248,11 @@ export function TransactionForm({
                 Type
                 <select
                   className="field-control"
-                  disabled={Boolean(editingTransaction?.paymentId)}
+                  disabled={Boolean(
+                    editingTransaction?.paymentId ||
+                      editingTransaction?.expenseId ||
+                      editingTransaction?.incomeId,
+                  )}
                   value={form.direction}
                   onChange={(event) =>
                     setForm((current) => ({
@@ -331,7 +335,15 @@ export function TransactionForm({
               </div>
               <div>
                 <span>Status</span>
-                <strong>{editingTransaction?.paymentId ? `Linked ${editingTransaction.paymentId}` : "Manual"}</strong>
+                <strong>
+                  {editingTransaction?.paymentId
+                    ? `Payment ${editingTransaction.paymentId}`
+                    : editingTransaction?.incomeId
+                      ? `Income ${editingTransaction.incomeId}`
+                      : editingTransaction?.expenseId
+                        ? `Expense ${editingTransaction.expenseId}`
+                        : "Manual"}
+                </strong>
               </div>
             </div>
           </PackageFormSection>
@@ -343,7 +355,11 @@ export function TransactionForm({
           <Sparkles size={14} />
           {editingTransaction?.paymentId
             ? `Linked to booking payment ${editingTransaction.paymentId} — edits sync automatically`
-            : "Ledger updates immediately recalculate account cash & bank balances"}
+            : editingTransaction?.incomeId
+              ? `Linked to income ${editingTransaction.incomeId} — edits sync automatically`
+              : editingTransaction?.expenseId
+                ? `Linked to expense ${editingTransaction.expenseId} — edits sync automatically`
+                : "Ledger updates immediately recalculate account cash & bank balances"}
         </span>
         <div className="lead-footer-actions">
           <Button variant="outline" type="button" onClick={onCancel}>

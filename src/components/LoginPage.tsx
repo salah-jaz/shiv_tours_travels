@@ -12,14 +12,20 @@ import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { WaterBackdrop } from "@/components/WaterThemeEffects";
+import { loadAgencySettings, type AgencySettings } from "@/lib/agency-settings";
 
 type LoginPageProps = {
   onLogin: (identifier: string, password: string) => { ok: boolean; error?: string };
   isDark: boolean;
   onToggleTheme: () => void;
+  agencySettings?: AgencySettings;
 };
 
-export function LoginPage({ onLogin, isDark, onToggleTheme }: LoginPageProps) {
+export function LoginPage({ onLogin, isDark, onToggleTheme, agencySettings }: LoginPageProps) {
+  const settings = agencySettings ?? loadAgencySettings();
+  const brandName = settings.companyName.trim() || "Shiv Travels and Holidays";
+  const brandShort = settings.brandShortName.trim() || "SHIV";
+  const brandLogo = settings.logoDataUrl.trim();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -46,13 +52,17 @@ export function LoginPage({ onLogin, isDark, onToggleTheme }: LoginPageProps) {
       <WaterBackdrop />
 
       <div className="login-page-toolbar">
-        <div className="login-brand" aria-label="SHIV Travels">
-          <span className="brand-mark">
-            <Compass size={18} />
+        <div className="login-brand" aria-label={brandName}>
+          <span className="brand-mark" data-has-logo={Boolean(brandLogo)}>
+            {brandLogo ? (
+              <img src={brandLogo} alt={brandName} className="brand-logo-img" />
+            ) : (
+              <Compass size={18} />
+            )}
           </span>
           <span className="brand-copy">
             <span className="brand-caption">Travel Desk</span>
-            <span className="brand-word">SHIV Travels</span>
+            <span className="brand-word">{brandName}</span>
           </span>
         </div>
 
@@ -79,7 +89,7 @@ export function LoginPage({ onLogin, isDark, onToggleTheme }: LoginPageProps) {
             </div>
             <div>
               <span className="eyebrow">Authorized Access</span>
-              <h1 className="login-card-title">Sign in to SHIV Desk</h1>
+              <h1 className="login-card-title">Sign in to {brandShort} Desk</h1>
             </div>
           </div>
 

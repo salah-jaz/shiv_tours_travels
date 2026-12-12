@@ -16,10 +16,12 @@ import {
 } from "@/lib/travel-itinerary";
 
 describe("travel itinerary time slots", () => {
-  it("creates a day with default 10:00 and 12:00 time slots", () => {
+  it("creates a day with empty title/detail placeholders and no automatic time slots", () => {
     const day1 = createItineraryDay(1);
     expect(day1.day).toBe("Day 01");
-    expect(day1.slots.map((slot) => slot.time)).toEqual(["10:00", "12:00"]);
+    expect(day1.title).toBe("");
+    expect(day1.detail).toBe("");
+    expect(day1.slots).toEqual([]);
   });
 
   it("formats 24-hour times into readable 12-hour labels", () => {
@@ -36,8 +38,10 @@ describe("travel itinerary time slots", () => {
     let days = [day1, day2];
 
     days = addTimeSlotToDay(days, day1.id);
+    days = addTimeSlotToDay(days, day1.id);
+    days = addTimeSlotToDay(days, day1.id);
     expect(days[0]!.slots.map((slot) => slot.time)).toEqual(["10:00", "12:00", "14:00"]);
-    expect(days[1]!.slots).toHaveLength(2);
+    expect(days[1]!.slots).toHaveLength(0);
 
     const firstSlotId = days[0]!.slots[0]!.id;
     days = updateTimeSlotInDay(days, day1.id, firstSlotId, {
@@ -68,7 +72,9 @@ describe("travel itinerary time slots", () => {
 
   it("detects unsorted slots and sorts them chronologically with empty times last", () => {
     const day1 = createItineraryDay(1);
-    const daysWithExtra = addTimeSlotToDay([day1], day1.id);
+    let daysWithExtra = addTimeSlotToDay([day1], day1.id);
+    daysWithExtra = addTimeSlotToDay(daysWithExtra, day1.id);
+    daysWithExtra = addTimeSlotToDay(daysWithExtra, day1.id);
     const thirdSlotId = daysWithExtra[0]!.slots[2]!.id;
 
     const outOfOrder = updateTimeSlotInDay(daysWithExtra, day1.id, thirdSlotId, {

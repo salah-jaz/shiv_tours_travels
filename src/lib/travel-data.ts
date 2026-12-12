@@ -46,7 +46,7 @@ export type PackageCustomExpense = {
   amount: number;
 };
 
-export type PackagePricingBasis = "Per Person" | "Per Couple" | "Per Group";
+export type PackagePricingBasis = "Per Person" | "Per Couple" | "Family";
 
 export type TravelPackage = {
   id: string;
@@ -72,6 +72,7 @@ export type TravelPackage = {
   costTotal?: number;
   notes?: string;
   itinerary?: ItineraryDay[];
+  vendorSelection?: LeadVendorSelection;
 };
 
 export type BookingStatus =
@@ -166,6 +167,7 @@ export type Booking = {
   adults?: number;
   children?: number;
   vendorPricing?: QuoteVendorPricing;
+  charges?: Partial<PackageCharges>;
   groupTripId?: string;
   memberIds?: string[];
   requiredDocs?: string[];
@@ -180,13 +182,19 @@ export type LeadVendorSelection = {
   vendorId: string;
   vendorName?: string;
   vendorCompany?: string;
+  rateOptionId?: string;
+  rateOptionName?: string;
   currency: string;
   adultRate: number;
   childRate: number;
   sameChildRate?: boolean;
+  adults?: number;
+  children?: number;
   commissionType: VendorCommissionType;
   commissionValue: number;
   exchangeRate: number;
+  conversionPercent?: number;
+  conversionAmount?: number;
   updatedAt?: string;
 };
 
@@ -194,6 +202,8 @@ export type QuoteVendorPricing = {
   vendorId: string;
   vendorName: string;
   vendorCompany?: string;
+  rateOptionId?: string;
+  rateOptionName?: string;
   country: string;
   currency: string;
   exchangeRate: number;
@@ -213,6 +223,38 @@ export type QuoteVendorPricing = {
   commissionInr: number;
   totalVendorCostInr: number;
   totalWithCommissionInr?: number;
+  conversionPercent?: number;
+  conversionAmountInr?: number;
+  totalWithConversionInr?: number;
+};
+
+export type VendorRateCard = {
+  flights?: number;
+  hotels?: number;
+  food?: number;
+  transport?: number;
+  activities?: number;
+  sightseeing?: number;
+  tourGuide?: number;
+  visaPermits?: number;
+  desertSafari?: number;
+  other?: number;
+  [key: string]: number | undefined;
+};
+
+export type VendorCustomExpense = {
+  id: string;
+  label: string;
+  amount: number;
+  enabled?: boolean;
+};
+
+export type VendorRateOption = {
+  id: string;
+  packageName: string;
+  adultRate: number;
+  childRate: number;
+  sameChildRate?: boolean;
 };
 
 export type Vendor = {
@@ -221,14 +263,9 @@ export type Vendor = {
   company: string;
   email?: string;
   phone?: string;
-  rateCard?: {
-    flights?: number;
-    hotels?: number;
-    food?: number;
-    transport?: number;
-    activities?: number;
-    other?: number;
-  };
+  rateCard?: VendorRateCard;
+  customRateCard?: VendorCustomExpense[];
+  rateOptions?: VendorRateOption[];
   city: string;
   country: string;
   services: string[];
@@ -380,6 +417,7 @@ export type Quote = {
   children?: number;
   vendorPricing?: QuoteVendorPricing;
   serviceCharge?: number;
+  charges?: Partial<PackageCharges>;
   expenseBreakdown?: ExpenseBreakdown;
   itinerary?: ItineraryDay[];
   groupTripId?: string;
@@ -400,6 +438,7 @@ export type Payment = {
   note: string;
   accountId?: string;
   transactionId?: string;
+  incomeId?: string;
 };
 
 export type AccountType = "Cash" | "Bank";
@@ -425,6 +464,77 @@ export type AccountTransaction = {
   kind: "opening" | "entry";
   createdAt: string;
   paymentId?: string;
+  expenseId?: string;
+  incomeId?: string;
+  category?: string;
+};
+
+export type IncomeStatus = "Received" | "Pending";
+
+export type IncomeCategoryType =
+  | "Booking Payment"
+  | "Package Margin"
+  | "Vendor Commission"
+  | "Visa & Service Fee"
+  | "Flight & Ticketing Fee"
+  | "Forex & Insurance"
+  | "Group Trip Collection"
+  | "Refund & Cashback"
+  | "Other Income";
+
+export type Income = {
+  id: string;
+  title: string;
+  category: IncomeCategoryType;
+  amount: number;
+  date: string;
+  status: IncomeStatus;
+  paymentMethod: PaymentMethod;
+  accountId?: string;
+  customerId?: string;
+  customerName?: string;
+  bookingId?: string;
+  vendorId?: string;
+  vendorName?: string;
+  reference?: string;
+  notes?: string;
+  transactionId?: string;
+  paymentId?: string;
+  createdAt: string;
+};
+
+export type ExpenseStatus = "Paid" | "Pending" | "Reimbursable";
+
+export type ExpenseCategoryType =
+  | "Flights"
+  | "Hotels"
+  | "Transport"
+  | "Food & Dining"
+  | "Activities"
+  | "Visa & Permits"
+  | "Vendor Payout"
+  | "Office & Operations"
+  | "Marketing"
+  | "Staff & Payroll"
+  | "Other";
+
+export type Expense = {
+  id: string;
+  title: string;
+  category: ExpenseCategoryType;
+  amount: number;
+  date: string;
+  status: ExpenseStatus;
+  paymentMethod: PaymentMethod;
+  accountId?: string;
+  vendorId?: string;
+  vendorName?: string;
+  bookingId?: string;
+  reference?: string;
+  notes?: string;
+  transactionId?: string;
+  paymentId?: string;
+  createdAt: string;
 };
 
 export type GroupTripStatus =

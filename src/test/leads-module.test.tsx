@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeskSnapshot } from "@/lib/desk-api";
+import { QUOTE_BROCHURE_IMAGES } from "@/lib/quote-print";
 import { PublicQuoteView } from "@/components/PublicQuoteView";
 import {
   addDaysToIsoDate,
@@ -425,20 +426,15 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       fireEvent.drop(targetCol, { dataTransfer });
     };
 
-    // 1. Create a new lead -> starts in New column
+    // 1. Create a new lead with only Name & Phone -> starts in New column (Confirm hidden in New)
     fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
     const leadFormPage = screen.getByRole("region", { name: "New lead" });
+    expect(within(leadFormPage).getByLabelText("Destination interest")).not.toBeRequired();
     fireEvent.change(within(leadFormPage).getByLabelText("Full name"), {
       target: { value: "Kaja Moideen" },
     });
     fireEvent.change(within(leadFormPage).getByLabelText("Phone"), {
       target: { value: "+91 89562 35698" },
-    });
-    fireEvent.change(within(leadFormPage).getByLabelText("Destination interest"), {
-      target: { value: "Maldives" },
-    });
-    fireEvent.change(within(leadFormPage).getByLabelText("Budget (₹)"), {
-      target: { value: "75000" },
     });
     fireEvent.click(within(leadFormPage).getByRole("button", { name: /Save Lead/i }));
 
@@ -448,6 +444,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     expect(
       within(screen.getByRole("region", { name: "New column" })).getByText("Kaja Moideen"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Confirm and book lead Kaja Moideen" }),
+    ).not.toBeInTheDocument();
 
     // 2. New -> Won directly must be blocked
     dragCardToColumn("Kaja Moideen", "New column", "Won column");
@@ -458,12 +457,29 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       within(screen.getByRole("region", { name: "Won column" })).queryByText("Kaja Moideen"),
     ).not.toBeInTheDocument();
 
-    // 3. New -> Contacted moves directly without opening quotation form
-    dragCardToColumn("Kaja Moideen", "New column", "Contacted column");
+    // 3. Entering other details on New lead automatically moves it to Contacted (Confirm still hidden in Contacted)
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Kaja Moideen" }));
+    const editNewLead = screen.getByRole("region", { name: /Edit Lead · Kaja Moideen/i });
+    fireEvent.change(within(editNewLead).getByLabelText("Destination interest"), {
+      target: { value: "Maldives" },
+    });
+    fireEvent.change(within(editNewLead).getByLabelText("Budget (₹)"), {
+      target: { value: "75000" },
+    });
+    expect(
+      within(within(editNewLead).getByRole("group", { name: "Lead status" })).getByRole(
+        "button",
+        { name: "Contacted" },
+      ),
+    ).toHaveAttribute("data-active", "true");
+    fireEvent.click(within(editNewLead).getByRole("button", { name: /Update Lead/i }));
     expect(screen.queryByRole("region", { name: "New Quote" })).not.toBeInTheDocument();
     expect(
       within(screen.getByRole("region", { name: "Contacted column" })).getByText("Kaja Moideen"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Confirm and book lead Kaja Moideen" }),
+    ).not.toBeInTheDocument();
 
     // 4. Contacted -> Won directly must be blocked
     dragCardToColumn("Kaja Moideen", "Contacted column", "Won column");
@@ -498,6 +514,9 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       within(screen.getByRole("region", { name: "Proposal sent column" })).getByText(
         "Kaja Moideen",
       ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Confirm and book lead Kaja Moideen" }),
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole("region", { name: "Contacted column" })).queryByText("Kaja Moideen"),
@@ -844,18 +863,38 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     await waitFor(() => {
       const sheet = screen.getByRole("region", { name: "Printable quotation QT-772" });
       expect(sheet).toBeInTheDocument();
-      expect(within(sheet).getByRole("heading", { name: "Dubai 5 Days Package" })).toBeInTheDocument();
-      expect(within(sheet).getByText("Summary Sheet")).toBeInTheDocument();
-      expect(within(sheet).getByText("Day-by-Day Itinerary")).toBeInTheDocument();
-      expect(within(sheet).getByText("Package Investment")).toBeInTheDocument();
-      expect(within(sheet).getByText("Terms and Conditions")).toBeInTheDocument();
-      expect(within(sheet).getByText("Account Details")).toBeInTheDocument();
-      expect(within(sheet).getByText("THE SHIV STANDARD")).toBeInTheDocument();
+      expect(sheet.querySelectorAll(".sh-folio-page")).toHaveLength(8);
+      expect(within(sheet).getByRole("heading", { name: "TRIP OVERVIEW" })).toBeInTheDocument();
+      expect(within(sheet).getByRole("article", { name: "Trip Summary" })).toBeInTheDocument();
+      expect(within(sheet).getAllByRole("heading", { name: "Dubai" })).toHaveLength(2);
+      expect(within(sheet).getAllByText("QT-772").length).toBeGreaterThanOrEqual(2);
+      expect(within(sheet).getAllByText("Dubai 5 Days Package").length).toBeGreaterThanOrEqual(2);
+      expect(within(sheet).queryByRole("heading", { name: "Itinerary" })).not.toBeInTheDocument();
+      expect(
+        within(sheet).queryByRole("region", { name: "Inclusion and Exclusion" }),
+      ).not.toBeInTheDocument();
+      expect(within(sheet).queryByText("INCLUSION")).not.toBeInTheDocument();
+      expect(within(sheet).queryByText("EXCLUSION")).not.toBeInTheDocument();
+      expect(
+        within(sheet).queryByText(/Private airport & station pick-up/i),
+      ).not.toBeInTheDocument();
+      expect(within(sheet).getByRole("heading", { name: "Terms and Conditions" })).toBeInTheDocument();
+      expect(within(sheet).getByText(/cancellations requested within 30 days/i)).toBeInTheDocument();
+      expect(within(sheet).queryByText("Summary Sheet")).not.toBeInTheDocument();
+      expect(within(sheet).queryByText("Package Investment")).not.toBeInTheDocument();
+      expect(within(sheet).queryByText("Account Details")).not.toBeInTheDocument();
+      expect(within(sheet).queryByText("THE SHIV STANDARD")).not.toBeInTheDocument();
+      const brochureImgs = sheet.querySelectorAll<HTMLImageElement>(".sh-folio-brochure-image");
+      expect(brochureImgs).toHaveLength(5);
+      expect(Array.from(brochureImgs).map((img) => img.getAttribute("src"))).toEqual(
+        QUOTE_BROCHURE_IMAGES,
+      );
       expect(within(sheet).queryByText(/FEW OF OUR CLIENTS/i)).not.toBeInTheDocument();
       expect(within(sheet).queryByText(/GT HOLIDAYS/i)).not.toBeInTheDocument();
       expect(within(sheet).queryByText(/travel, world class/i)).not.toBeInTheDocument();
       expect(printSpy).toHaveBeenCalled();
     });
+    fireEvent(window, new Event("afterprint"));
 
     // 4. Convert to Trip from Quotes opens pre-filled Booking form (does not auto-create booking); Back cancels cleanly
     const quotesTable = screen.getByRole("table");
@@ -955,7 +994,7 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     expect(screen.getByText("Owner: Riya")).toBeInTheDocument();
   }, 35000);
 
-  it("allows creating a lead without entering Budget (₹)", async () => {
+  it("allows creating a lead with only Name & Phone in New and auto-moves to Contacted when Destination is entered without Budget (₹)", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
@@ -970,15 +1009,13 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     const budgetInput = within(leadFormPage).getByLabelText("Budget (₹)");
     expect(budgetInput).not.toBeRequired();
     expect(budgetInput).toHaveValue(null);
+    expect(within(leadFormPage).getByLabelText("Destination interest")).not.toBeRequired();
 
     fireEvent.change(within(leadFormPage).getByLabelText("Full name"), {
       target: { value: "Suresh Babu" },
     });
     fireEvent.change(within(leadFormPage).getByLabelText("Phone"), {
       target: { value: "+91 98400 12345" },
-    });
-    fireEvent.change(within(leadFormPage).getByLabelText("Destination interest"), {
-      target: { value: "Singapore" },
     });
     fireEvent.click(within(leadFormPage).getByRole("button", { name: /Save Lead/i }));
 
@@ -987,6 +1024,28 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     });
     expect(
       within(screen.getByRole("region", { name: "New column" })).getByText("Suresh Babu"),
+    ).toBeInTheDocument();
+
+    // Updating only Name keeps Suresh Babu in New
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Suresh Babu" }));
+    const renamePage = screen.getByRole("region", { name: /Edit Lead · Suresh Babu/i });
+    fireEvent.change(within(renamePage).getByLabelText("Full name"), {
+      target: { value: "Suresh B." },
+    });
+    fireEvent.click(within(renamePage).getByRole("button", { name: /Update Lead/i }));
+    expect(
+      within(screen.getByRole("region", { name: "New column" })).getByText("Suresh B."),
+    ).toBeInTheDocument();
+
+    // Adding Destination (still without Budget) automatically moves to Contacted
+    fireEvent.click(screen.getByRole("button", { name: "Edit lead Suresh B." }));
+    const editDestPage = screen.getByRole("region", { name: /Edit Lead · Suresh B\./i });
+    fireEvent.change(within(editDestPage).getByLabelText("Destination interest"), {
+      target: { value: "Singapore" },
+    });
+    fireEvent.click(within(editDestPage).getByRole("button", { name: /Update Lead/i }));
+    expect(
+      within(screen.getByRole("region", { name: "Contacted column" })).getByText("Suresh B."),
     ).toBeInTheDocument();
   }, 15000);
 
@@ -1339,10 +1398,7 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
       "aria-current",
       "page",
     );
-    expect(within(nav).getByRole("button", { name: "Trip Builder" })).not.toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    expect(within(nav).queryByRole("button", { name: "Trip Builder" })).not.toBeInTheDocument();
     const builderPage = screen.getByRole("region", { name: "Build Custom Trip" });
     expect(within(builderPage).getByLabelText("Name")).toHaveValue("Arjun Kapoor");
     expect(within(builderPage).getByLabelText("Linked pipeline records")).toHaveTextContent(
@@ -1813,5 +1869,238 @@ describe("Leads Pipeline & Callbacks Workflow", () => {
     expect(within(region).getByText("Personal shopping")).toBeInTheDocument();
     expect(within(region).getAllByText("₹1,45,000").length).toBeGreaterThanOrEqual(1);
     expect(within(region).queryByText("₹1,12,000")).not.toBeInTheDocument();
+    const printSheet = screen.getByRole("region", { name: "Printable quotation QT-888" });
+    expect(printSheet.querySelectorAll(".sh-folio-page")).toHaveLength(9);
+    expect(within(printSheet).getByRole("heading", { name: "TRIP OVERVIEW" })).toBeInTheDocument();
+    expect(within(printSheet).getByRole("article", { name: "Trip Summary" })).toBeInTheDocument();
+    expect(within(printSheet).getAllByRole("heading", { name: "Bali" })).toHaveLength(2);
+    expect(within(printSheet).getAllByText("6 Days / 5 Nights")).toHaveLength(2);
+    expect(within(printSheet).getByText("Private Villa")).toBeInTheDocument();
+    expect(within(printSheet).getByText("Personal shopping")).toBeInTheDocument();
+    expect(within(printSheet).getAllByText("₹1,45,000").length).toBeGreaterThanOrEqual(1);
+    expect(within(printSheet).getByRole("heading", { name: "Terms and Conditions" })).toBeInTheDocument();
+    expect(within(printSheet).queryByText("Account Details")).not.toBeInTheDocument();
+    const brochureImgs = printSheet.querySelectorAll<HTMLImageElement>(".sh-folio-brochure-image");
+    expect(brochureImgs).toHaveLength(5);
+    expect(Array.from(brochureImgs).map((img) => img.getAttribute("src"))).toEqual(
+      QUOTE_BROCHURE_IMAGES,
+    );
   });
+
+  it("hides Confirm and Join Batch buttons in New and Contacted across Board, List, and Callbacks views, and shows them in Proposal sent", async () => {
+    const baseSnapshot = makeSnapshot();
+    mockFetchDeskSnapshot.mockResolvedValueOnce({
+      ...baseSnapshot,
+      leads: [
+        {
+          id: "LD-901",
+          name: "New Regular",
+          email: "",
+          phone: "+91 98400 90001",
+          destination: "",
+          budget: 0,
+          travellers: 2,
+          source: "Website",
+          status: "New",
+          notes: "",
+          createdAt: TODAY_LABEL,
+          followUp: TODAY_LABEL,
+        },
+        {
+          id: "LD-902",
+          name: "Contacted Group",
+          email: "",
+          phone: "+91 98400 90002",
+          destination: "Kashmir",
+          tripType: "Group Tour",
+          groupTripId: "GT-900",
+          budget: 50000,
+          travellers: 2,
+          source: "Instagram",
+          status: "Contacted",
+          notes: "",
+          createdAt: TODAY_LABEL,
+          followUp: TODAY_LABEL,
+        },
+        {
+          id: "LD-903",
+          name: "Proposal Regular",
+          email: "prop@example.com",
+          phone: "+91 98400 90003",
+          destination: "Bali",
+          budget: 120000,
+          travellers: 2,
+          source: "Website",
+          status: "Proposal sent",
+          notes: "",
+          createdAt: TODAY_LABEL,
+          followUp: TODAY_LABEL,
+        },
+        {
+          id: "LD-904",
+          name: "Proposal Group",
+          email: "group@example.com",
+          phone: "+91 98400 90004",
+          destination: "Kashmir",
+          tripType: "Group Tour",
+          groupTripId: "GT-900",
+          budget: 75000,
+          travellers: 3,
+          source: "Instagram",
+          status: "Proposal sent",
+          notes: "",
+          createdAt: TODAY_LABEL,
+          followUp: TODAY_LABEL,
+        },
+      ],
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+
+    // 1. Board view: hidden for New & Contacted, visible for Proposal sent
+    expect(
+      screen.queryByRole("button", { name: "Confirm and book lead New Regular" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Join batch for lead Contacted Group" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Confirm and book lead Proposal Regular" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Join batch for lead Proposal Group" }),
+    ).toBeInTheDocument();
+
+    // 2. List view: expand each row and verify hidden for New & Contacted, visible for Proposal sent
+    fireEvent.click(screen.getByRole("button", { name: "List view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand lead New Regular" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand lead Contacted Group" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand lead Proposal Regular" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand lead Proposal Group" }));
+
+    const newExpandRow = screen.getByText("New Regular").closest("tr")!.nextElementSibling as HTMLElement;
+    const contactedExpandRow = screen.getByText("Contacted Group").closest("tr")!.nextElementSibling as HTMLElement;
+    const proposalRegularExpandRow = screen.getByText("Proposal Regular").closest("tr")!.nextElementSibling as HTMLElement;
+    const proposalGroupExpandRow = screen.getByText("Proposal Group").closest("tr")!.nextElementSibling as HTMLElement;
+
+    expect(
+      within(newExpandRow).queryByRole("button", { name: /Confirm/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(contactedExpandRow).queryByRole("button", { name: /Join Batch/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(proposalRegularExpandRow).getByRole("button", { name: /Confirm/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(proposalGroupExpandRow).getByRole("button", { name: /Join Batch/i }),
+    ).toBeInTheDocument();
+
+    // 3. Callbacks view: hidden for New & Contacted, visible for Proposal sent
+    fireEvent.click(screen.getByRole("tab", { name: /Callbacks/i }));
+    expect(
+      screen.queryByRole("button", { name: "Confirm and book lead New Regular" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Join batch for lead Contacted Group" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Confirm and book lead Proposal Regular" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Join batch for lead Proposal Group" }),
+    ).toBeInTheDocument();
+  }, 20000);
+
+  it("keeps New Lead form open and avoids duplicate customer creation when using Quick Add Client", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
+
+    const leadPage = screen.getByRole("region", { name: "New lead" });
+    fireEvent.click(within(leadPage).getByRole("button", { name: /Quick add client/i }));
+
+    const quickDialog = screen.getByRole("dialog", { name: /Quick Add Client/i });
+    fireEvent.change(within(quickDialog).getByLabelText("Client Name"), {
+      target: { value: "Siddiq" },
+    });
+    fireEvent.change(within(quickDialog).getByLabelText("Client Phone"), {
+      target: { value: "7854218545" },
+    });
+    fireEvent.click(within(quickDialog).getByRole("button", { name: /Add Client/i }));
+
+    // Quick Add dialog closes, New Lead page MUST stay open, and client is NOT duplicated
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("region", { name: "New lead" })).toBeInTheDocument();
+    expect(within(leadPage).getByLabelText("Full name")).toHaveValue("Siddiq");
+    expect(within(leadPage).getByLabelText("Phone")).toHaveValue("7854218545");
+
+    // Verify customer was created only once and lead was NOT prematurely saved
+    const lastSaveCall = mockSaveDeskSnapshot.mock.calls.at(-1)?.[0] as DeskSnapshot | undefined;
+    expect(lastSaveCall).toBeDefined();
+    const siddiqMatches = lastSaveCall!.customers.filter(
+      (c) => c.phone.replace(/\D/g, "") === "7854218545",
+    );
+    expect(siddiqMatches).toHaveLength(1);
+    expect(lastSaveCall!.leads.some((l) => l.name === "Siddiq")).toBe(false);
+  }, 20000);
+
+  it("opens New Lead with all manual entry fields blank and no pre-filled trip defaults", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Lead/i }));
+
+    const leadPage = screen.getByRole("region", { name: "New lead" });
+
+    expect(within(leadPage).getByLabelText("Phone")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Full name")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Destination interest")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Duration (Nights)")).toHaveValue(null);
+    expect(within(leadPage).getByLabelText("Adults (12+ yrs)")).toHaveValue(null);
+    expect(within(leadPage).getByLabelText("Children")).toHaveValue(null);
+    expect(within(leadPage).getByLabelText("Budget (₹)")).toHaveValue(null);
+    expect(within(leadPage).getByLabelText("Follow-up date")).toHaveValue("");
+    expect(within(leadPage).getByLabelText(/Follow-up time/i)).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Source")).toHaveValue("");
+
+    const priorityGroup = within(leadPage).getByRole("group", { name: "Lead priority" });
+    for (const label of ["Hot", "Warm", "Cold"]) {
+      expect(within(priorityGroup).getByRole("button", { name: label })).toHaveAttribute(
+        "data-active",
+        "false",
+      );
+    }
+
+    fireEvent.click(
+      within(leadPage).getByRole("button", { name: /Package, Stay & Travel Preferences/i }),
+    );
+    expect(within(leadPage).getByLabelText("Trip type / occasion")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Infants")).toHaveValue(null);
+    expect(within(leadPage).getByLabelText("Hotel category")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Meal plan")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Flights")).toHaveValue("");
+    expect(within(leadPage).getByLabelText("Visa")).toHaveValue("");
+
+    fireEvent.click(within(leadPage).getByRole("button", { name: /\+ Basis & Channel/i }));
+    expect(within(leadPage).getByLabelText("Budget basis")).toHaveValue("Total Trip");
+    expect(within(leadPage).getByLabelText("Next follow-up via")).toHaveValue("");
+  }, 15000);
 });

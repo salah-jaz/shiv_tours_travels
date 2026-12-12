@@ -90,6 +90,31 @@ const makeSnapshot = (): DeskSnapshot => ({
       pending: 0,
       rating: "4.8",
     },
+    {
+      id: "VD-104",
+      name: "Arjun Nair",
+      company: "Kerala Backwater DMC",
+      city: "Kochi",
+      country: "India",
+      email: "arjun@keraladmc.test",
+      phone: "+91 98470 11223",
+      services: ["Hotels", "Transfers", "Desert Safari"],
+      currency: "INR",
+      rate: 5500,
+      adultRate: 5500,
+      childRate: 4000,
+      sameChildRate: false,
+      rateCard: {
+        hotels: 3500,
+        transport: 1500,
+      },
+      customRateCard: [
+        { id: "VEXP-1", label: "Houseboat Stay", amount: 500, enabled: true },
+      ],
+      terms: "Net 7 days",
+      pending: 0,
+      rating: "4.9",
+    },
   ],
   customers: [
     {
@@ -290,7 +315,7 @@ describe("Vendor Module, Lead Vendor & Commission Tab, Quote Integration & Persi
     });
     expect(within(addPage).getByLabelText("Operating Currency")).toHaveValue("MYR");
 
-    fireEvent.change(within(addPage).getByLabelText("City"), {
+    fireEvent.change(within(addPage).getByLabelText("State"), {
       target: { value: "Kuala Lumpur" },
     });
     fireEvent.change(within(addPage).getByLabelText("Adult Rate (MYR)"), {
@@ -565,5 +590,570 @@ describe("Vendor Module, Lead Vendor & Commission Tab, Quote Integration & Persi
     expect(within(addPage).getByRole("button", { name: /Use custom country/i })).toBeInTheDocument();
     fireEvent.click(within(addPage).getByRole("button", { name: /Use custom country/i }));
     expect(countryInput.value).toBe("Zanzibar");
+  }, 20000);
+
+  it("hides Services & Local Rate Card and Contracted Daily Rate, and supports multiple Package Name quote options per vendor", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Vendors" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add Partner DMC/i }));
+
+    const addPage = screen.getByRole("region", { name: /Add International DMC Partner/i });
+
+    // Services & Local Rate Card section and Contracted Daily Rate field must NOT appear
+    expect(within(addPage).queryByText(/Services & Local Rate Card/i)).not.toBeInTheDocument();
+    expect(within(addPage).queryByLabelText(/Contracted Daily Rate/i)).not.toBeInTheDocument();
+
+    fireEvent.change(within(addPage).getByLabelText("Lead Coordinator"), {
+      target: { value: "Zayd Al Harthy" },
+    });
+    fireEvent.change(within(addPage).getByLabelText("Company Name"), {
+      target: { value: "Arabian Luxe DMC" },
+    });
+    fireEvent.change(within(addPage).getByLabelText("Country"), { target: { value: "Dubai" } });
+    fireEvent.change(within(addPage).getByLabelText("State"), { target: { value: "Dubai" } });
+
+    // Option 1: Premium 1500 / 1300
+    const option1 = within(addPage).getByRole("group", { name: "Package Option 1" });
+    fireEvent.change(within(option1).getByLabelText("Package Name"), {
+      target: { value: "Premium" },
+    });
+    fireEvent.change(within(option1).getByLabelText("Adult Rate (AED)"), {
+      target: { value: "1500" },
+    });
+    fireEvent.change(within(option1).getByLabelText("Child Rate (AED)"), {
+      target: { value: "1300" },
+    });
+
+    // Add Option 2: Standard 1000 / 800
+    fireEvent.click(within(addPage).getByRole("button", { name: /Add Package Option/i }));
+    const option2 = within(addPage).getByRole("group", { name: "Package Option 2" });
+    fireEvent.change(within(option2).getByLabelText("Package Name"), {
+      target: { value: "Standard" },
+    });
+    fireEvent.change(within(option2).getByLabelText("Adult Rate (AED)"), {
+      target: { value: "1000" },
+    });
+    fireEvent.change(within(option2).getByLabelText("Child Rate (AED)"), {
+      target: { value: "800" },
+    });
+
+    fireEvent.click(within(addPage).getByRole("button", { name: /Register Partner DMC/i }));
+    expect(screen.getByText("Arabian Luxe DMC")).toBeInTheDocument();
+
+    await waitFor(() => {
+      const lastSaveCall = mockSaveDeskSnapshot.mock.calls.at(-1)?.[0] as DeskSnapshot | undefined;
+      expect(lastSaveCall).toBeDefined();
+      const savedVendor = lastSaveCall!.vendors.find((v) => v.company === "Arabian Luxe DMC");
+      expect(savedVendor?.rateOptions).toHaveLength(2);
+      expect(savedVendor?.rateOptions?.[0]).toMatchObject({
+        packageName: "Premium",
+        adultRate: 1500,
+        childRate: 1300,
+      });
+      expect(savedVendor?.rateOptions?.[1]).toMatchObject({
+        packageName: "Standard",
+        adultRate: 1000,
+        childRate: 800,
+      });
+    });
+  }, 20000);
+
+  it("defaults Package Vendor Details to With Vendor (DMC), shows Package Expenses only for Travels Direct, and supports selecting vendor package options", async () => {
+    const snapshot = makeSnapshot();
+    snapshot.vendors.unshift({
+      id: "VD-105",
+      name: "Zayd Al Harthy",
+      company: "Arabian Luxe DMC",
+      city: "Dubai",
+      country: "Dubai",
+      services: ["Hotels", "Transfers"],
+      currency: "AED",
+      rate: 1500,
+      adultRate: 1500,
+      childRate: 1300,
+      sameChildRate: false,
+      rateOptions: [
+        { id: "OPT-PREM", packageName: "Premium", adultRate: 1500, childRate: 1300, sameChildRate: false },
+        { id: "OPT-STD", packageName: "Standard", adultRate: 1000, childRate: 800, sameChildRate: false },
+      ],
+      terms: "Net 14 days",
+      pending: 0,
+      rating: "4.9",
+    });
+    mockFetchDeskSnapshot.mockResolvedValue(snapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Packages" }));
+    fireEvent.click(screen.getByRole("button", { name: /Create Package/i }));
+
+    const pkgFormPage = screen.getByRole("region", { name: "Create Turnkey Program" });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Title"), {
+      target: { value: "Dubai Explorer 5D" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Destination"), {
+      target: { value: "Dubai" },
+    });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Nights"), { target: { value: "4" } });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Days"), { target: { value: "5" } });
+
+    // Default mode is With Vendor (DMC) first, and Package Expenses is hidden
+    const modeGroup = within(pkgFormPage).getByRole("group", {
+      name: "Package cost handling mode",
+    });
+    const modeButtons = within(modeGroup).getAllByRole("button");
+    expect(modeButtons[0]).toHaveTextContent(/With Vendor \(DMC\)/i);
+    expect(modeButtons[0]).toHaveAttribute("aria-pressed", "true");
+    expect(modeButtons[1]).toHaveTextContent(/Travels Direct/i);
+    expect(within(pkgFormPage).queryByText(/Package Expenses \(Per Person\)/i)).not.toBeInTheDocument();
+
+    // Switching to Travels Direct reveals Package Expenses (Per Person)
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Travels Direct/i }));
+    expect(within(pkgFormPage).getByText(/Package Expenses \(Per Person\)/i)).toBeInTheDocument();
+
+    // Switch back to With Vendor (DMC) -> Package Expenses hides again
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /With Vendor \(DMC\)/i }));
+    expect(within(pkgFormPage).queryByText(/Package Expenses \(Per Person\)/i)).not.toBeInTheDocument();
+
+    // Vendor Details section automatically lists Dubai vendors
+    const pkgVendorList = within(pkgFormPage).getByRole("listbox", {
+      name: "Package vendors in Dubai",
+    });
+
+    // Select Arabian Luxe DMC (has Premium 1500/1300 and Standard 1000/800)
+    fireEvent.click(within(pkgVendorList).getByRole("option", { name: /Arabian Luxe DMC/i }));
+
+    // Commission details must NOT appear in Package module
+    expect(within(pkgFormPage).queryByLabelText(/Company Commission/i)).not.toBeInTheDocument();
+    expect(within(pkgFormPage).queryByText(/Company Commission Type/i)).not.toBeInTheDocument();
+
+    // Default first option is Premium (1500 AED * 23 = 34500)
+    expect(within(pkgFormPage).getByLabelText("Package Vendor Adult Rate (AED)")).toHaveValue(1500);
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(34500);
+
+    // Pick Standard option (1000 AED * 23 = 23000)
+    const optionsGroup = within(pkgFormPage).getByRole("radiogroup", {
+      name: "Vendor Package Options",
+    });
+    fireEvent.click(within(optionsGroup).getByRole("radio", { name: /Standard/i }));
+    expect(within(pkgFormPage).getByLabelText("Package Vendor Adult Rate (AED)")).toHaveValue(1000);
+    expect(within(pkgFormPage).getByLabelText("Package Vendor Child Rate (AED)")).toHaveValue(800);
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(23000);
+
+    // Set Conversion = 2% -> Conversion Amount = ₹460 -> Base Rate = 23460
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: "Conversion percentage mode" }));
+    fireEvent.change(within(pkgFormPage).getByLabelText("Conversion"), {
+      target: { value: "2" },
+    });
+    expect(within(pkgFormPage).getByText("2%")).toBeInTheDocument();
+    expect(within(pkgFormPage).getAllByText("₹460").length).toBeGreaterThanOrEqual(1);
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(23460);
+
+    // Switch to flat ₹ mode and enter ₹500, then switch back to 2% before saving
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: "Conversion flat amount mode" }));
+    expect(within(pkgFormPage).getByLabelText("Conversion")).toHaveValue(460);
+    fireEvent.change(within(pkgFormPage).getByLabelText("Conversion"), {
+      target: { value: "500" },
+    });
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(23500);
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: "Conversion percentage mode" }));
+    fireEvent.change(within(pkgFormPage).getByLabelText("Conversion"), {
+      target: { value: "2" },
+    });
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(23460);
+
+    fireEvent.click(within(pkgFormPage).getByRole("button", { name: /Save as Active Program/i }));
+
+    await waitFor(() => {
+      const lastSaveCall = mockSaveDeskSnapshot.mock.calls.at(-1)?.[0] as DeskSnapshot | undefined;
+      expect(lastSaveCall).toBeDefined();
+      const savedPkg = lastSaveCall!.packages.find((p) => p.title === "Dubai Explorer 5D");
+      expect(savedPkg?.vendorSelection?.vendorId).toBe("VD-105");
+      expect(savedPkg?.vendorSelection?.rateOptionId).toBe("OPT-STD");
+      expect(savedPkg?.vendorSelection?.rateOptionName).toBe("Standard");
+      expect(savedPkg?.vendorSelection?.conversionPercent).toBe(2);
+      expect(savedPkg?.vendorSelection?.conversionAmount).toBe(460);
+      expect(savedPkg?.costTotal).toBe(23460);
+    });
+  }, 20000);
+
+  it("hides conversion fields for India vendors when creating a package", async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Packages" }));
+    fireEvent.click(screen.getByRole("button", { name: /Create Package/i }));
+
+    const pkgFormPage = screen.getByRole("region", { name: "Create Turnkey Program" });
+    fireEvent.change(within(pkgFormPage).getByLabelText("Destination"), {
+      target: { value: "India" },
+    });
+
+    const indiaVendorList = within(pkgFormPage).getByRole("listbox", {
+      name: "Package vendors in India",
+    });
+    fireEvent.click(within(indiaVendorList).getByRole("option", { name: /Kerala Backwater DMC/i }));
+
+    // India / INR vendor MUST NOT show FX Rate or Conversion
+    expect(within(pkgFormPage).queryByLabelText("Package Vendor FX Rate")).not.toBeInTheDocument();
+    expect(within(pkgFormPage).queryByLabelText("Conversion")).not.toBeInTheDocument();
+    expect(within(pkgFormPage).getByLabelText("Base Rate (₹)")).toHaveValue(5500);
+  }, 20000);
+
+  it("auto-selects package vendor in Quote, calculates 2 adults + 1 child accurately (distinct & same rates), and updates rates when changing vendor", async () => {
+    const snapshot = makeSnapshot();
+    // Package PK-301 with Desert Horizon DMC (Adult 400 AED = ₹9,200, Child 250 AED = ₹5,750, 1 adult baseline)
+    snapshot.packages.unshift({
+      id: "PK-301",
+      country: "Dubai",
+      title: "Dubai Desert Package With Vendor",
+      nights: 4,
+      days: 5,
+      price: 9200,
+      costTotal: 9200,
+      bookings: 0,
+      status: "Published",
+      image: "/dubai.webp",
+      inclusions: ["Hotels", "Desert Safari"],
+      pricingBasis: "Per Person",
+      expenses: {
+        dmcCharges: 9200,
+      },
+      vendorSelection: {
+        country: "Dubai",
+        vendorId: "VD-101",
+        vendorName: "Tariq Al Mansoor",
+        vendorCompany: "Desert Horizon DMC",
+        currency: "AED",
+        adultRate: 400,
+        childRate: 250,
+        sameChildRate: false,
+        adults: 1,
+        children: 0,
+        commissionType: "percentage",
+        commissionValue: 0,
+        exchangeRate: 23,
+      },
+    });
+    mockFetchDeskSnapshot.mockResolvedValue(snapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
+
+    const quotePage = screen.getByRole("region", { name: "New Quote" });
+
+    // Select PK-301 -> Vendor dropdown must automatically select VD-101 (Desert Horizon DMC)
+    fireEvent.click(
+      within(quotePage).getByRole("button", { name: /Dubai Desert Package With Vendor/i }),
+    );
+    const vendorSelect = within(quotePage).getByLabelText("Vendor") as HTMLSelectElement;
+    expect(vendorSelect.value).toBe("VD-101");
+    expect(vendorSelect).not.toBeDisabled();
+
+    // Choose 2 Adults + 1 Child -> Travellers = 3, Cost & Selling Price = (2*400 + 1*250)*23 = ₹24,150 (NOT 3*9200 = ₹27,600)
+    fireEvent.change(within(quotePage).getByLabelText("Adults"), { target: { value: "2" } });
+    fireEvent.change(within(quotePage).getByLabelText("Children"), { target: { value: "1" } });
+
+    expect(within(quotePage).getByLabelText("Travellers")).toHaveValue(3);
+    const breakdown = within(quotePage).getByLabelText("Vendor cost breakdown");
+    expect(within(breakdown).getByText(/Adult Cost \(2 ×/i)).toBeInTheDocument();
+    expect(within(breakdown).getByText(/Child Cost \(1 ×/i)).toBeInTheDocument();
+    expect(within(breakdown).getByText(/^AED\s*800$/i)).toBeInTheDocument();
+    expect(within(breakdown).getByText(/^AED\s*250$/i)).toBeInTheDocument();
+    expect(within(breakdown).getAllByText(/AED\s*1,050/i).length).toBeGreaterThanOrEqual(1);
+    expect(within(quotePage).getByLabelText("Cost Total (₹)")).toHaveValue(24150);
+    expect(within(quotePage).getByLabelText("Selling Price (₹)")).toHaveValue(24150);
+
+    // Change Vendor in Quote to VD-102 (Skyline Arabia Tours: Adult 500 AED, Child 500 AED, same rate)
+    fireEvent.change(vendorSelect, { target: { value: "VD-102" } });
+    expect(vendorSelect.value).toBe("VD-102");
+    expect(within(breakdown).getByText(/^AED\s*1,000$/i)).toBeInTheDocument();
+    expect(within(breakdown).getByText(/^AED\s*500$/i)).toBeInTheDocument();
+    expect(within(breakdown).getAllByText(/AED\s*1,500/i).length).toBeGreaterThanOrEqual(1);
+    expect(within(quotePage).getByLabelText("Cost Total (₹)")).toHaveValue(34500);
+    expect(within(quotePage).getByLabelText("Selling Price (₹)")).toHaveValue(34500);
+
+    // Select client and send quote
+    fireEvent.change(within(quotePage).getByPlaceholderText(/Search or select client/i), {
+      target: { value: "Aarav Mehta" },
+    });
+    fireEvent.click(within(quotePage).getByRole("button", { name: /Send Quote/i }));
+
+    await waitFor(() => {
+      const lastSaveCall = mockSaveDeskSnapshot.mock.calls.at(-1)?.[0] as DeskSnapshot | undefined;
+      expect(lastSaveCall).toBeDefined();
+      const savedQuote = lastSaveCall!.quotes.find(
+        (q) => q.tripTitle === "Dubai Desert Package With Vendor",
+      );
+      expect(savedQuote).toBeDefined();
+      expect(savedQuote?.vendorId).toBe("VD-102");
+      expect(savedQuote?.adults).toBe(2);
+      expect(savedQuote?.children).toBe(1);
+      expect(savedQuote?.travellers).toBe(3);
+      expect(savedQuote?.costTotal).toBe(34500);
+      expect(savedQuote?.sellingPrice).toBe(34500);
+      expect(savedQuote?.vendorPricing?.adultRate).toBe(500);
+      expect(savedQuote?.vendorPricing?.childRate).toBe(500);
+      expect(savedQuote?.vendorPricing?.totalVendorCostLocal).toBe(1500);
+      expect(savedQuote?.vendorPricing?.totalVendorCostInr).toBe(34500);
+    });
+  }, 20000);
+
+  it("allows switching both vendor and vendor package options during Quote creation", async () => {
+    const snapshot = makeSnapshot();
+    snapshot.vendors.unshift({
+      id: "VD-105",
+      name: "Zayd Al Harthy",
+      company: "Arabian Luxe DMC",
+      city: "Dubai",
+      country: "Dubai",
+      services: ["Hotels"],
+      currency: "AED",
+      rate: 1500,
+      adultRate: 1500,
+      childRate: 1300,
+      sameChildRate: false,
+      rateOptions: [
+        { id: "OPT-PREM", packageName: "Premium", adultRate: 1500, childRate: 1300, sameChildRate: false },
+        { id: "OPT-STD", packageName: "Standard", adultRate: 1000, childRate: 800, sameChildRate: false },
+      ],
+      terms: "Net 14 days",
+      pending: 0,
+      rating: "4.9",
+    });
+    snapshot.packages.unshift({
+      id: "PK-302",
+      country: "Dubai",
+      title: "Dubai Multi-Tier Luxe",
+      nights: 4,
+      days: 5,
+      price: 34500,
+      costTotal: 34500,
+      bookings: 0,
+      status: "Published",
+      image: "/dubai.webp",
+      inclusions: ["Hotels"],
+      pricingBasis: "Per Person",
+      expenses: { dmcCharges: 34500 },
+      vendorSelection: {
+        country: "Dubai",
+        vendorId: "VD-105",
+        vendorName: "Zayd Al Harthy",
+        vendorCompany: "Arabian Luxe DMC",
+        rateOptionId: "OPT-PREM",
+        rateOptionName: "Premium",
+        currency: "AED",
+        adultRate: 1500,
+        childRate: 1300,
+        sameChildRate: false,
+        adults: 1,
+        children: 0,
+        commissionType: "percentage",
+        commissionValue: 0,
+        exchangeRate: 23,
+      },
+    });
+    mockFetchDeskSnapshot.mockResolvedValue(snapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
+
+    const quotePage = screen.getByRole("region", { name: "New Quote" });
+    fireEvent.click(
+      within(quotePage).getByRole("button", { name: /Dubai Multi-Tier Luxe/i }),
+    );
+
+    // 2 Adults + 1 Child with Premium (1500 / 1300) = (3000 + 1300) * 23 = 98900
+    fireEvent.change(within(quotePage).getByLabelText("Adults"), { target: { value: "2" } });
+    fireEvent.change(within(quotePage).getByLabelText("Children"), { target: { value: "1" } });
+    const optionSelect = within(quotePage).getByLabelText("Package Option") as HTMLSelectElement;
+    expect(optionSelect.value).toBe("OPT-PREM");
+    expect(within(quotePage).getByLabelText("Cost Total (₹)")).toHaveValue(98900);
+
+    // Switch option inside same vendor to Standard (1000 / 800) = (2000 + 800) * 23 = 64400
+    fireEvent.change(optionSelect, { target: { value: "OPT-STD" } });
+    expect(optionSelect.value).toBe("OPT-STD");
+    expect(within(quotePage).getByLabelText("Cost Total (₹)")).toHaveValue(64400);
+    expect(within(quotePage).getByLabelText("Selling Price (₹)")).toHaveValue(64400);
+
+    // Switch to another vendor VD-101 (Desert Horizon DMC: 400 / 250) = (800 + 250) * 23 = 24150
+    const vendorSelect = within(quotePage).getByLabelText("Vendor") as HTMLSelectElement;
+    fireEvent.change(vendorSelect, { target: { value: "VD-101" } });
+    expect(vendorSelect.value).toBe("VD-101");
+    expect(within(quotePage).getByLabelText("Cost Total (₹)")).toHaveValue(24150);
+    expect(within(quotePage).getByLabelText("Selling Price (₹)")).toHaveValue(24150);
+  }, 20000);
+
+  it("never shows Same when adult and child rates differ, and preserves multiple options when editing Vendor, Package, and Quote", async () => {
+    const snapshot = makeSnapshot();
+    snapshot.vendors.unshift({
+      id: "VD-774",
+      name: "jainul",
+      company: "geartaxwell",
+      city: "srilanka",
+      country: "Sri Lanka",
+      services: ["Hotels", "Transfers"],
+      currency: "LKR",
+      rate: 250000,
+      adultRate: 250000,
+      childRate: 150000,
+      sameChildRate: false,
+      rateOptions: [
+        { id: "OPT-STD", packageName: "Standard", adultRate: 250000, childRate: 150000, sameChildRate: false },
+        { id: "OPT-PREM", packageName: "Premium", adultRate: 350000, childRate: 250000, sameChildRate: false },
+      ],
+      terms: "Net 14 days",
+      pending: 0,
+      rating: "New",
+    });
+    snapshot.packages.unshift({
+      id: "PK-774",
+      country: "Sri Lanka",
+      title: "Sri Lanka Multi-Tier",
+      nights: 4,
+      days: 5,
+      price: 70000,
+      costTotal: 70000,
+      bookings: 0,
+      status: "Published",
+      image: "/dubai.webp",
+      inclusions: ["Hotels"],
+      pricingBasis: "Per Person",
+      expenses: { dmcCharges: 70000 },
+      vendorSelection: {
+        country: "Sri Lanka",
+        vendorId: "VD-774",
+        vendorName: "jainul",
+        vendorCompany: "geartaxwell",
+        rateOptionId: "OPT-STD",
+        rateOptionName: "Standard",
+        currency: "LKR",
+        adultRate: 250000,
+        childRate: 150000,
+        sameChildRate: false,
+        adults: 1,
+        children: 0,
+        commissionType: "percentage",
+        commissionValue: 0,
+        exchangeRate: 0.28,
+      },
+    });
+    snapshot.quotes.unshift({
+      id: "QT-774",
+      leadId: "LD-201",
+      customerName: "Aarav Mehta",
+      email: "aarav@example.com",
+      phone: "+91 98765 12040",
+      destination: "Sri Lanka",
+      travellers: 2,
+      adults: 1,
+      children: 1,
+      travelDate: "15 Dec 2026",
+      tripTitle: "Sri Lanka Multi-Tier",
+      packageId: "PK-774",
+      quoteKind: "package",
+      vendorId: "VD-774",
+      sellingPrice: 112000,
+      costTotal: 112000,
+      status: "Sent",
+      notes: "",
+      createdAt: "09 Dec 2026",
+      vendorPricing: {
+        vendorId: "VD-774",
+        vendorName: "jainul",
+        vendorCompany: "geartaxwell",
+        rateOptionId: "OPT-STD",
+        rateOptionName: "Standard",
+        country: "Sri Lanka",
+        currency: "LKR",
+        exchangeRate: 0.28,
+        adults: 1,
+        children: 1,
+        adultRate: 250000,
+        childRate: 150000,
+        commissionType: "percentage",
+        commissionValue: 0,
+        adultCostLocal: 250000,
+        childCostLocal: 150000,
+        commissionLocal: 0,
+        totalVendorCostLocal: 400000,
+        adultCostInr: 70000,
+        childCostInr: 42000,
+        commissionInr: 0,
+        totalVendorCostInr: 112000,
+      },
+    });
+    mockFetchDeskSnapshot.mockResolvedValue(snapshot);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
+    });
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+
+    // 1. Vendor card must NOT say (Same) when adult=250000 & child=150000; Edit Vendor shows both options
+    fireEvent.click(within(nav).getByRole("button", { name: "Vendors" }));
+    const geartaxwellCard = screen.getByText("geartaxwell").closest("article")!;
+    expect(within(geartaxwellCard).queryByText(/Same for child/i)).not.toBeInTheDocument();
+    expect(within(geartaxwellCard).getAllByText(/LKR\s*1,50,000/i).length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByRole("button", { name: "Edit vendor jainul" }));
+    const editVendorPage = screen.getByRole("region", { name: /Edit Partner · geartaxwell/i });
+    expect(within(editVendorPage).getByRole("group", { name: "Standard" })).toBeInTheDocument();
+    expect(within(editVendorPage).getByRole("group", { name: "Premium" })).toBeInTheDocument();
+    fireEvent.click(within(editVendorPage).getByRole("button", { name: "Cancel" }));
+
+    // 2. Edit Package shows both options and updates Base Rate when switching Standard -> Premium
+    fireEvent.click(within(nav).getByRole("button", { name: "Packages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit package Sri Lanka Multi-Tier" }));
+    const editPkgPage = screen.getByRole("region", { name: "Edit Program Details" });
+    const pkgOptionsGroup = within(editPkgPage).getByRole("radiogroup", {
+      name: "Vendor Package Options",
+    });
+    expect(within(pkgOptionsGroup).getByRole("radio", { name: /Standard/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(within(pkgOptionsGroup).getByRole("radio", { name: /Premium/i }));
+    // 350000 * 0.28 = 98000
+    expect(within(editPkgPage).getByLabelText("Base Rate (₹)")).toHaveValue(98000);
+    fireEvent.click(within(editPkgPage).getByRole("button", { name: "Cancel" }));
+
+    // 3. Edit Quote preserves selected option (Standard) and recalculates when switched to Premium
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit quote QT-774" }));
+    const editQuotePage = screen.getByRole("region", { name: /Edit Quote/i });
+    const quoteOptionSelect = within(editQuotePage).getByLabelText(
+      "Package Option",
+    ) as HTMLSelectElement;
+    expect(quoteOptionSelect.value).toBe("OPT-STD");
+    fireEvent.change(quoteOptionSelect, { target: { value: "OPT-PREM" } });
+    // (350000 + 250000) * 0.28 = 168000
+    expect(within(editQuotePage).getByLabelText("Cost Total (₹)")).toHaveValue(168000);
+    expect(within(editQuotePage).getByLabelText("Selling Price (₹)")).toHaveValue(168000);
   }, 20000);
 });

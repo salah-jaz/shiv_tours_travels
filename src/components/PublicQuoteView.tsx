@@ -1,12 +1,15 @@
 import { CalendarDays, Check, Compass, MapPin, Minus, Printer, Users } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PrintableQuoteSheet } from "@/components/PrintableQuoteSheet";
+import { loadAgencySettings } from "@/lib/agency-settings";
+import { preloadQuoteBrochureImages, schedulePrintAfterImages } from "@/lib/quote-print";
 import { Button } from "@/components/ui/button";
 import { fetchDeskSnapshot } from "@/lib/desk-api";
 import {
   buildSharedQuoteData,
   decodeQuoteSharePayload,
+  normalizePackagePoints,
   readSharedQuoteCache,
   type SharedQuoteData,
 } from "@/lib/lead-utils";
@@ -24,6 +27,17 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
   const [sharedData, setSharedData] = useState<SharedQuoteData | null>(initialShared);
   const [loading, setLoading] = useState(!initialShared);
   const [notFound, setNotFound] = useState(false);
+  const cancelPrintRef = useRef<(() => void) | null>(null);
+  const agencySettings = loadAgencySettings();
+  const brandName = agencySettings.companyName.trim() || "Shiv Travels and Holidays";
+  const brandLogo = agencySettings.logoDataUrl.trim();
+
+  useEffect(() => {
+    preloadQuoteBrochureImages();
+    return () => {
+      cancelPrintRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (encodedPayload && initialShared) return;
@@ -42,8 +56,15 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
           (foundQuote.packageId
             ? snapshot.packages.find((pkg) => pkg.id === foundQuote.packageId)
             : undefined) ??
+          (foundQuote.tripTitle.trim()
+            ? snapshot.packages.find(
+                (pkg) =>
+                  pkg.title.trim().toLowerCase() === foundQuote.tripTitle.trim().toLowerCase(),
+              )
+            : undefined) ??
           snapshot.packages.find(
-            (pkg) => pkg.country.toLowerCase() === foundQuote.destination.toLowerCase(),
+            (pkg) =>
+              pkg.country.trim().toLowerCase() === foundQuote.destination.trim().toLowerCase(),
           );
         setSharedData(buildSharedQuoteData(foundQuote, matchedPkg));
       })
@@ -93,8 +114,12 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
     sharedData.days && sharedData.days > 0
       ? `${sharedData.days}D / ${sharedData.nights ?? Math.max(sharedData.days - 1, 1)}N`
       : null;
-  const inclusions = sharedData.inclusions ?? [];
-  const exclusions = sharedData.exclusions ?? [];
+  const inclusions = normalizePackagePoints(sharedData.inclusions, {
+    stripLeadingNumbers: true,
+  });
+  const exclusions = normalizePackagePoints(sharedData.exclusions, {
+    stripLeadingNumbers: true,
+  });
   const itinerary = sharedData.itinerary ?? [];
 
   const printQuoteModel: Quote = {
@@ -106,6 +131,13 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
     destination: sharedData.destination,
     travellers: sharedData.travellers,
     travelDate: sharedData.travelDate,
+    ...(sharedData.returnDate ? { returnDate: sharedData.returnDate } : {}),
+    ...(sharedData.days ? { days: sharedData.days } : {}),
+    ...(sharedData.nights !== undefined ? { nights: sharedData.nights } : {}),
+    ...(sharedData.adults !== undefined ? { adults: sharedData.adults } : {}),
+    ...(sharedData.children !== undefined ? { children: sharedData.children } : {}),
+    ...(sharedData.serviceCharge !== undefined ? { serviceCharge: sharedData.serviceCharge } : {}),
+    ...(sharedData.charges ? { charges: sharedData.charges } : {}),
     tripTitle: sharedData.tripTitle,
     sellingPrice: sharedData.sellingPrice,
     costTotal: 0,
@@ -120,7 +152,12 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
   };
 
   const printPackageModel: TravelPackage | undefined =
-    inclusions.length > 0 || exclusions.length > 0 || durationLabel || sharedData.hotelCategory
+    inclusions.length > 0 ||
+    exclusions.length > 0 ||
+    itinerary.length > 0 ||
+    durationLabel ||
+    sharedData.hotelCategory ||
+    sharedData.departureCity
       ? {
           id: "SHARED-PKG",
           country: sharedData.destination,
@@ -133,6 +170,8 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
           image: "",
           inclusions,
           ...(exclusions.length > 0 ? { exclusions } : {}),
+          ...(itinerary.length > 0 ? { itinerary } : {}),
+          ...(sharedData.departureCity ? { departureCity: sharedData.departureCity } : {}),
           ...(sharedData.hotelCategory ? { hotelCategory: sharedData.hotelCategory } : {}),
           ...(sharedData.mealPlan ? { mealPlan: sharedData.mealPlan } : {}),
         }
@@ -147,16 +186,32 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
       >
         <div className="public-quote-topbar">
           <div className="public-quote-topbar-brand">
-            <span className="public-quote-topbar-mark" aria-hidden="true">
-              <Compass size={16} />
+            <span
+              className="public-quote-topbar-mark"
+              data-has-logo={Boolean(brandLogo)}
+              aria-hidden={!brandLogo}
+            >
+              {brandLogo ? (
+                <img src={brandLogo} alt={brandName} className="public-quote-logo-img" />
+              ) : (
+                <Compass size={16} />
+              )}
             </span>
             <div>
-              <strong>SHIV Travels</strong>
+              <strong>{brandName}</strong>
               <span>Client Quotation · {sharedData.id}</span>
             </div>
           </div>
           <div className="public-quote-topbar-actions">
-            <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                cancelPrintRef.current?.();
+                cancelPrintRef.current = schedulePrintAfterImages();
+              }}
+            >
               <Printer size={14} /> Print / Save PDF
             </Button>
           </div>
@@ -265,8 +320,8 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
                 <section className="public-quote-panel">
                   <h2>What&apos;s Included</h2>
                   <ul className="public-quote-list is-inclusions">
-                    {inclusions.map((item) => (
-                      <li key={item}>
+                    {inclusions.map((item, idx) => (
+                      <li key={`${idx}-${item}`}>
                         <Check size={13} />
                         <span>{item}</span>
                       </li>
@@ -278,8 +333,8 @@ export function PublicQuoteView({ quoteId, encodedPayload }: PublicQuoteViewProp
                 <section className="public-quote-panel">
                   <h2>What&apos;s Excluded</h2>
                   <ul className="public-quote-list is-exclusions">
-                    {exclusions.map((item) => (
-                      <li key={item}>
+                    {exclusions.map((item, idx) => (
+                      <li key={`${idx}-${item}`}>
                         <Minus size={13} />
                         <span>{item}</span>
                       </li>

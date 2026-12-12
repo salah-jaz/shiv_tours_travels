@@ -188,6 +188,7 @@ export function ClientSelectField({
 
   const handleQuickAddSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    event.stopPropagation();
     const cleanName = quickAddForm.name.trim();
     if (!cleanName) {
       onNotify?.("Client name is required");

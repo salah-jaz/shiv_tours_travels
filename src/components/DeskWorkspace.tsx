@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowDownRight,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
@@ -40,8 +41,10 @@ import {
   Plane,
   Plus,
   Printer,
+  Receipt,
   Search,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -92,6 +95,7 @@ import {
   type GroupMemberFormState,
 } from "@/components/JoinGroupTripModal";
 import { StrangersTripsModule } from "@/components/StrangersTripsModule";
+import { ChargesTaxesSection } from "@/components/ChargesTaxesSection";
 import { ClientSelectField } from "@/components/ClientSelectField";
 import { DayByDayItinerarySection } from "@/components/DayByDayItinerarySection";
 import {
@@ -128,13 +132,25 @@ import {
   type ReportCategory,
   type ReportFormState,
 } from "@/components/ReportForm";
-import { VendorForm, type VendorFormState } from "@/components/VendorForm";
+import { CountrySelectField } from "@/components/CountrySelectField";
+import {
+  computeVendorRateCardSum,
+  createEmptyVendorForm,
+  isVendorServiceTicked,
+  VendorForm,
+  type VendorFormState,
+} from "@/components/VendorForm";
 import {
   BankAccountForm,
   TransactionForm,
   type BankAccountFormState,
   type TransactionFormState,
 } from "@/components/AccountForms";
+import { ExpenseForm, type ExpenseFormState } from "@/components/ExpenseForm";
+import { ExpensesModule } from "@/components/ExpensesModule";
+import { IncomeForm, type IncomeFormState } from "@/components/IncomeForm";
+import { IncomeModule } from "@/components/IncomeModule";
+import { TransactionsModule } from "@/components/TransactionsModule";
 import {
   TravellerVaultModal,
   type TravellerVaultSavePayload,
@@ -142,7 +158,15 @@ import {
 import { CustomerJourneyWorkflowBar } from "@/components/CustomerJourneyWorkflowBar";
 import { CustomerJourneyPanel } from "@/components/CustomerJourneyPanel";
 import { PrintableBookingSheet } from "@/components/PrintableBookingSheet";
+import { PrintablePackageSheet } from "@/components/PrintablePackageSheet";
 import { PrintableQuoteSheet } from "@/components/PrintableQuoteSheet";
+import { SettingsModule } from "@/components/SettingsModule";
+import {
+  loadAgencySettings,
+  saveAgencySettings,
+  type AgencySettings,
+} from "@/lib/agency-settings";
+import { preloadQuoteBrochureImages, schedulePrintAfterImages } from "@/lib/quote-print";
 import { BookingDetailCard, LeadDetailCard } from "@/components/RecordDetailCards";
 import { WaterBackdrop } from "@/components/WaterThemeEffects";
 import {
@@ -163,16 +187,21 @@ import {
   normalizePhoneDigits,
 } from "@/lib/customer-documents";
 import {
+  fetchAuthState,
   fetchDeskSnapshot,
+  loginDeskAccount,
   packageImageFromKey,
   packageKeyFromImage,
+  saveAuthSessionRemote,
   saveDeskSnapshot,
+  saveDeskUsersRemote,
   type DeskSnapshot,
 } from "@/lib/desk-api";
 import {
   authenticateDeskUser,
   canUserAccessSection,
   DEFAULT_ADMIN_USER,
+  ensurePrimaryAdmin,
   getDefaultSectionForUser,
   getUserInitials,
   isLeadAssignedToUser,
@@ -183,8 +212,13 @@ import {
   saveDeskUsers,
   type DeskUser,
 } from "@/lib/auth-users";
-import { loadOfflineDeskSnapshot, saveOfflineDeskSnapshot } from "@/lib/offline-desk-fallback";
-import { getModuleBySection, type DeskModuleSlug, type Section } from "@/lib/desk-modules";
+import { handleExpandableRowClick } from "@/lib/utils";
+import {
+  getModuleBySection,
+  isHiddenDeskModule,
+  type DeskModuleSlug,
+  type Section,
+} from "@/lib/desk-modules";
 import {
   computeGroupTripStats,
   deriveGroupMemberStatus,
@@ -196,6 +230,9 @@ import {
   buildQuoteWhatsAppUrl,
   getFollowUpUrgency,
   getPipelineColumn,
+  hasLeadDetailsChangedBeyondNameAndPhone,
+  hasNewLeadExtraDetails,
+  parsePackagePoints,
   saveSharedQuoteCache,
   type PipelineColumnKey,
 } from "@/lib/lead-utils";
@@ -207,14 +244,17 @@ import {
   type BookingStatus,
   type Customer,
   type Destination,
+  type Expense,
   type GroupMemberStatus,
   type GroupTrip,
   type GroupTripMember,
   type GroupTripStatus,
+  type Income,
   type Lead,
   type LeadSource,
   type LeadStatus,
   type LeadVendorSelection,
+  type PackageCharges,
   type Payment,
   type PaymentMethod,
   type Quote,
@@ -226,30 +266,50 @@ import {
   type TravellerDocument,
   type TravellerMember,
   type Vendor,
+  type VendorRateOption,
 } from "@/lib/travel-data";
 import {
   calculateVendorPricingBreakdown,
   convertCurrencyToInr,
   formatVendorCurrency,
   getVendorAdultChildRates,
+  getVendorRateOptions,
+  VENDOR_RATE_CARD_FIELDS,
   vendorRateCardToInrBreakdown,
+  type VendorStandardRateKey,
 } from "@/lib/vendor-pricing";
 import {
+  calculateChargeSummary,
   calculatePackageCostSummary,
   calculateTripTotals,
+  chargesToInputs,
   createBankAccount,
+  deleteExpenseWithLedger,
+  emptyChargeInputs,
   emptyExpenseBreakdown,
   ensureDefaultCashAccount,
+  extractBaseAmountFromTotal,
   formatCompactINR,
   formatCurrency,
+  formatShortDeskDate,
   groupCurrencyAmounts,
   PACKAGE_CHARGE_FIELDS,
   PACKAGE_EXPENSE_FIELDS,
   packagePriceMultiplier,
   packageUnitCost,
+  parseChargeInputs,
+  parseDeskIsoDate,
   removeAccountTransaction,
   syncAccountBalances,
+  syncExpenseFromAccountTransaction,
+  syncExpenseWithLedger,
+  syncIncomeFromAccountTransaction,
+  syncIncomeFromPayment,
+  unlinkExpenseForDeletedTransaction,
+  unlinkIncomeForDeletedTransaction,
+  unlinkIncomesForDeletedBookings,
   upsertAccountTransaction,
+  type ChargeInputs,
   type ExpenseBreakdown,
   type ExpenseCategory,
 } from "@/lib/travel-finance";
@@ -257,7 +317,9 @@ import {
   computePipelineCounts,
   deleteBookingPaymentLedger,
   deleteBookingsAndReverseLedgers,
+  deleteIncomeAndBookingLedger,
   deriveBookingStatus,
+  findIncomeForPayment,
   getQuoteTypeMeta,
   maxEditablePaymentAmount,
   nextLeadStatus,
@@ -265,6 +327,7 @@ import {
   paymentsForBooking,
   removePaymentForDeletedTransaction,
   saveBookingPaymentLedger,
+  syncIncomeAndBookingLedger,
   syncPaymentFromAccountTransaction,
   upsertCustomerFromLead,
 } from "@/lib/travel-pipeline";
@@ -287,18 +350,20 @@ const primaryNavigation: { label: Section; shortLabel: string; icon: typeof Comp
 
 const catalogNavigation: { label: Section; shortLabel: string; icon: typeof Compass }[] = [
   { label: "Travel Packages", shortLabel: "Packages", icon: Globe2 },
-  { label: "Custom Trip Builder", shortLabel: "Trip Builder", icon: Sparkles },
-  { label: "Destinations", shortLabel: "Places", icon: MapPin },
   { label: "Vendors", shortLabel: "Vendors", icon: Building2 },
 ];
 
 const financeNavigation: { label: Section; shortLabel: string; icon: typeof Compass }[] = [
   { label: "Finance", shortLabel: "Accounts", icon: WalletCards },
+  { label: "Transactions", shortLabel: "Transactions", icon: ArrowLeftRight },
+  { label: "Income", shortLabel: "Income", icon: TrendingUp },
+  { label: "Expenses", shortLabel: "Expenses", icon: Receipt },
   { label: "Reports", shortLabel: "Reports", icon: FileText },
 ];
 
 const adminNavigation: { label: Section; shortLabel: string; icon: typeof Compass }[] = [
   { label: "Users", shortLabel: "Users", icon: UserCog },
+  { label: "Settings", shortLabel: "Settings", icon: Settings },
 ];
 
 const secondaryNavigation: { label: Section; shortLabel: string; icon: typeof Compass }[] = [
@@ -320,25 +385,8 @@ const emptyBookingEditForm = {
   travelDate: "",
   travellers: "1",
   amount: "",
+  charges: emptyChargeInputs(),
   isClosed: false,
-};
-
-const emptyQuoteEditForm = {
-  tripTitle: "",
-  customerName: "",
-  email: "",
-  phone: "",
-  destination: "",
-  travelDate: "",
-  travellers: "1",
-  sellingPrice: "",
-  costTotal: "",
-  status: "Draft" as QuoteStatus,
-  notes: "",
-  groupTripId: "",
-  roomPreference: "Twin Sharing" as RoomPreference,
-  pricePerPerson: "",
-  tokenAmount: "",
 };
 
 type ModalKind =
@@ -362,6 +410,8 @@ type ModalKind =
   | "payment"
   | "bank"
   | "transaction"
+  | "expense"
+  | "income"
   | "view"
   | "confirmDelete"
   | null;
@@ -376,6 +426,8 @@ type ViewTarget =
   | { kind: "destination"; country: string }
   | { kind: "account"; id: string }
   | { kind: "transaction"; id: string }
+  | { kind: "expense"; id: string }
+  | { kind: "income"; id: string }
   | { kind: "report"; id: string }
   | null;
 
@@ -389,6 +441,8 @@ type DeleteTarget =
   | { kind: "destination"; country: string; label: string; detail?: string }
   | { kind: "account"; id: string; label: string; detail?: string }
   | { kind: "transaction"; id: string; label: string; detail?: string }
+  | { kind: "expense"; id: string; label: string; detail?: string }
+  | { kind: "income"; id: string; label: string; detail?: string }
   | { kind: "report"; id: string; label: string; detail?: string }
   | { kind: "groupTrip"; id: string; label: string; detail?: string }
   | { kind: "user"; id: string; label: string; detail?: string }
@@ -448,6 +502,7 @@ const emptyBookForm = {
   travelDate: "",
   travellers: "1",
   sellPrice: "",
+  charges: emptyChargeInputs(),
   advance: "",
   collectNow: false,
   accountId: "",
@@ -468,28 +523,7 @@ const expenseLabels: Record<ExpenseCategory, string> = {
 
 const statusOrder: BookingStatus[] = ["Awaiting payment", "Partially paid", "Confirmed", "Closed"];
 
-const emptyVendorForm: VendorFormState = {
-  name: "",
-  company: "",
-  city: "",
-  country: "",
-  email: "",
-  phone: "",
-  currency: "INR",
-  rate: "",
-  adultRate: "",
-  childRate: "",
-  sameChildRate: false,
-  services: ["Hotels", "Transfers", "Activities"],
-  flights: "",
-  hotels: "",
-  food: "",
-  transport: "",
-  activities: "",
-  other: "",
-  terms: "Net 14 days",
-  pending: "0",
-};
+const emptyVendorForm: VendorFormState = createEmptyVendorForm();
 
 const emptyBankForm: BankAccountFormState = {
   name: "",
@@ -503,6 +537,35 @@ const emptyTxnForm: TransactionFormState = {
   direction: "in" as TransactionDirection,
   amount: "",
   note: "",
+};
+
+const emptyExpenseForm: ExpenseFormState = {
+  title: "",
+  category: "Office & Operations",
+  amount: "",
+  date: "",
+  status: "Paid",
+  paymentMethod: "UPI",
+  accountId: "",
+  vendorId: "",
+  bookingId: "",
+  reference: "",
+  notes: "",
+};
+
+const emptyIncomeForm: IncomeFormState = {
+  title: "",
+  category: "Vendor Commission",
+  amount: "",
+  date: "",
+  status: "Received",
+  paymentMethod: "UPI",
+  accountId: "",
+  bookingId: "",
+  customerId: "",
+  vendorId: "",
+  reference: "",
+  notes: "",
 };
 
 const MONTH_NAME_TO_NUMBER: Record<string, string> = {
@@ -695,6 +758,10 @@ type DeskStoreValue = {
   setAccounts: Dispatch<SetStateAction<Account[]>>;
   accountTransactions: AccountTransaction[];
   setAccountTransactions: Dispatch<SetStateAction<AccountTransaction[]>>;
+  expenses: Expense[];
+  setExpenses: Dispatch<SetStateAction<Expense[]>>;
+  incomes: Income[];
+  setIncomes: Dispatch<SetStateAction<Income[]>>;
   groupTrips: GroupTrip[];
   setGroupTrips: Dispatch<SetStateAction<GroupTrip[]>>;
   selectedGroupTripId: string | null;
@@ -707,6 +774,8 @@ type DeskStoreValue = {
   setServiceCharge: Dispatch<SetStateAction<number>>;
   sellingPrice: number | undefined;
   setSellingPrice: Dispatch<SetStateAction<number | undefined>>;
+  tripCharges: ChargeInputs;
+  setTripCharges: Dispatch<SetStateAction<ChargeInputs>>;
   travellerName: string;
   setTravellerName: Dispatch<SetStateAction<string>>;
   travellerEmail: string;
@@ -732,6 +801,7 @@ type DeskStoreValue = {
   pendingBookOpen: boolean;
   setPendingBookOpen: Dispatch<SetStateAction<boolean>>;
   isLoading: boolean;
+  isAuthHydrating: boolean;
   loadError: string | null;
   notice: string;
   setNotice: Dispatch<SetStateAction<string>>;
@@ -739,6 +809,8 @@ type DeskStoreValue = {
   setIsDark: Dispatch<SetStateAction<boolean>>;
   users: DeskUser[];
   setUsers: Dispatch<SetStateAction<DeskUser[]>>;
+  agencySettings: AgencySettings;
+  updateAgencySettings: (next: AgencySettings) => void;
   currentUser: DeskUser | null;
   impersonatedByUser: DeskUser | null;
   login: (identifier: string, password: string) => { ok: boolean; error?: string };
@@ -767,12 +839,15 @@ export function DeskStoreProvider({
   const [payments, setPayments] = useState<Payment[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountTransactions, setAccountTransactions] = useState<AccountTransaction[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [incomes, setIncomes] = useState<Income[]>([]);
   const [groupTrips, setGroupTrips] = useState<GroupTrip[]>([]);
   const [selectedGroupTripId, setSelectedGroupTripId] = useState<string | null>(null);
   const [selectedCountry, setSelectedCountry] = useState("");
   const [expenseBreakdown, setExpenseBreakdown] = useState<ExpenseBreakdown>(emptyExpenseBreakdown);
   const [serviceCharge, setServiceCharge] = useState(0);
   const [sellingPrice, setSellingPrice] = useState<number | undefined>(undefined);
+  const [tripCharges, setTripCharges] = useState<ChargeInputs>(emptyChargeInputs);
   const [travellerName, setTravellerName] = useState("");
   const [travellerEmail, setTravellerEmail] = useState("");
   const [travellerPhone, setTravellerPhone] = useState("");
@@ -786,11 +861,21 @@ export function DeskStoreProvider({
   const [bookStep, setBookStep] = useState<1 | 2 | 3>(1);
   const [pendingBookOpen, setPendingBookOpen] = useState(false);
   const [users, setUsersState] = useState<DeskUser[]>(() => loadDeskUsers());
+  const [agencySettings, setAgencySettings] = useState<AgencySettings>(() =>
+    loadAgencySettings(),
+  );
+  const updateAgencySettings = useCallback((next: AgencySettings) => {
+    const saved = saveAgencySettings(next);
+    setAgencySettings(saved);
+  }, []);
   const [currentUserId, setCurrentUserId] = useState<string | null>(
     () => loadAuthSession()?.userId ?? null,
   );
   const [impersonatedByUserId, setImpersonatedByUserId] = useState<string | null>(
     () => loadAuthSession()?.impersonatedByUserId ?? null,
+  );
+  const [isAuthHydrating, setIsAuthHydrating] = useState(
+    () => import.meta.env.MODE !== "test" && !loadAuthSession()?.userId,
   );
   const currentUser = useMemo(() => {
     if (!currentUserId) return null;
@@ -805,10 +890,42 @@ export function DeskStoreProvider({
     return matched ?? null;
   }, [impersonatedByUserId, users]);
 
+  useEffect(() => {
+    if (import.meta.env.MODE === "test") return;
+    const controller = new AbortController();
+    fetchAuthState(controller.signal)
+      .then((authState) => {
+        if (controller.signal.aborted) return;
+        const hydratedUsers = saveDeskUsers(ensurePrimaryAdmin(authState.users));
+        setUsersState(hydratedUsers);
+        saveAuthSession(authState.session);
+        setCurrentUserId(authState.session?.userId ?? null);
+        setImpersonatedByUserId(authState.session?.impersonatedByUserId ?? null);
+        if (authState.session?.userId) {
+          setIsLoading(true);
+        }
+      })
+      .catch(() => {
+        // Keep login page available if auth endpoint is unreachable
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsAuthHydrating(false);
+        }
+      });
+    return () => controller.abort();
+  }, []);
+
   const setUsers: Dispatch<SetStateAction<DeskUser[]>> = useCallback((updater) => {
     setUsersState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
-      return saveDeskUsers(next);
+      const saved = saveDeskUsers(next);
+      if (import.meta.env.MODE !== "test") {
+        void saveDeskUsersRemote(saved).catch(() => {
+          setNotice("Could not save user changes to database");
+        });
+      }
+      return saved;
     });
   }, []);
 
@@ -823,7 +940,6 @@ export function DeskStoreProvider({
   const mutationVersionRef = useRef(0);
   const activeModuleSlugRef = useRef<DeskModuleSlug>("overview");
   const loadedModuleRef = useRef<DeskModuleSlug | null>(null);
-  const offlineFallbackRef = useRef(false);
 
   const login = useCallback(
     (identifier: string, password: string) => {
@@ -831,10 +947,16 @@ export function DeskStoreProvider({
       if (!result.ok) {
         return result;
       }
-      saveAuthSession({
+      const nextSession = {
         userId: result.user.id,
         signedInAt: new Date().toISOString(),
-      });
+      };
+      saveAuthSession(nextSession);
+      if (import.meta.env.MODE !== "test") {
+        void loginDeskAccount(identifier, password).catch(() => {
+          void saveAuthSessionRemote(nextSession).catch(() => {});
+        });
+      }
       hasHydratedRef.current = false;
       loadedModuleRef.current = null;
       setLoadError(null);
@@ -859,11 +981,15 @@ export function DeskStoreProvider({
       if (targetUser.id === currentUser?.id) {
         return false;
       }
-      saveAuthSession({
+      const nextSession = {
         userId: targetUser.id,
         signedInAt: new Date().toISOString(),
         impersonatedByUserId: originAdmin.id,
-      });
+      };
+      saveAuthSession(nextSession);
+      if (import.meta.env.MODE !== "test") {
+        void saveAuthSessionRemote(nextSession).catch(() => {});
+      }
       setImpersonatedByUserId(originAdmin.id);
       setCurrentUserId(targetUser.id);
       setNotice(`Logged in as ${targetUser.name}`);
@@ -874,10 +1000,14 @@ export function DeskStoreProvider({
 
   const exitImpersonation = useCallback(() => {
     if (!impersonatedByUser) return false;
-    saveAuthSession({
+    const nextSession = {
       userId: impersonatedByUser.id,
       signedInAt: new Date().toISOString(),
-    });
+    };
+    saveAuthSession(nextSession);
+    if (import.meta.env.MODE !== "test") {
+      void saveAuthSessionRemote(nextSession).catch(() => {});
+    }
     setImpersonatedByUserId(null);
     setCurrentUserId(impersonatedByUser.id);
     setNotice(`Returned to ${impersonatedByUser.name}`);
@@ -886,6 +1016,9 @@ export function DeskStoreProvider({
 
   const logout = useCallback(() => {
     saveAuthSession(null);
+    if (import.meta.env.MODE !== "test") {
+      void saveAuthSessionRemote(null).catch(() => {});
+    }
     hasHydratedRef.current = false;
     loadedModuleRef.current = null;
     setImpersonatedByUserId(null);
@@ -911,6 +1044,8 @@ export function DeskStoreProvider({
     setPayments(snapshot.payments);
     setAccounts(hydratedAccounts);
     setAccountTransactions(snapshot.accountTransactions);
+    setExpenses(snapshot.expenses ?? []);
+    setIncomes(snapshot.incomes ?? []);
     const hydratedGroupTrips = snapshot.groupTrips ?? [];
     setGroupTrips(hydratedGroupTrips);
     setSelectedGroupTripId((current) => {
@@ -935,18 +1070,18 @@ export function DeskStoreProvider({
       setIsLoading(true);
       setLoadError(null);
       const targetSlug = standalone ? undefined : (moduleSlug ?? activeModuleSlugRef.current);
+      const apiSlug = targetSlug === "settings" ? "overview" : targetSlug;
 
       const fetchPromise =
         mutationVersionRef.current > 0
           ? persistQueueRef.current
               .catch(() => {})
-              .then(() => fetchDeskSnapshot(signal, targetSlug))
-          : fetchDeskSnapshot(signal, targetSlug);
+              .then(() => fetchDeskSnapshot(signal, apiSlug))
+          : fetchDeskSnapshot(signal, apiSlug);
 
       return fetchPromise
         .then((snapshot) => {
           if (signal?.aborted) return;
-          offlineFallbackRef.current = false;
           if (moduleSlug) {
             loadedModuleRef.current = moduleSlug;
           }
@@ -955,14 +1090,6 @@ export function DeskStoreProvider({
         .catch((error: unknown) => {
           if (signal?.aborted) return;
           if (error instanceof DOMException && error.name === "AbortError") return;
-          if (typeof window !== "undefined") {
-            offlineFallbackRef.current = true;
-            if (moduleSlug) {
-              loadedModuleRef.current = moduleSlug;
-            }
-            applySnapshot(loadOfflineDeskSnapshot());
-            return;
-          }
           setIsLoading(false);
           setLoadError(
             error instanceof Error ? error.message : "Could not load data from database",
@@ -983,7 +1110,7 @@ export function DeskStoreProvider({
         await loadDesk(signal, moduleSlug);
         return;
       }
-      if (standalone || loadedModuleRef.current === moduleSlug || offlineFallbackRef.current) {
+      if (standalone || loadedModuleRef.current === moduleSlug) {
         return;
       }
 
@@ -992,7 +1119,8 @@ export function DeskStoreProvider({
       if (signal?.aborted || mutationVersionRef.current !== startVersion) return;
 
       try {
-        const snapshot = await fetchDeskSnapshot(signal, moduleSlug);
+        const apiSlug = moduleSlug === "settings" ? "overview" : moduleSlug;
+        const snapshot = await fetchDeskSnapshot(signal, apiSlug);
         if (signal?.aborted || mutationVersionRef.current !== startVersion) return;
         loadedModuleRef.current = moduleSlug;
         applySnapshot(snapshot);
@@ -1022,14 +1150,10 @@ export function DeskStoreProvider({
       payments,
       accounts,
       accountTransactions,
+      expenses,
+      incomes,
       groupTrips,
     };
-
-    saveOfflineDeskSnapshot(snapshot);
-
-    if (offlineFallbackRef.current) {
-      return;
-    }
 
     const targetSlug = standalone ? undefined : activeModuleSlugRef.current;
 
@@ -1038,9 +1162,7 @@ export function DeskStoreProvider({
       .then(() => saveDeskSnapshot(snapshot, undefined, targetSlug))
       .then(() => undefined)
       .catch(() => {
-        if (!offlineFallbackRef.current) {
-          setNotice("Saved locally (backend API offline)");
-        }
+        setNotice("Could not save changes to database. Check backend connection.");
       });
   }, [
     packages,
@@ -1052,6 +1174,8 @@ export function DeskStoreProvider({
     payments,
     accounts,
     accountTransactions,
+    expenses,
+    incomes,
     groupTrips,
     standalone,
   ]);
@@ -1075,6 +1199,10 @@ export function DeskStoreProvider({
     setAccounts,
     accountTransactions,
     setAccountTransactions,
+    expenses,
+    setExpenses,
+    incomes,
+    setIncomes,
     groupTrips,
     setGroupTrips,
     selectedGroupTripId,
@@ -1087,6 +1215,8 @@ export function DeskStoreProvider({
     setServiceCharge,
     sellingPrice,
     setSellingPrice,
+    tripCharges,
+    setTripCharges,
     travellerName,
     setTravellerName,
     travellerEmail,
@@ -1112,6 +1242,7 @@ export function DeskStoreProvider({
     pendingBookOpen,
     setPendingBookOpen,
     isLoading,
+    isAuthHydrating,
     loadError,
     notice,
     setNotice,
@@ -1119,6 +1250,8 @@ export function DeskStoreProvider({
     setIsDark,
     users,
     setUsers,
+    agencySettings,
+    updateAgencySettings,
     currentUser,
     impersonatedByUser,
     login,
@@ -1162,6 +1295,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setAccounts,
     accountTransactions,
     setAccountTransactions,
+    expenses,
+    setExpenses,
+    incomes,
+    setIncomes,
     groupTrips,
     setGroupTrips,
     selectedGroupTripId,
@@ -1174,6 +1311,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setServiceCharge,
     sellingPrice,
     setSellingPrice,
+    tripCharges,
+    setTripCharges,
     travellerName,
     setTravellerName,
     travellerEmail,
@@ -1199,6 +1338,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     pendingBookOpen,
     setPendingBookOpen,
     isLoading,
+    isAuthHydrating,
     loadError,
     notice,
     setNotice,
@@ -1206,6 +1346,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setIsDark,
     users,
     setUsers,
+    agencySettings,
+    updateAgencySettings,
     currentUser,
     impersonatedByUser,
     login,
@@ -1294,12 +1436,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [tripReturnDate, setTripReturnDate] = useState(() => addDaysToIsoDate(todayIsoDate(), 1));
   const [loadedVendorRateCardInr, setLoadedVendorRateCardInr] = useState(0);
   const [expandedVendorIds, setExpandedVendorIds] = useState<Record<string, boolean>>({});
-  const [accountStatusFilter, setAccountStatusFilter] = useState<"all" | "in" | "out" | "accounts">(
+  const [accountStatusFilter, setAccountStatusFilter] = useState<"all" | "Bank" | "Cash">(
     "all",
   );
   const [accountViewMode, setAccountViewMode] = useState<"list" | "cards">("list");
   const [expandedAccountIds, setExpandedAccountIds] = useState<Record<string, boolean>>({});
-  const [expandedTxnIds, setExpandedTxnIds] = useState<Record<string, boolean>>({});
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [expenseForm, setExpenseForm] = useState<ExpenseFormState>(emptyExpenseForm);
+  const [editingIncome, setEditingIncome] = useState<Income | null>(null);
+  const [incomeForm, setIncomeForm] = useState<IncomeFormState>(emptyIncomeForm);
   const [reports, setReports] = useState<DeskReport[]>(DEFAULT_DESK_REPORTS);
   const [editingReport, setEditingReport] = useState<DeskReport | null>(null);
   const [reportForm, setReportForm] = useState<ReportFormState>(createEmptyReportForm);
@@ -1318,6 +1463,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [printJob, setPrintJob] = useState<
     | { kind: "quote"; quote: Quote; key: number }
     | { kind: "booking"; booking: Booking; key: number }
+    | { kind: "package"; travelPackage: TravelPackage; key: number }
     | null
   >(null);
   const [editingPackage, setEditingPackage] = useState<TravelPackage | null>(null);
@@ -1376,8 +1522,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const [bankForm, setBankForm] = useState<BankAccountFormState>(emptyBankForm);
   const [txnForm, setTxnForm] = useState<TransactionFormState>(emptyTxnForm);
   const [leadForm, setLeadForm] = useState<LeadFormState>(createEmptyLeadForm);
+  const [leadFormBaseline, setLeadFormBaseline] = useState<LeadFormState>(createEmptyLeadForm);
+  const [leadStatusManualOverride, setLeadStatusManualOverride] = useState(false);
   const [bookingEditForm, setBookingEditForm] = useState(emptyBookingEditForm);
-  const [quoteEditForm, setQuoteEditForm] = useState(emptyQuoteEditForm);
   const [placeForm, setPlaceForm] = useState<PlaceFormState>(createEmptyPlaceForm);
   const [bookCustomerSearch, setBookCustomerSearch] = useState("");
   const [bookShowAllPackages, setBookShowAllPackages] = useState(false);
@@ -1431,7 +1578,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   useEffect(() => {
     if (!currentUser || !hasAnyModule || canAccessRequestedSection) return;
     const fallback = getDefaultSectionForUser(currentUser);
-    if (requestedSection !== "Overview") {
+    if (requestedSection !== "Overview" && !isHiddenDeskModule(requestedSection)) {
       setNotice(`${requestedSection} is not enabled for your account`);
     }
     if (onSelectSection) {
@@ -1660,14 +1807,21 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ? Math.max(0, baseTotals.totalExpenses - loadedVendorRateCardInr)
       : baseTotals.totalExpenses;
   const totalTripCost = tripVendorCostInr + effectiveExtraExpenses;
+  const parsedTripCharges = parseChargeInputs(tripCharges);
+  const tripChargeSummary = calculateChargeSummary(
+    sellingPrice ?? totalTripCost + serviceCharge,
+    parsedTripCharges,
+  );
   const totals = {
     ...baseTotals,
     totalExpenses: totalTripCost,
-    packageAmount: sellingPrice ?? totalTripCost + serviceCharge,
-    grossProfit: (sellingPrice ?? totalTripCost + serviceCharge) - totalTripCost,
+    packageAmount: tripChargeSummary.finalAmount,
+    grossProfit:
+      tripChargeSummary.finalAmount - tripChargeSummary.totalTaxesAndFees - totalTripCost,
     profitMarginPercent: (() => {
-      const pkgAmt = sellingPrice ?? totalTripCost + serviceCharge;
-      return pkgAmt > 0 ? ((pkgAmt - totalTripCost) / pkgAmt) * 100 : 0;
+      const pkgAmt = tripChargeSummary.finalAmount;
+      const profit = pkgAmt - tripChargeSummary.totalTaxesAndFees - totalTripCost;
+      return pkgAmt > 0 ? (profit / pkgAmt) * 100 : 0;
     })(),
   };
   const pipeline = computePipelineCounts(scopedLeads, scopedQuotes, scopedBookings);
@@ -1857,7 +2011,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       return { anchor: { kind: "booking", id: editingBooking.id }, defaultStep: "booking" };
     }
 
-    if (isTripBuilderFormActive) {
+    if (isTripBuilderFormActive || modal === "tripBuilder") {
       if (activeQuote) {
         return { anchor: { kind: "quote", id: activeQuote.id }, defaultStep: "quote" };
       }
@@ -1926,7 +2080,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     if (modal === "bookingEdit" && editingBooking) {
       return { kind: "bookingEdit" as const, bookingId: editingBooking.id };
     }
-    if (isTripBuilderFormActive) {
+    if (isTripBuilderFormActive || modal === "tripBuilder") {
       return { kind: "tripBuilder" as const };
     }
     return null;
@@ -1948,6 +2102,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setQuoteMoveToProposalSentLeadId(null);
     setEditingAccount(null);
     setEditingTransaction(null);
+    setEditingExpense(null);
+    setEditingIncome(null);
     setEditingReport(null);
     setEditingGroupTrip(null);
     setJoiningGroupTripId(null);
@@ -1970,7 +2126,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     resetModalFields();
   };
 
-  const restoreJourneyOrigin = (targetReturn: NonNullable<typeof journeyReturnAnchor>) => {
+  const restoreJourneyOrigin = (
+    targetReturn: NonNullable<typeof journeyReturnAnchor>,
+    overrides?: { leads?: Lead[]; quotes?: Quote[]; bookings?: Booking[] },
+  ) => {
     const { origin, step } = targetReturn;
     resetModalFields();
     setVaultTarget(null);
@@ -1985,7 +2144,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         setJourneyStepOverride(step);
         return;
       case "leadEdit": {
-        const target = leads.find((item) => item.id === origin.leadId);
+        const target = (overrides?.leads ?? leads).find((item) => item.id === origin.leadId);
         if (target) {
           openEditLead(target);
           setJourneyStepOverride(step);
@@ -1994,7 +2153,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         break;
       }
       case "leadFollowUp": {
-        const target = leads.find((item) => item.id === origin.leadId);
+        const target = (overrides?.leads ?? leads).find((item) => item.id === origin.leadId);
         if (target) {
           openFollowUpModal(target);
           setJourneyStepOverride(step);
@@ -2003,7 +2162,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         break;
       }
       case "quoteEdit": {
-        const target = quotes.find((item) => item.id === origin.quoteId);
+        const target = (overrides?.quotes ?? quotes).find((item) => item.id === origin.quoteId);
         if (target) {
           openEditQuote(target);
           setJourneyStepOverride(step);
@@ -2012,7 +2171,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         break;
       }
       case "bookingEdit": {
-        const target = bookings.find((item) => item.id === origin.bookingId);
+        const target = (overrides?.bookings ?? bookings).find(
+          (item) => item.id === origin.bookingId,
+        );
         if (target) {
           openEditBooking(target);
           setJourneyStepOverride(step);
@@ -2029,7 +2190,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         setJourneyStepOverride(step);
         return;
       case "tripBuilder":
-        setTripBuilderMode("form");
+        setModal("tripBuilder");
         setJourneyStepOverride(step);
         return;
     }
@@ -2037,12 +2198,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setJourneyStepOverride(null);
   };
 
-  const closeModal = () => {
+  const closeModalWithOverrides = (overrides?: {
+    leads?: Lead[];
+    quotes?: Quote[];
+    bookings?: Booking[];
+  }) => {
     if (modal === "tripBuilder") {
       resetTripBuilder();
     }
     if (journeyReturnAnchor && modal !== "confirmDelete" && modal !== "view") {
-      restoreJourneyOrigin(journeyReturnAnchor);
+      restoreJourneyOrigin(journeyReturnAnchor, overrides);
       return;
     }
     setModal(null);
@@ -2051,6 +2216,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setJourneyReturnAnchor(null);
     resetModalFields();
   };
+
+  const closeModal = () => closeModalWithOverrides();
 
   const closeVaultPage = () => {
     if (vaultTarget && vaultTarget.mode !== "booking" && vaultTarget.selectInBook) {
@@ -2125,18 +2292,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   ]);
 
   useEffect(() => {
+    preloadQuoteBrochureImages();
+  }, []);
+
+  useEffect(() => {
     if (!printJob) return;
     const handleAfterPrint = () => {
       setPrintJob(null);
     };
     window.addEventListener("afterprint", handleAfterPrint);
-    const frameId = window.requestAnimationFrame(() => {
-      if (typeof window.print === "function") {
-        window.print();
-      }
-    });
+    const cancelPrint = schedulePrintAfterImages();
     return () => {
-      window.cancelAnimationFrame(frameId);
+      cancelPrint();
       window.removeEventListener("afterprint", handleAfterPrint);
     };
   }, [printJob]);
@@ -2266,6 +2433,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             )}
             onSaveQuote={savePackageQuote}
             onCreateCustomer={createQuickCustomer}
+            hideTripBuilder={section === "Quotes"}
             onOpenTripBuilder={(prefill) => {
               resetTripBuilder();
               const leadId = prefill?.leadId ?? targetLead?.id;
@@ -2603,7 +2771,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               setViewInlineForm(null);
               setInlineQuotePreview(false);
               setVaultTarget(null);
-              openPaymentModal(booking, payment);
+              if (payment) {
+                openPaymentModal(booking, payment);
+              } else {
+                openIncomeForBooking(booking);
+              }
             }}
             onPreviewDocument={(doc, memberName) => setPreviewDoc({ doc, memberName })}
           />
@@ -2845,7 +3017,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       packageId: matchedPackage?.id ?? "",
       travelDate: isoDate,
       travellers: String(Math.max(1, quote.travellers || linkedLead?.travellers || 1)),
-      sellPrice: String(Math.max(0, quote.sellingPrice || 0)),
+      sellPrice: String(extractBaseAmountFromTotal(quote.sellingPrice, quote.charges)),
+      charges: chargesToInputs(quote.charges),
       ...(tokenVal > 0 ? { advance: String(tokenVal) } : {}),
     });
     notify(`Quote ${quote.id} loaded into Booking form — review & confirm`);
@@ -3106,26 +3279,21 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const matchedDbPackage = packages.find(
       (item) => item.country.toLowerCase() === normalizedDestination,
     );
-    const parsedInclusions = packageForm.inclusions
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    const parsedExclusions = packageForm.exclusions
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    const { expensesNumeric, chargesNumeric, customExpensesNumeric, summary } =
-      parsePackageFormNumbers(packageForm);
+    const parsedInclusions = parsePackagePoints(packageForm.inclusions);
+    const parsedExclusions = parsePackagePoints(packageForm.exclusions);
+    const { expensesNumeric, chargesNumeric, customExpensesNumeric, vendorSelection, summary } =
+      parsePackageFormNumbers(packageForm, vendors);
     const cleanDeparture = packageForm.departureCity.trim();
     const cleanCategory = packageForm.category.trim();
-    const cleanHotel = packageForm.hotelCategory.trim();
-    const cleanMeal = packageForm.mealPlan.trim();
+    const isDirectMode = packageForm.handlingMode === "direct";
+    const cleanHotel = isDirectMode ? packageForm.hotelCategory.trim() : "";
+    const cleanMeal = isDirectMode ? packageForm.mealPlan.trim() : "";
     const cleanNotes = packageForm.notes.trim();
-    const minPaxValue = Math.max(1, Number(packageForm.minPax) || 1);
-    const cleanedItinerary = packageForm.itinerary.map((day) => ({
+    const cleanedItinerary = packageForm.itinerary.map(({ image, ...day }) => ({
       ...day,
-      title: day.title.trim() || "A day to remember",
+      title: day.title.trim(),
       detail: day.detail.trim(),
+      ...(image?.trim() ? { image: image.trim() } : {}),
       slots: day.slots.map((slot) => ({
         ...slot,
         ...(slot.title?.trim() ? { title: slot.title.trim() } : { title: "" }),
@@ -3158,12 +3326,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ...(cleanHotel ? { hotelCategory: cleanHotel } : {}),
       ...(cleanMeal ? { mealPlan: cleanMeal } : {}),
       pricingBasis: packageForm.pricingBasis,
-      minPax: minPaxValue,
       ...(parsedExclusions.length > 0 ? { exclusions: parsedExclusions } : {}),
       ...(Object.keys(expensesNumeric).length > 0 ? { expenses: expensesNumeric } : {}),
       ...(Object.keys(chargesNumeric).length > 0 ? { charges: chargesNumeric } : {}),
       ...(customExpensesNumeric.length > 0 ? { customExpenses: customExpensesNumeric } : {}),
       ...(summary.netCost > 0 ? { costTotal: summary.netCost } : {}),
+      ...(vendorSelection ? { vendorSelection } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
       ...(cleanedItinerary.length > 0 ? { itinerary: cleanedItinerary } : {}),
     };
@@ -3172,6 +3340,26 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         ? current.map((item) => (item.id === editingPackage.id ? updated : item))
         : [updated, ...current],
     );
+    if (editingPackage) {
+      setQuotes((current) =>
+        current.map((quote) => {
+          if (quote.packageId !== updated.id || quote.quoteKind === "custom") return quote;
+          return {
+            ...quote,
+            days: updated.days,
+            nights: updated.nights,
+            ...(updated.itinerary?.length
+              ? {
+                  itinerary: updated.itinerary.map((day) => ({
+                    ...day,
+                    slots: day.slots.map((slot) => ({ ...slot })),
+                  })),
+                }
+              : {}),
+          };
+        }),
+      );
+    }
     setEditingPackage(null);
     setModal(null);
     notify(editingPackage ? "Package details updated" : "Package saved");
@@ -3184,7 +3372,32 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const openEditVendor = (vendor: Vendor) => {
-    const { adultRate, childRate, sameChildRate } = getVendorAdultChildRates(vendor);
+    const existingOptions = getVendorRateOptions(vendor);
+    const primary = existingOptions[0]!;
+    const baseServices = vendor.services?.length
+      ? [...vendor.services]
+      : ["Hotels", "Transfers", "Activities"];
+    const nextServices = [...baseServices];
+    for (const field of VENDOR_RATE_CARD_FIELDS) {
+      const amount = Number(vendor.rateCard?.[field.key] ?? 0);
+      if (amount > 0 && !isVendorServiceTicked(nextServices, field)) {
+        nextServices.push(field.service);
+      }
+    }
+    const customExpenses = (vendor.customRateCard ?? []).map((item) => {
+      if (
+        item.enabled !== false &&
+        !nextServices.some((s) => s.toLowerCase() === item.label.toLowerCase())
+      ) {
+        nextServices.push(item.label);
+      }
+      return {
+        id: item.id,
+        label: item.label,
+        amount: item.amount > 0 ? String(item.amount) : "",
+        enabled: item.enabled !== false,
+      };
+    });
     setEditingVendor(vendor);
     setVendorForm({
       name: vendor.name,
@@ -3195,16 +3408,28 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       phone: vendor.phone ?? "",
       currency: vendor.currency,
       rate: String(vendor.rate),
-      adultRate: adultRate > 0 ? String(adultRate) : "",
-      childRate: childRate > 0 ? String(childRate) : "",
-      sameChildRate,
-      services: vendor.services?.length ? [...vendor.services] : ["Hotels", "Transfers", "Activities"],
+      adultRate: primary.adultRate > 0 ? String(primary.adultRate) : "",
+      childRate: primary.childRate > 0 ? String(primary.childRate) : "",
+      sameChildRate: Boolean(primary.sameChildRate),
+      rateOptions: existingOptions.map((opt, idx) => ({
+        id: opt.id || `VOPT-${idx + 1}`,
+        packageName: opt.packageName,
+        adultRate: opt.adultRate > 0 ? String(opt.adultRate) : "",
+        childRate: opt.childRate > 0 ? String(opt.childRate) : "",
+        sameChildRate: Boolean(opt.sameChildRate),
+      })),
+      services: nextServices,
       flights: vendor.rateCard?.flights ? String(vendor.rateCard.flights) : "",
       hotels: vendor.rateCard?.hotels ? String(vendor.rateCard.hotels) : "",
       food: vendor.rateCard?.food ? String(vendor.rateCard.food) : "",
       transport: vendor.rateCard?.transport ? String(vendor.rateCard.transport) : "",
       activities: vendor.rateCard?.activities ? String(vendor.rateCard.activities) : "",
+      sightseeing: vendor.rateCard?.sightseeing ? String(vendor.rateCard.sightseeing) : "",
+      tourGuide: vendor.rateCard?.tourGuide ? String(vendor.rateCard.tourGuide) : "",
+      visaPermits: vendor.rateCard?.visaPermits ? String(vendor.rateCard.visaPermits) : "",
+      desertSafari: vendor.rateCard?.desertSafari ? String(vendor.rateCard.desertSafari) : "",
       other: vendor.rateCard?.other ? String(vendor.rateCard.other) : "",
+      customExpenses,
       terms: vendor.terms,
       pending: String(vendor.pending),
     });
@@ -3213,11 +3438,61 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
   const saveVendor = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const parsedAdultRate = Math.max(0, Number(vendorForm.adultRate) || Number(vendorForm.rate) || 0);
-    const parsedChildRate = vendorForm.sameChildRate
-      ? parsedAdultRate
-      : Math.max(0, Number(vendorForm.childRate) || 0);
-    const parsedDailyRate = Math.max(0, Number(vendorForm.rate) || parsedAdultRate);
+    const rawOptions =
+      vendorForm.rateOptions && vendorForm.rateOptions.length > 0
+        ? vendorForm.rateOptions
+        : [
+            {
+              id: "VOPT-1",
+              packageName: "",
+              adultRate: vendorForm.adultRate || vendorForm.rate,
+              childRate: vendorForm.childRate,
+              sameChildRate: vendorForm.sameChildRate,
+            },
+          ];
+
+    const normalizedOptions: VendorRateOption[] = rawOptions.map((opt, idx) => {
+      const adultRate = Math.max(0, Number(opt.adultRate) || 0);
+      const rawSame = Boolean(opt.sameChildRate);
+      const childRate = rawSame
+        ? adultRate
+        : Math.max(0, Number(opt.childRate) || 0);
+      const sameChildRate = rawSame && Math.abs(adultRate - childRate) < 0.005;
+      return {
+        id: opt.id || `VOPT-${idx + 1}`,
+        packageName:
+          opt.packageName.trim() ||
+          (idx === 0 ? "Standard" : `Option ${idx + 1}`),
+        adultRate,
+        childRate,
+        sameChildRate,
+      };
+    });
+
+    const primaryOption = normalizedOptions[0]!;
+    const parsedAdultRate = primaryOption.adultRate;
+    const parsedChildRate = primaryOption.childRate;
+    const parsedSameChildRate = Boolean(primaryOption.sameChildRate);
+    const parsedDailyRate = parsedAdultRate;
+
+    const nextRateCard: Partial<Record<VendorStandardRateKey, number>> = {};
+    for (const field of VENDOR_RATE_CARD_FIELDS) {
+      if (isVendorServiceTicked(vendorForm.services, field)) {
+        const val = Math.max(0, Number(vendorForm[field.key]) || 0);
+        if (val > 0) {
+          nextRateCard[field.key] = val;
+        }
+      }
+    }
+    const nextCustomRateCard = vendorForm.customExpenses
+      .map((item, idx) => ({
+        id: item.id || `VEXP-${idx + 1}`,
+        label: item.label.trim(),
+        amount: Math.max(0, Number(item.amount) || 0),
+        enabled: item.enabled,
+      }))
+      .filter((item) => item.label.length > 0 || item.amount > 0);
+
     const vendor: Vendor = {
       id:
         editingVendor?.id ??
@@ -3240,30 +3515,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       rate: parsedDailyRate,
       adultRate: parsedAdultRate,
       childRate: parsedChildRate,
-      sameChildRate: vendorForm.sameChildRate,
-      ...(Object.values({
-        flights: Number(vendorForm.flights) || 0,
-        hotels: Number(vendorForm.hotels) || 0,
-        food: Number(vendorForm.food) || 0,
-        transport: Number(vendorForm.transport) || 0,
-        activities: Number(vendorForm.activities) || 0,
-        other: Number(vendorForm.other) || 0,
-      }).some((amount) => amount > 0)
-        ? {
-            rateCard: {
-              ...(Number(vendorForm.flights) > 0
-                ? { flights: Math.max(0, Number(vendorForm.flights) || 0) }
-                : {}),
-              hotels: Math.max(0, Number(vendorForm.hotels) || 0),
-              food: Math.max(0, Number(vendorForm.food) || 0),
-              transport: Math.max(0, Number(vendorForm.transport) || 0),
-              activities: Math.max(0, Number(vendorForm.activities) || 0),
-              ...(Number(vendorForm.other) > 0
-                ? { other: Math.max(0, Number(vendorForm.other) || 0) }
-                : {}),
-            },
-          }
-        : {}),
+      sameChildRate: parsedSameChildRate,
+      rateOptions: normalizedOptions,
+      ...(Object.keys(nextRateCard).length > 0 ? { rateCard: nextRateCard } : {}),
+      ...(nextCustomRateCard.length > 0 ? { customRateCard: nextCustomRateCard } : {}),
       terms: vendorForm.terms,
       pending: Math.max(0, Number(vendorForm.pending) || 0),
       rating: editingVendor?.rating ?? "New",
@@ -3307,7 +3562,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setModal("bank");
   };
 
-  const openTransactionModal = (transaction?: AccountTransaction) => {
+  const openTransactionModal = (transaction?: AccountTransaction, presetAccountId?: string) => {
     if (accounts.length === 0) return;
     if (transaction) {
       setEditingTransaction(transaction);
@@ -3321,10 +3576,91 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setEditingTransaction(null);
       setTxnForm({
         ...emptyTxnForm,
-        accountId: accounts[0]?.id ?? "",
+        accountId: presetAccountId || accounts[0]?.id || "",
       });
     }
     setModal("transaction");
+  };
+
+  const openExpenseModal = (expense?: Expense) => {
+    if (expense) {
+      setEditingExpense(expense);
+      setExpenseForm({
+        title: expense.title,
+        category: expense.category,
+        amount: String(expense.amount),
+        date: parseDeskIsoDate(expense.date) ?? todayIsoDate(),
+        status: expense.status,
+        paymentMethod: expense.paymentMethod,
+        accountId: expense.accountId ?? accounts[0]?.id ?? "",
+        vendorId: expense.vendorId ?? "",
+        bookingId: expense.bookingId ?? "",
+        reference: expense.reference ?? "",
+        notes: expense.notes ?? "",
+      });
+    } else {
+      setEditingExpense(null);
+      setExpenseForm({
+        ...emptyExpenseForm,
+        date: todayIsoDate(),
+        accountId: accounts[0]?.id ?? "",
+      });
+    }
+    setModal("expense");
+  };
+
+  const openIncomeModal = (income?: Income) => {
+    setEditingPayment(null);
+    setPaymentBookingId(null);
+    if (income) {
+      setEditingIncome(income);
+      setIncomeForm({
+        title: income.title,
+        category: income.category,
+        amount: String(income.amount),
+        date: parseDeskIsoDate(income.date) ?? todayIsoDate(),
+        status: income.status,
+        paymentMethod: income.paymentMethod,
+        accountId: income.accountId ?? accounts[0]?.id ?? "",
+        bookingId: income.bookingId ?? "",
+        customerId: income.customerId ?? "",
+        vendorId: income.vendorId ?? "",
+        reference: income.reference ?? "",
+        notes: income.notes ?? "",
+      });
+    } else {
+      setEditingIncome(null);
+      setIncomeForm({
+        ...emptyIncomeForm,
+        date: todayIsoDate(),
+        accountId: accounts[0]?.id ?? "",
+      });
+    }
+    setModal("income");
+  };
+
+  const openIncomeForBooking = (booking: Booking) => {
+    setJourneyStepOverride(null);
+    setEditingPayment(null);
+    setPaymentBookingId(null);
+    setEditingIncome(null);
+    const remaining = Math.max(booking.amount - booking.paid, 0);
+    setIncomeForm({
+      ...emptyIncomeForm,
+      title: `Booking payment · ${booking.id}`,
+      category: "Booking Payment",
+      amount: remaining > 0 ? String(remaining) : "",
+      date: todayIsoDate(),
+      status: "Received",
+      paymentMethod: "UPI",
+      accountId: accounts[0]?.id ?? "",
+      bookingId: booking.id,
+      customerId: booking.customerId ?? "",
+      vendorId: booking.vendorId ?? "",
+      reference: "",
+      notes: "",
+    });
+    setModal("income");
   };
 
   const applyAccountLedger = (nextTransactions: AccountTransaction[]) => {
@@ -3441,9 +3777,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       return;
     }
 
-    const direction: TransactionDirection = editingTransaction?.paymentId
-      ? "in"
-      : txnForm.direction;
+    const direction: TransactionDirection =
+      editingTransaction?.paymentId || editingTransaction?.incomeId
+        ? "in"
+        : editingTransaction?.expenseId
+          ? "out"
+          : txnForm.direction;
 
     const next: AccountTransaction = {
       id:
@@ -3460,10 +3799,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       kind: editingTransaction?.kind ?? "entry",
       createdAt: editingTransaction?.createdAt ?? todayLabel(),
       ...(editingTransaction?.paymentId ? { paymentId: editingTransaction.paymentId } : {}),
+      ...(editingTransaction?.expenseId ? { expenseId: editingTransaction.expenseId } : {}),
+      ...(editingTransaction?.incomeId ? { incomeId: editingTransaction.incomeId } : {}),
+      ...(editingTransaction?.category ? { category: editingTransaction.category } : {}),
     };
 
-    const nextTransactions = upsertAccountTransaction(accountTransactions, next);
-    applyAccountLedger(nextTransactions);
+    let syncedTxn = next;
+    let nextTransactions = upsertAccountTransaction(accountTransactions, next);
     if (next.paymentId) {
       const synced = syncPaymentFromAccountTransaction({
         transaction: next,
@@ -3471,9 +3813,31 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         bookings,
         customers,
       });
+      const syncedPayment = synced.payments.find((item) => item.id === next.paymentId);
+      if (syncedPayment && syncedPayment.amount !== next.amount) {
+        syncedTxn = { ...next, amount: syncedPayment.amount };
+        nextTransactions = upsertAccountTransaction(accountTransactions, syncedTxn);
+      }
       setPayments(synced.payments);
       setBookings(synced.bookings);
       setCustomers(synced.customers);
+      if (syncedPayment) {
+        const updatedBooking = synced.bookings.find((item) => item.id === syncedPayment.bookingId);
+        if (updatedBooking) {
+          syncGroupMemberFromBooking(updatedBooking.id, updatedBooking.paid);
+        }
+      }
+    }
+    applyAccountLedger(nextTransactions);
+    if (next.expenseId) {
+      setExpenses((current) =>
+        syncExpenseFromAccountTransaction({ transaction: syncedTxn, expenses: current }),
+      );
+    }
+    if (next.incomeId) {
+      setIncomes((current) =>
+        syncIncomeFromAccountTransaction({ transaction: syncedTxn, incomes: current }),
+      );
     }
     setEditingTransaction(null);
     setModal(null);
@@ -3485,6 +3849,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const nextTransactions = removeAccountTransaction(accountTransactions, transactionId);
     applyAccountLedger(nextTransactions);
     if (targetTransaction?.paymentId) {
+      const targetPayment = payments.find((item) => item.id === targetTransaction.paymentId);
       const synced = removePaymentForDeletedTransaction({
         transaction: targetTransaction,
         payments,
@@ -3494,12 +3859,327 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setPayments(synced.payments);
       setBookings(synced.bookings);
       setCustomers(synced.customers);
+      if (targetPayment) {
+        const updatedBooking = synced.bookings.find((item) => item.id === targetPayment.bookingId);
+        if (updatedBooking) {
+          syncGroupMemberFromBooking(updatedBooking.id, updatedBooking.paid);
+        }
+      }
+    }
+    if (targetTransaction?.expenseId) {
+      setExpenses((current) =>
+        unlinkExpenseForDeletedTransaction({
+          transaction: targetTransaction,
+          expenses: current,
+        }),
+      );
+    }
+    if (targetTransaction?.incomeId) {
+      setIncomes((current) =>
+        unlinkIncomeForDeletedTransaction({
+          transaction: targetTransaction,
+          incomes: current,
+        }),
+      );
     }
     if (editingTransaction?.id === transactionId) {
       setEditingTransaction(null);
       setModal(null);
     }
     notify("Transaction deleted");
+  };
+
+  const saveExpense = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const title = expenseForm.title.trim();
+    if (!title) {
+      notify("Expense title is required");
+      return;
+    }
+
+    const amount = Math.max(0, Number(expenseForm.amount) || 0);
+    if (amount <= 0) {
+      notify("Enter a valid expense amount");
+      return;
+    }
+
+    const chosenAccountId = expenseForm.accountId || accounts[0]?.id || "";
+    if (expenseForm.status === "Paid" && !chosenAccountId) {
+      notify("Create or select an account for Paid expenses");
+      return;
+    }
+
+    const vendor = expenseForm.vendorId
+      ? vendors.find((item) => item.id === expenseForm.vendorId)
+      : undefined;
+    const formattedDate = expenseForm.date
+      ? formatShortDeskDate(expenseForm.date, true)
+      : todayLabel();
+    const cleanRef = expenseForm.reference.trim();
+    const cleanNotes = expenseForm.notes.trim();
+
+    const nextExpense: Expense = {
+      id:
+        editingExpense?.id ??
+        nextScopedId(
+          "EX",
+          expenses.map((item) => item.id),
+          4,
+        ),
+      title,
+      category: expenseForm.category,
+      amount,
+      date: formattedDate,
+      status: expenseForm.status,
+      paymentMethod: expenseForm.paymentMethod,
+      createdAt: editingExpense?.createdAt ?? todayLabel(),
+      ...(chosenAccountId ? { accountId: chosenAccountId } : {}),
+      ...(vendor ? { vendorId: vendor.id, vendorName: vendor.company || vendor.name } : {}),
+      ...(expenseForm.bookingId ? { bookingId: expenseForm.bookingId } : {}),
+      ...(cleanRef ? { reference: cleanRef } : {}),
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+      ...(editingExpense?.transactionId ? { transactionId: editingExpense.transactionId } : {}),
+    };
+
+    const synced = syncExpenseWithLedger({
+      expense: nextExpense,
+      expenses,
+      accounts,
+      accountTransactions,
+    });
+    setExpenses(synced.expenses);
+    setAccounts(synced.accounts);
+    setAccountTransactions(synced.accountTransactions);
+    setEditingExpense(null);
+    setModal(null);
+    notify(
+      editingExpense
+        ? "Expense updated"
+        : synced.expense.transactionId
+          ? "Expense recorded · posted to Transactions ledger"
+          : "Expense recorded",
+    );
+  };
+
+  const markExpensePaid = (expense: Expense) => {
+    const accountId = expense.accountId || accounts[0]?.id;
+    if (!accountId) {
+      notify("Create a cash or bank account first");
+      return;
+    }
+    const synced = syncExpenseWithLedger({
+      expense: {
+        ...expense,
+        status: "Paid",
+        accountId,
+      },
+      expenses,
+      accounts,
+      accountTransactions,
+    });
+    setExpenses(synced.expenses);
+    setAccounts(synced.accounts);
+    setAccountTransactions(synced.accountTransactions);
+    notify(`Marked ${expense.title} as Paid · synced to Transactions`);
+  };
+
+  const deleteExpenseRecord = (expenseId: string) => {
+    const synced = deleteExpenseWithLedger({
+      expenseId,
+      expenses,
+      accounts,
+      accountTransactions,
+    });
+    setExpenses(synced.expenses);
+    setAccounts(synced.accounts);
+    setAccountTransactions(synced.accountTransactions);
+    if (editingExpense?.id === expenseId) {
+      setEditingExpense(null);
+      setModal(null);
+    }
+    notify("Expense deleted");
+  };
+
+  const saveIncome = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const title = incomeForm.title.trim();
+    if (!title) {
+      notify("Income title is required");
+      return;
+    }
+
+    const amount = Math.max(0, Number(incomeForm.amount) || 0);
+    if (amount <= 0) {
+      notify("Enter a valid income amount");
+      return;
+    }
+
+    const chosenAccountId = incomeForm.accountId || accounts[0]?.id || "";
+    if (incomeForm.status === "Received" && !chosenAccountId) {
+      notify("Create or select an account for Received income");
+      return;
+    }
+
+    const customer = incomeForm.customerId
+      ? customers.find((item) => item.id === incomeForm.customerId)
+      : undefined;
+    const vendor = incomeForm.vendorId
+      ? vendors.find((item) => item.id === incomeForm.vendorId)
+      : undefined;
+    const formattedDate = incomeForm.date
+      ? formatShortDeskDate(incomeForm.date, true)
+      : todayLabel();
+    const cleanRef = incomeForm.reference.trim();
+    const cleanNotes = incomeForm.notes.trim();
+
+    const latestEditingIncome = editingIncome
+      ? (incomes.find((item) => item.id === editingIncome.id) ?? editingIncome)
+      : null;
+
+    const nextIncome: Income = {
+      id:
+        latestEditingIncome?.id ??
+        nextScopedId(
+          "IN",
+          incomes.map((item) => item.id),
+          4,
+        ),
+      title,
+      category: incomeForm.category,
+      amount,
+      date: formattedDate,
+      status: incomeForm.status,
+      paymentMethod: incomeForm.paymentMethod,
+      createdAt: latestEditingIncome?.createdAt ?? todayLabel(),
+      ...(chosenAccountId ? { accountId: chosenAccountId } : {}),
+      ...(incomeForm.bookingId ? { bookingId: incomeForm.bookingId } : {}),
+      ...(customer ? { customerId: customer.id, customerName: customer.name } : {}),
+      ...(vendor ? { vendorId: vendor.id, vendorName: vendor.company || vendor.name } : {}),
+      ...(cleanRef ? { reference: cleanRef } : {}),
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+      ...(latestEditingIncome?.transactionId
+        ? { transactionId: latestEditingIncome.transactionId }
+        : {}),
+      ...(latestEditingIncome?.paymentId ? { paymentId: latestEditingIncome.paymentId } : {}),
+    };
+
+    const synced = syncIncomeAndBookingLedger({
+      income: nextIncome,
+      previousIncome: latestEditingIncome,
+      incomes,
+      bookings,
+      payments,
+      accounts,
+      accountTransactions,
+      customers,
+    });
+    if (synced.error) {
+      notify(synced.error);
+      return;
+    }
+
+    setIncomes(synced.incomes);
+    setBookings(synced.bookings);
+    setPayments(synced.payments);
+    setAccounts(synced.accounts);
+    setAccountTransactions(synced.accountTransactions);
+    setCustomers(synced.customers);
+    for (const bookingId of synced.affectedBookingIds) {
+      const updatedBooking = synced.bookings.find((item) => item.id === bookingId);
+      if (updatedBooking) {
+        syncGroupMemberFromBooking(bookingId, updatedBooking.paid);
+      }
+    }
+    if (synced.income.paymentId && synced.income.bookingId) {
+      setExpandedBookingIds((current) => ({ ...current, [synced.income.bookingId!]: true }));
+    }
+    closeModalWithOverrides({ bookings: synced.bookings });
+    notify(
+      editingIncome
+        ? synced.income.paymentId
+          ? `Income updated · booking ${synced.income.bookingId} synced`
+          : "Income updated"
+        : synced.income.paymentId
+          ? `Income recorded · payment ${synced.income.paymentId} applied to ${synced.income.bookingId}`
+          : synced.income.transactionId
+            ? "Income recorded · posted to Transactions ledger"
+            : "Income recorded",
+    );
+  };
+
+  const markIncomeReceived = (income: Income) => {
+    const accountId = income.accountId || accounts[0]?.id;
+    if (!accountId) {
+      notify("Create a cash or bank account first");
+      return;
+    }
+    const synced = syncIncomeAndBookingLedger({
+      income: {
+        ...income,
+        status: "Received",
+        accountId,
+      },
+      previousIncome: income,
+      incomes,
+      bookings,
+      payments,
+      accounts,
+      accountTransactions,
+      customers,
+    });
+    if (synced.error) {
+      notify(synced.error);
+      return;
+    }
+    setIncomes(synced.incomes);
+    setBookings(synced.bookings);
+    setPayments(synced.payments);
+    setAccounts(synced.accounts);
+    setAccountTransactions(synced.accountTransactions);
+    setCustomers(synced.customers);
+    for (const bookingId of synced.affectedBookingIds) {
+      const updatedBooking = synced.bookings.find((item) => item.id === bookingId);
+      if (updatedBooking) {
+        syncGroupMemberFromBooking(bookingId, updatedBooking.paid);
+      }
+    }
+    if (synced.income.paymentId && synced.income.bookingId) {
+      setExpandedBookingIds((current) => ({ ...current, [synced.income.bookingId!]: true }));
+    }
+    notify(
+      synced.income.paymentId
+        ? `Marked ${income.title} as Received · applied to booking ${synced.income.bookingId}`
+        : `Marked ${income.title} as Received · synced to Transactions`,
+    );
+  };
+
+  const deleteIncomeRecord = (incomeId: string) => {
+    const synced = deleteIncomeAndBookingLedger({
+      incomeId,
+      incomes,
+      bookings,
+      payments,
+      accounts,
+      accountTransactions,
+      customers,
+    });
+    setIncomes(synced.incomes);
+    setBookings(synced.bookings);
+    setPayments(synced.payments);
+    setAccounts(synced.accounts);
+    setAccountTransactions(synced.accountTransactions);
+    setCustomers(synced.customers);
+    for (const bookingId of synced.affectedBookingIds) {
+      const updatedBooking = synced.bookings.find((item) => item.id === bookingId);
+      if (updatedBooking) {
+        syncGroupMemberFromBooking(bookingId, updatedBooking.paid);
+      }
+    }
+    if (editingIncome?.id === incomeId) {
+      setEditingIncome(null);
+      setModal(null);
+    }
+    notify("Income deleted");
   };
 
   const hasQuoteForLead = (lead: Lead) =>
@@ -3535,6 +4215,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setPrintJob({ kind: "booking", booking, key: Date.now() });
   };
 
+  const printPackageDocument = (travelPackage: TravelPackage) => {
+    setPrintJob({ kind: "package", travelPackage, key: Date.now() });
+  };
+
   const shareQuoteOnWhatsApp = (quote: Quote) => {
     const matchedPkg =
       (quote.packageId ? packages.find((pkg) => pkg.id === quote.packageId) : undefined) ??
@@ -3558,22 +4242,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const openNewLead = (prefill?: Partial<LeadFormState>) => {
-    setEditingLead(null);
-    setLeadForm({
+    const initialForm: LeadFormState = {
       ...createEmptyLeadForm(),
       ...(!isAdmin && currentUser ? { assignedTo: currentUser.name } : {}),
       ...prefill,
-    });
+    };
+    setEditingLead(null);
+    setLeadForm(initialForm);
+    setLeadFormBaseline(initialForm);
+    setLeadStatusManualOverride(false);
     setJourneyStepOverride(null);
     setModal("lead");
   };
 
   const openEditLead = (lead: Lead) => {
     setEditingLead(lead);
-    const adultsCount = lead.adults ?? Math.max(1, lead.travellers || 1);
-    const childrenCount = lead.children ?? 0;
-    const infantsCount = lead.infants ?? 0;
-    setLeadForm({
+    const initialForm: LeadFormState = {
       customerId: lead.customerId ?? "",
       name: lead.name,
       email: lead.email,
@@ -3583,32 +4267,35 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       company: lead.company ?? "",
       destination: lead.destination,
       departureCity: lead.departureCity ?? "",
-      tripType: lead.tripType ?? "Leisure",
+      tripType: lead.tripType ?? "",
       packageId: lead.packageId ?? "",
       groupTripId: lead.groupTripId ?? "",
       roomPreference: lead.roomPreference ?? "Twin Sharing",
       travelDate: toIsoDateInput(lead.travelDate ?? ""),
       returnDate: toIsoDateInput(lead.returnDate ?? ""),
       nights: lead.nights ? String(lead.nights) : "",
-      budget: String(lead.budget),
+      budget: lead.budget > 0 ? String(lead.budget) : "",
       budgetType: lead.budgetType ?? "Total Trip",
-      adults: String(adultsCount),
-      children: String(childrenCount),
-      infants: String(infantsCount),
-      hotelCategory: lead.hotelCategory ?? "4-Star",
-      mealPlan: lead.mealPlan ?? "CP (Breakfast)",
-      visaRequired: lead.visaRequired ?? "Yes",
-      flightRequired: lead.flightRequired ?? "Included",
-      source: lead.source,
-      priority: lead.priority ?? "Warm",
+      adults: lead.adults !== undefined ? String(lead.adults) : "",
+      children: lead.children !== undefined ? String(lead.children) : "",
+      infants: lead.infants !== undefined ? String(lead.infants) : "",
+      hotelCategory: lead.hotelCategory ?? "",
+      mealPlan: lead.mealPlan ?? "",
+      visaRequired: lead.visaRequired ?? "",
+      flightRequired: lead.flightRequired ?? "",
+      source: lead.source ?? "",
+      priority: lead.priority ?? "",
       assignedTo: lead.assignedTo ?? "",
       status: lead.status === "Qualified" ? "Proposal sent" : lead.status,
       lostReason: lead.lostReason ?? "",
       notes: lead.notes,
       followUp: toIsoDateInput(lead.followUp),
       followUpTime: lead.followUpTime ?? "",
-      followUpType: lead.followUpType ?? "Call",
-    });
+      followUpType: lead.followUpType ?? "",
+    };
+    setLeadForm(initialForm);
+    setLeadFormBaseline(initialForm);
+    setLeadStatusManualOverride(false);
     setJourneyStepOverride(null);
     setModal("lead");
   };
@@ -3805,7 +4492,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     );
     const destinationCity = matchedVendor?.city || destinationCountry;
     const travellersCount = Math.max(1, Number(bookForm.travellers) || 1);
-    const amount = Math.max(0, Number(bookForm.sellPrice) || 0);
+    const baseAmount = Math.max(0, Number(bookForm.sellPrice) || 0);
+    const parsedBookCharges = parseChargeInputs(bookForm.charges);
+    const bookChargeSummary = calculateChargeSummary(baseAmount, parsedBookCharges);
+    const amount = bookChargeSummary.finalAmount;
     if (amount <= 0) {
       notify("Enter a trip price");
       setBookStep(2);
@@ -3814,7 +4504,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
     const unitCost = travelPackage ? packageUnitCost(travelPackage) : 0;
     const costMultiplier =
-      travelPackage?.pricingBasis === "Per Group"
+      travelPackage?.pricingBasis === "Family" ||
+      (travelPackage?.pricingBasis as string | undefined) === "Per Group"
         ? 1
         : travelPackage?.pricingBasis === "Per Couple"
           ? Math.max(1, Math.ceil(travellersCount / 2))
@@ -3929,6 +4620,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           travelDate: travelLabel,
           tripTitle: effectiveTripTitle,
           sellingPrice: amount,
+          ...(bookChargeSummary.hasAnyCharge ? { charges: parsedBookCharges } : {}),
           status: "Accepted",
           bookingId,
         }
@@ -3944,6 +4636,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           tripTitle: effectiveTripTitle,
           sellingPrice: amount,
           costTotal,
+          ...(bookChargeSummary.hasAnyCharge ? { charges: parsedBookCharges } : {}),
           status: "Accepted",
           notes: "Created from booking form.",
           createdAt: todayLabel(),
@@ -3953,7 +4646,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           ...(bookForm.children !== undefined ? { children: bookForm.children } : {}),
           ...(bookForm.vendorPricing ? { vendorPricing: bookForm.vendorPricing } : {}),
           ...(travelPackage
-            ? { packageId: travelPackage.id, quoteKind: "package" as const }
+            ? {
+                packageId: travelPackage.id,
+                quoteKind: "package" as const,
+                days: travelPackage.days,
+                nights: travelPackage.nights,
+                ...(travelPackage.itinerary?.length
+                  ? {
+                      itinerary: travelPackage.itinerary.map((day) => ({
+                        ...day,
+                        slots: day.slots.map((slot) => ({ ...slot })),
+                      })),
+                    }
+                  : {}),
+              }
             : { quoteKind: "custom" as const }),
           ...(effectiveGroupTripId ? { groupTripId: effectiveGroupTripId } : {}),
         };
@@ -3981,6 +4687,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       status: paidStatus,
       leadId,
       quoteId,
+      ...(bookChargeSummary.hasAnyCharge ? { charges: parsedBookCharges } : {}),
       ...(resolvedVendorId ? { vendorId: resolvedVendorId } : {}),
       ...(resolvedAdults !== undefined ? { adults: resolvedAdults } : {}),
       ...(resolvedChildren !== undefined ? { children: resolvedChildren } : {}),
@@ -4137,6 +4844,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setJourneyStepOverride(null);
     const fallbackAccountId = accounts[0]?.id ?? "";
     if (payment) {
+      const linkedIncome = findIncomeForPayment(payment, incomes, accountTransactions);
+      if (linkedIncome) {
+        openIncomeModal(linkedIncome);
+        return;
+      }
       const resolvedAccountId =
         payment.accountId && accounts.some((account) => account.id === payment.accountId)
           ? payment.accountId
@@ -4170,16 +4882,31 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const name = leadForm.name.trim();
     const phone = leadForm.phone.trim();
     const destination = leadForm.destination.trim();
-    if (!name || !phone || !destination) {
-      notify("Name, phone, and destination are required");
+    if (!name || !phone) {
+      notify("Name and phone are required");
       return;
     }
-    const adults = Math.max(1, Number(leadForm.adults) || 1);
-    const children = Math.max(0, Number(leadForm.children) || 0);
-    const infants = Math.max(0, Number(leadForm.infants) || 0);
-    const travellersCount = Math.max(1, adults + children + infants);
+    const hasAdultsInput = leadForm.adults.trim() !== "";
+    const hasChildrenInput = leadForm.children.trim() !== "";
+    const hasInfantsInput = leadForm.infants.trim() !== "";
+    const adultsValue = hasAdultsInput ? Math.max(1, Number(leadForm.adults) || 1) : undefined;
+    const childrenValue = hasChildrenInput ? Math.max(0, Number(leadForm.children) || 0) : undefined;
+    const infantsValue = hasInfantsInput ? Math.max(0, Number(leadForm.infants) || 0) : undefined;
+    const travellersCount = Math.max(
+      1,
+      (adultsValue ?? 0) + (childrenValue ?? 0) + (infantsValue ?? 0),
+    );
     const nightsCount = Math.max(0, Number(leadForm.nights) || 0);
-    const nextStatus = editingLead ? leadForm.status : leadForm.status || "New";
+    const requestedStatus = editingLead ? leadForm.status : leadForm.status || "New";
+    const autoPromotedToContacted = editingLead
+      ? editingLead.status === "New" &&
+        !leadStatusManualOverride &&
+        (requestedStatus === "Contacted" ||
+          (requestedStatus === "New" &&
+            hasLeadDetailsChangedBeyondNameAndPhone(leadForm, leadFormBaseline)))
+      : requestedStatus === "New" &&
+        hasNewLeadExtraDetails(leadForm, leadFormBaseline, isAdmin);
+    const nextStatus: LeadStatus = autoPromotedToContacted ? "Contacted" : requestedStatus;
     const currentCol = editingLead ? getPipelineColumn(editingLead.status) : "New";
     const targetCol = getPipelineColumn(nextStatus);
 
@@ -4284,15 +5011,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       budget: Math.max(0, Number(leadForm.budget) || 0),
       budgetType: leadForm.budgetType,
       travellers: travellersCount,
-      adults,
-      children,
-      infants,
+      ...(adultsValue !== undefined ? { adults: adultsValue } : {}),
+      ...(childrenValue !== undefined ? { children: childrenValue } : {}),
+      ...(infantsValue !== undefined ? { infants: infantsValue } : {}),
       ...(leadForm.hotelCategory ? { hotelCategory: leadForm.hotelCategory } : {}),
       ...(leadForm.mealPlan ? { mealPlan: leadForm.mealPlan } : {}),
       ...(leadForm.visaRequired ? { visaRequired: leadForm.visaRequired } : {}),
       ...(leadForm.flightRequired ? { flightRequired: leadForm.flightRequired } : {}),
-      source: leadForm.source,
-      priority: leadForm.priority,
+      source: leadForm.source || "Walk-in",
+      ...(leadForm.priority ? { priority: leadForm.priority } : {}),
       ...(savedAssignedTo ? { assignedTo: savedAssignedTo } : {}),
       ...(savedAssignedUserId ? { assignedUserId: savedAssignedUserId } : {}),
       ...(latestEditingLead?.createdByUserId
@@ -4308,10 +5035,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ...(latestEditingLead?.followUps?.length ? { followUps: latestEditingLead.followUps } : {}),
       createdAt: latestEditingLead?.createdAt ?? todayLabel(),
       followUp: leadForm.followUp ? tripDateLabel(leadForm.followUp) : "—",
-      ...(leadForm.followUp && leadForm.followUpTime
+      ...(leadForm.followUpTime
         ? { followUpTime: leadForm.followUpTime }
         : {}),
-      ...(leadForm.followUp ? { followUpType: leadForm.followUpType } : {}),
+      ...(leadForm.followUp && leadForm.followUpType
+        ? { followUpType: leadForm.followUpType }
+        : {}),
       ...(latestEditingLead?.quoteId ? { quoteId: latestEditingLead.quoteId } : {}),
       ...(latestEditingLead?.bookingId ? { bookingId: latestEditingLead.bookingId } : {}),
       ...(resolvedCustomerId ? { customerId: resolvedCustomerId } : {}),
@@ -4321,7 +5050,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     };
 
     if (newlyCreatedCustomer) {
-      setCustomers((current) => [newlyCreatedCustomer!, ...current]);
+      const createdDigits = normalizePhoneDigits(newlyCreatedCustomer.phone);
+      setCustomers((current) => {
+        const duplicate = current.some(
+          (item) =>
+            item.id === newlyCreatedCustomer!.id ||
+            (createdDigits.length >= 7 && normalizePhoneDigits(item.phone) === createdDigits),
+        );
+        if (duplicate) return current;
+        return [newlyCreatedCustomer!, ...current];
+      });
     }
 
     if (editingLead && targetCol === "Lost" && currentCol !== "Lost") {
@@ -4387,10 +5125,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     closeModal();
     notify(
       editingLead
-        ? `Lead ${lead.id} updated`
-        : newlyCreatedCustomer
-          ? `Lead captured · Client ${newlyCreatedCustomer.name} added`
-          : "Lead captured",
+        ? autoPromotedToContacted
+          ? `Lead ${lead.id} updated & moved to Contacted`
+          : `Lead ${lead.id} updated`
+        : autoPromotedToContacted
+          ? newlyCreatedCustomer
+            ? `Lead captured in Contacted · Client ${newlyCreatedCustomer.name} added`
+            : "Lead captured in Contacted"
+          : newlyCreatedCustomer
+            ? `Lead captured · Client ${newlyCreatedCustomer.name} added`
+            : "Lead captured",
     );
   };
 
@@ -4404,6 +5148,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const openEditBooking = (booking: Booking) => {
+    const linkedQuote = booking.quoteId
+      ? quotes.find((item) => item.id === booking.quoteId)
+      : undefined;
+    const initialCharges = booking.charges ?? linkedQuote?.charges;
     setJourneyStepOverride(null);
     setEditingBooking(booking);
     setBookingEditForm({
@@ -4411,7 +5159,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       destination: booking.destination,
       travelDate: toIsoDateInput(booking.travelDate),
       travellers: String(booking.travellers),
-      amount: String(booking.amount),
+      amount: String(extractBaseAmountFromTotal(booking.amount, initialCharges)),
+      charges: chargesToInputs(initialCharges),
       isClosed: booking.status === "Closed",
     });
     setModal("bookingEdit");
@@ -4427,10 +5176,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       notify("Customer and destination are required");
       return;
     }
-    const nextAmount = Math.max(
-      latestBooking.paid,
-      Math.max(0, Number(bookingEditForm.amount) || 0),
-    );
+    const baseAmount = Math.max(0, Number(bookingEditForm.amount) || 0);
+    const parsedEditCharges = parseChargeInputs(bookingEditForm.charges);
+    const editChargeSummary = calculateChargeSummary(baseAmount, parsedEditCharges);
+    const nextAmount = Math.max(latestBooking.paid, editChargeSummary.finalAmount);
     const nextTravellers = Math.max(1, Number(bookingEditForm.travellers) || 1);
     const nextTravelDate = bookingEditForm.travelDate
       ? tripDateLabel(bookingEditForm.travelDate)
@@ -4443,21 +5192,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const amountDelta = nextAmount - latestBooking.amount;
 
     setBookings((current) =>
-      current.map((item) =>
-        item.id === editingBooking.id
-          ? {
-              ...item,
-              customer,
-              initials: initials(customer),
-              destination,
-              travelDate: nextTravelDate,
-              travellers: nextTravellers,
-              amount: nextAmount,
-              status: nextStatus,
-              ...(bookingEditForm.isClosed ? { closedAt: item.closedAt ?? todayLabel() } : {}),
-            }
-          : item,
-      ),
+      current.map((item) => {
+        if (item.id !== editingBooking.id) return item;
+        const { charges: _prevCharges, ...bookingWithoutCharges } = item;
+        return {
+          ...bookingWithoutCharges,
+          customer,
+          initials: initials(customer),
+          destination,
+          travelDate: nextTravelDate,
+          travellers: nextTravellers,
+          amount: nextAmount,
+          ...(editChargeSummary.hasAnyCharge ? { charges: parsedEditCharges } : {}),
+          status: nextStatus,
+          ...(bookingEditForm.isClosed ? { closedAt: item.closedAt ?? todayLabel() } : {}),
+        };
+      }),
     );
 
     if (editingBooking.customerId && amountDelta !== 0) {
@@ -4472,18 +5222,19 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
     if (editingBooking.quoteId) {
       setQuotes((current) =>
-        current.map((quote) =>
-          quote.id === editingBooking.quoteId
-            ? {
-                ...quote,
-                customerName: customer,
-                destination,
-                travelDate: nextTravelDate,
-                travellers: nextTravellers,
-                sellingPrice: nextAmount,
-              }
-            : quote,
-        ),
+        current.map((quote) => {
+          if (quote.id !== editingBooking.quoteId) return quote;
+          const { charges: _prevQuoteCharges, ...quoteWithoutCharges } = quote;
+          return {
+            ...quoteWithoutCharges,
+            customerName: customer,
+            destination,
+            travelDate: nextTravelDate,
+            travellers: nextTravellers,
+            sellingPrice: nextAmount,
+            ...(editChargeSummary.hasAnyCharge ? { charges: parsedEditCharges } : {}),
+          };
+        }),
       );
     }
 
@@ -4661,7 +5412,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   };
 
   const createQuickCustomer = (newCustomer: Customer) => {
-    setCustomers((current) => [newCustomer, ...current]);
+    const newDigits = normalizePhoneDigits(newCustomer.phone);
+    setCustomers((current) => {
+      const duplicate = current.some(
+        (item) =>
+          item.id === newCustomer.id ||
+          (newDigits.length >= 7 && normalizePhoneDigits(item.phone) === newDigits),
+      );
+      if (duplicate) return current;
+      return [newCustomer, ...current];
+    });
     notify(`Client ${newCustomer.name} (${newCustomer.id}) added`);
   };
 
@@ -4709,6 +5469,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         ...(matchedCustomerId ? { customerId: matchedCustomerId } : {}),
         budget: payload.sellingPrice,
         travellers: payload.travellers,
+        ...(payload.adults !== undefined ? { adults: payload.adults } : {}),
+        ...(payload.children !== undefined ? { children: payload.children } : {}),
         source: "Walk-in",
         status: payload.status === "Sent" ? "Proposal sent" : "New",
         notes: payload.notes || "Created from quote form.",
@@ -4743,27 +5505,25 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           };
         }),
       );
-      if (shouldMoveToProposalSent) {
+      if (editingLead?.id === leadId) {
         setEditingLead((current) => {
           if (!current || current.id !== leadId) return current;
           const { lostReason: _cleared, ...rest } = current;
           return {
-            ...(current.status === "Lost" ? rest : current),
+            ...(shouldMoveToProposalSent && current.status === "Lost" ? rest : current),
             quoteId: current.quoteId ?? quoteId,
             ...(payload.packageId ? { packageId: payload.packageId } : {}),
             ...(payload.sellingPrice > 0 ? { budget: payload.sellingPrice } : {}),
-            status: "Proposal sent",
+            status: shouldMoveToProposalSent ? "Proposal sent" : current.status,
           };
         });
-        if (editingLead?.id === leadId) {
-          setLeadForm((current) => ({
-            ...current,
-            status: "Proposal sent",
-            ...(editingLead.status === "Lost" ? { lostReason: "" } : {}),
-            ...(payload.packageId ? { packageId: payload.packageId } : {}),
-            ...(payload.sellingPrice > 0 ? { budget: String(payload.sellingPrice) } : {}),
-          }));
-        }
+        setLeadForm((current) => ({
+          ...current,
+          ...(shouldMoveToProposalSent ? { status: "Proposal sent" } : {}),
+          ...(shouldMoveToProposalSent && editingLead.status === "Lost" ? { lostReason: "" } : {}),
+          ...(payload.packageId ? { packageId: payload.packageId } : {}),
+          ...(payload.sellingPrice > 0 ? { budget: String(payload.sellingPrice) } : {}),
+        }));
       }
     }
 
@@ -4801,6 +5561,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ...(payload.serviceCharge !== undefined && payload.serviceCharge > 0
         ? { serviceCharge: payload.serviceCharge }
         : {}),
+      ...(payload.charges ? { charges: payload.charges } : {}),
       ...(payload.vendorPricing ? { vendorPricing: payload.vendorPricing } : {}),
       ...(payload.quoteKind
         ? { quoteKind: payload.quoteKind }
@@ -4816,6 +5577,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         : {}),
       ...(payload.tokenAmount !== undefined && payload.tokenAmount > 0
         ? { tokenAmount: payload.tokenAmount }
+        : {}),
+      ...(linkedPkg
+        ? {
+            days: linkedPkg.days,
+            nights: linkedPkg.nights,
+          }
         : {}),
       ...(linkedPkg?.itinerary && linkedPkg.itinerary.length > 0
         ? {
@@ -4855,36 +5622,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
   const openEditQuote = (quote: Quote) => {
     setJourneyStepOverride(null);
     setEditingQuote(quote);
-    setQuoteEditForm({
-      tripTitle: quote.tripTitle,
-      customerName: quote.customerName,
-      email: quote.email,
-      phone: quote.phone,
-      destination: quote.destination,
-      travelDate: toIsoDateInput(quote.travelDate),
-      travellers: String(quote.travellers),
-      sellingPrice: String(quote.sellingPrice),
-      costTotal: String(quote.costTotal),
-      status: quote.status,
-      notes: quote.notes,
-      groupTripId: quote.groupTripId ?? "",
-      roomPreference: quote.roomPreference ?? "Twin Sharing",
-      pricePerPerson: quote.pricePerPerson ? String(quote.pricePerPerson) : "",
-      tokenAmount: quote.tokenAmount ? String(quote.tokenAmount) : "",
-    });
     setModal("quoteEdit");
   };
 
-  const saveQuoteEdit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const saveQuoteEdit = (payload: NewPackageQuotePayload) => {
     if (!editingQuote) return;
-    const customerName = quoteEditForm.customerName.trim();
-    const destination = quoteEditForm.destination.trim();
-    const tripTitleVal = quoteEditForm.tripTitle.trim() || `Trip to ${destination}`;
-    if (!customerName || !destination) {
-      notify("Client name and destination are required");
-      return;
-    }
 
     const latestQuote = quotes.find((item) => item.id === editingQuote.id) ?? editingQuote;
     const {
@@ -4892,42 +5634,124 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       roomPreference: _prevRoomPref,
       pricePerPerson: _prevPerPerson,
       tokenAmount: _prevToken,
-      ...quoteWithoutBatch
+      packageId: _prevPackageId,
+      vendorId: _prevVendorId,
+      vendorPricing: _prevVendorPricing,
+      serviceCharge: _prevServiceCharge,
+      charges: _prevCharges,
+      adults: _prevAdults,
+      children: _prevChildren,
+      ...quoteWithoutOptionalFields
     } = latestQuote;
-    const cleanBatchId = quoteEditForm.groupTripId.trim();
-    const nextPerPerson = Math.max(0, Number(quoteEditForm.pricePerPerson) || 0);
-    const nextToken = Math.max(0, Number(quoteEditForm.tokenAmount) || 0);
+
+    const linkedPkg = payload.packageId
+      ? packages.find((item) => item.id === payload.packageId)
+      : undefined;
 
     const updatedQuote: Quote = {
-      ...quoteWithoutBatch,
-      tripTitle: tripTitleVal,
-      customerName,
-      email: quoteEditForm.email.trim(),
-      phone: quoteEditForm.phone.trim(),
-      destination,
-      travelDate: quoteEditForm.travelDate
-        ? tripDateLabel(quoteEditForm.travelDate)
-        : latestQuote.travelDate,
-      travellers: Math.max(1, Number(quoteEditForm.travellers) || 1),
-      sellingPrice: Math.max(0, Number(quoteEditForm.sellingPrice) || 0),
-      costTotal: Math.max(0, Number(quoteEditForm.costTotal) || 0),
-      status: quoteEditForm.status,
-      notes: quoteEditForm.notes.trim(),
-      ...(cleanBatchId
+      ...quoteWithoutOptionalFields,
+      leadId: payload.leadId ?? latestQuote.leadId,
+      tripTitle: payload.tripTitle,
+      customerName: payload.customerName,
+      email: payload.email,
+      phone: payload.phone,
+      destination: payload.destination,
+      travelDate: payload.travelDate ? tripDateLabel(payload.travelDate) : latestQuote.travelDate,
+      travellers: payload.travellers,
+      sellingPrice: payload.sellingPrice,
+      costTotal: payload.costTotal,
+      status: payload.status,
+      notes: payload.notes,
+      ...(payload.quoteKind ? { quoteKind: payload.quoteKind } : {}),
+      ...(payload.packageId ? { packageId: payload.packageId } : {}),
+      ...(payload.vendorId ? { vendorId: payload.vendorId } : {}),
+      ...(payload.adults !== undefined ? { adults: payload.adults } : {}),
+      ...(payload.children !== undefined ? { children: payload.children } : {}),
+      ...(payload.serviceCharge !== undefined && payload.serviceCharge > 0
+        ? { serviceCharge: payload.serviceCharge }
+        : {}),
+      ...(payload.charges ? { charges: payload.charges } : {}),
+      ...(payload.vendorPricing ? { vendorPricing: payload.vendorPricing } : {}),
+      ...(payload.groupTripId
         ? {
-            groupTripId: cleanBatchId,
-            roomPreference: quoteEditForm.roomPreference,
-            ...(nextPerPerson > 0 ? { pricePerPerson: nextPerPerson } : {}),
-            ...(nextToken > 0 ? { tokenAmount: nextToken } : {}),
+            groupTripId: payload.groupTripId,
+            roomPreference: payload.roomPreference ?? "Twin Sharing",
+            ...(payload.pricePerPerson !== undefined && payload.pricePerPerson > 0
+              ? { pricePerPerson: payload.pricePerPerson }
+              : {}),
+            ...(payload.tokenAmount !== undefined && payload.tokenAmount > 0
+              ? { tokenAmount: payload.tokenAmount }
+              : {}),
           }
         : {}),
+      ...(payload.quoteKind !== "custom" && linkedPkg?.itinerary?.length
+        ? {
+            days: linkedPkg.days,
+            nights: linkedPkg.nights,
+            itinerary: linkedPkg.itinerary.map((day) => ({
+              ...day,
+              slots: day.slots.map((slot) => ({ ...slot })),
+            })),
+          }
+        : !latestQuote.itinerary?.length && linkedPkg?.itinerary?.length
+          ? {
+              days: linkedPkg.days,
+              nights: linkedPkg.nights,
+              itinerary: linkedPkg.itinerary.map((day) => ({
+                ...day,
+                slots: day.slots.map((slot) => ({ ...slot })),
+              })),
+            }
+          : {}),
     };
 
-    setQuotes((current) =>
-      current.map((item) => (item.id === editingQuote.id ? updatedQuote : item)),
-    );
+    const nextQuotes = quotes.map((item) => (item.id === editingQuote.id ? updatedQuote : item));
+    setQuotes(nextQuotes);
+
+    const shouldUpdateLeadBudget =
+      updatedQuote.status !== "Declined" &&
+      (updatedQuote.sellingPrice > 0 || updatedQuote.sellingPrice !== latestQuote.sellingPrice);
+
+    const syncEditedQuoteToLead = (lead: Lead): Lead => {
+      const isLinked = lead.id === updatedQuote.leadId || lead.quoteId === updatedQuote.id;
+      if (!isLinked) return lead;
+      const allowBudgetSync =
+        shouldUpdateLeadBudget && (lead.status !== "Won" || lead.quoteId === updatedQuote.id);
+      const shouldPromote =
+        updatedQuote.status === "Sent" &&
+        (lead.status === "New" || lead.status === "Contacted");
+      return {
+        ...lead,
+        quoteId: lead.quoteId ?? updatedQuote.id,
+        ...(payload.packageId ? { packageId: payload.packageId } : {}),
+        ...(payload.groupTripId ? { groupTripId: payload.groupTripId } : {}),
+        ...(payload.roomPreference ? { roomPreference: payload.roomPreference } : {}),
+        ...(allowBudgetSync ? { budget: updatedQuote.sellingPrice } : {}),
+        ...(shouldPromote ? { status: "Proposal sent" as LeadStatus } : {}),
+      };
+    };
+
+    const nextLeads = leads.map(syncEditedQuoteToLead);
+    setLeads(nextLeads);
+
+    if (
+      editingLead &&
+      (editingLead.id === updatedQuote.leadId || editingLead.quoteId === updatedQuote.id)
+    ) {
+      const nextEditingLead = syncEditedQuoteToLead(editingLead);
+      setEditingLead(nextEditingLead);
+      setLeadForm((current) => ({
+        ...current,
+        status: nextEditingLead.status,
+        ...(nextEditingLead.packageId ? { packageId: nextEditingLead.packageId } : {}),
+        ...(nextEditingLead.budget !== editingLead.budget
+          ? { budget: nextEditingLead.budget > 0 ? String(nextEditingLead.budget) : "" }
+          : {}),
+      }));
+    }
+
     const updatedId = editingQuote.id;
-    closeModal();
+    closeModalWithOverrides({ leads: nextLeads, quotes: nextQuotes });
     notify(`Quote ${updatedId} updated`);
   };
 
@@ -5165,11 +5989,24 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               .map((quote) => quote.leadId),
           );
 
+          const deletedBookingIds = new Set([deleteTarget.id]);
+          const deletedPaymentIds = new Set(
+            payments
+              .filter((payment) => deletedBookingIds.has(payment.bookingId))
+              .map((payment) => payment.id),
+          );
           setPayments(result.payments);
           setAccounts(result.accounts);
           setAccountTransactions(result.accountTransactions);
           setCustomers(result.customers);
           setBookings(result.bookings);
+          setIncomes((current) =>
+            unlinkIncomesForDeletedBookings({
+              deletedBookingIds,
+              deletedPaymentIds,
+              incomes: current,
+            }),
+          );
           setQuotes(nextQuotes);
           setGroupTrips((current) =>
             current.map((trip) => {
@@ -5376,6 +6213,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         deleteAccountTransaction(deleteTarget.id);
         break;
       }
+      case "expense": {
+        deleteExpenseRecord(deleteTarget.id);
+        break;
+      }
+      case "income": {
+        deleteIncomeRecord(deleteTarget.id);
+        break;
+      }
       case "report": {
         setReports((current) => current.filter((item) => item.id !== deleteTarget.id));
         notify(`Report ${deleteTarget.label} deleted`);
@@ -5481,6 +6326,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     }
 
     if (linkedBookingIds.size > 0) {
+      const deletedPaymentIds = new Set(
+        payments
+          .filter((payment) => linkedBookingIds.has(payment.bookingId))
+          .map((payment) => payment.id),
+      );
       const result = deleteBookingsAndReverseLedgers({
         bookingIds: linkedBookingIds,
         bookings,
@@ -5494,6 +6344,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setAccountTransactions(result.accountTransactions);
       setCustomers(result.customers);
       setBookings(result.bookings);
+      setIncomes((current) =>
+        unlinkIncomesForDeletedBookings({
+          deletedBookingIds: linkedBookingIds,
+          deletedPaymentIds,
+          incomes: current,
+        }),
+      );
       setGroupTrips((current) =>
         current.map((trip) => {
           const hasMember = trip.members.some((member) =>
@@ -5817,6 +6674,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setLoadedVendorRateCardInr(0);
     setServiceCharge(0);
     setSellingPrice(undefined);
+    setTripCharges(emptyChargeInputs());
     setItinerary([]);
   };
 
@@ -5907,7 +6765,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setJourneyStepOverride("quote");
       setViewInlineForm("tripBuilder");
     } else {
-      chooseSection("Custom Trip Builder", { tripBuilderMode: "form" });
+      setWonConversionTarget(null);
+      setJourneyReturnAnchor(null);
+      setJourneyStepOverride(null);
+      setViewInlineForm(null);
+      setInlineQuotePreview(false);
+      setModal("tripBuilder");
     }
     notify(`${lead.name} loaded into trip costing`);
   };
@@ -5989,14 +6852,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setItinerary(
       quote.itinerary ? quote.itinerary.map((day) => ({ ...day, slots: [...day.slots] })) : [],
     );
-    setSellingPrice(quote.sellingPrice);
+    setTripCharges(chargesToInputs(quote.charges));
+    setSellingPrice(extractBaseAmountFromTotal(quote.sellingPrice, quote.charges));
     setTripTitle(quote.tripTitle);
     if (options?.inlineInView) {
       setInlineQuotePreview(false);
       setJourneyStepOverride("quote");
       setViewInlineForm("tripBuilder");
     } else {
-      chooseSection("Custom Trip Builder", { tripBuilderMode: "form" });
+      setWonConversionTarget(null);
+      setJourneyReturnAnchor(null);
+      setJourneyStepOverride(null);
+      setViewInlineForm(null);
+      setInlineQuotePreview(false);
+      setModal("tripBuilder");
     }
     notify(`${quote.id} opened for costing`);
   };
@@ -6061,10 +6930,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       setLeads((current) => [orphanLead, ...current]);
     }
 
-    const cleanedItinerary = itinerary.map((day) => ({
+    const cleanedItinerary = itinerary.map(({ image, ...day }) => ({
       ...day,
-      title: day.title.trim() || "A day to remember",
+      title: day.title.trim(),
       detail: day.detail.trim(),
+      ...(image?.trim() ? { image: image.trim() } : {}),
       slots: day.slots.map((slot) => ({
         ...slot,
         ...(slot.title?.trim() ? { title: slot.title.trim() } : { title: "" }),
@@ -6103,6 +6973,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       children: tripChildren,
       ...(tripVendorBreakdown ? { vendorPricing: tripVendorBreakdown } : {}),
       ...(serviceCharge > 0 ? { serviceCharge } : {}),
+      ...(tripChargeSummary.hasAnyCharge ? { charges: parsedTripCharges } : {}),
       expenseBreakdown: { ...expenseBreakdown },
       ...(cleanedItinerary.length > 0 ? { itinerary: cleanedItinerary } : {}),
     };
@@ -6151,21 +7022,24 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         };
       }),
     );
-    if (shouldMoveToProposalSent && editingLead?.id === leadId && editingLead.status !== "Won") {
+    if (editingLead?.id === leadId) {
       setEditingLead((current) => {
-        if (!current || current.id !== leadId || current.status === "Won") return current;
+        if (!current || current.id !== leadId) return current;
         const { lostReason: _cleared, ...rest } = current;
+        const promote = shouldMoveToProposalSent && current.status !== "Won";
         return {
-          ...(current.status === "Lost" ? rest : current),
+          ...(promote && current.status === "Lost" ? rest : current),
           quoteId: current.quoteId ?? quotePayload.id,
           ...(quotePayload.sellingPrice > 0 ? { budget: quotePayload.sellingPrice } : {}),
-          status: "Proposal sent",
+          status: promote ? "Proposal sent" : current.status,
         };
       });
       setLeadForm((current) => ({
         ...current,
-        status: "Proposal sent",
-        ...(editingLead.status === "Lost" ? { lostReason: "" } : {}),
+        ...(shouldMoveToProposalSent && editingLead.status !== "Won"
+          ? { status: "Proposal sent" }
+          : {}),
+        ...(shouldMoveToProposalSent && editingLead.status === "Lost" ? { lostReason: "" } : {}),
         ...(quotePayload.sellingPrice > 0 ? { budget: String(quotePayload.sellingPrice) } : {}),
       }));
     }
@@ -6283,6 +7157,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ...(quote.adults !== undefined ? { adults: quote.adults } : {}),
       ...(quote.children !== undefined ? { children: quote.children } : {}),
       ...(quote.vendorPricing ? { vendorPricing: quote.vendorPricing } : {}),
+      ...(quote.charges ? { charges: quote.charges } : {}),
       ...(quote.groupTripId ? { groupTripId: quote.groupTripId } : {}),
     };
 
@@ -6982,6 +7857,11 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     setAccountTransactions(result.accountTransactions);
     setAccounts(result.accounts);
     setCustomers(result.customers);
+    if (result.payment.incomeId) {
+      setIncomes((current) =>
+        syncIncomeFromPayment({ payment: result.payment, incomes: current }),
+      );
+    }
     setExpandedBookingIds((current) => ({ ...current, [paymentBooking.id]: true }));
     closeModal();
     notify(
@@ -7005,14 +7885,38 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
     if (!result.deletedPayment) return;
 
+    const linkedIncome = findIncomeForPayment(
+      result.deletedPayment,
+      incomes,
+      accountTransactions,
+    );
+    const nextTransactions = linkedIncome
+      ? result.accountTransactions.filter(
+          (txn) =>
+            txn.incomeId !== linkedIncome.id &&
+            txn.id !== linkedIncome.transactionId &&
+            txn.id !== `TX-${linkedIncome.id}`,
+        )
+      : result.accountTransactions;
+    const nextAccounts = linkedIncome
+      ? syncAccountBalances(result.accounts, nextTransactions)
+      : result.accounts;
+
     setPayments(result.payments);
     setBookings((current) =>
       current.map((item) => (item.id === booking.id ? { ...item, ...result.bookingUpdate } : item)),
     );
     syncGroupMemberFromBooking(booking.id, result.bookingUpdate.paid);
-    setAccountTransactions(result.accountTransactions);
-    setAccounts(result.accounts);
+    setAccountTransactions(nextTransactions);
+    setAccounts(nextAccounts);
     setCustomers(result.customers);
+    if (linkedIncome) {
+      setIncomes((current) => current.filter((item) => item.id !== linkedIncome.id));
+      if (editingIncome?.id === linkedIncome.id) {
+        setEditingIncome(null);
+        closeModal();
+      }
+    }
     if (editingPayment?.id === payment.id) {
       closeModal();
     }
@@ -7020,7 +7924,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       ? (accountNameById[payment.accountId] ?? "account")
       : "booking";
     notify(
-      `Payment ${payment.id} deleted · ${formatCurrency(payment.amount)} reversed from ${accountLabel}`,
+      linkedIncome
+        ? `Payment ${payment.id} & linked income ${linkedIncome.id} deleted · ${formatCurrency(payment.amount)} reversed from ${accountLabel}`
+        : `Payment ${payment.id} deleted · ${formatCurrency(payment.amount)} reversed from ${accountLabel}`,
     );
   };
 
@@ -7082,7 +7988,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
   const renderBookTripWizard = (options?: { inlineInView?: boolean }) => {
     const pax = Math.max(1, Number(bookForm.travellers) || 1);
-    const amount = Math.max(0, Number(bookForm.sellPrice) || 0);
+    const baseAmount = Math.max(0, Number(bookForm.sellPrice) || 0);
+    const parsedBookCharges = parseChargeInputs(bookForm.charges);
+    const bookChargeSummary = calculateChargeSummary(baseAmount, parsedBookCharges);
+    const amount = bookChargeSummary.finalAmount;
     const advance = bookForm.collectNow
       ? Math.min(amount, Math.max(0, Number(bookForm.advance) || 0))
       : 0;
@@ -7598,15 +8507,6 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <span className="wizard-step-num">2</span>
                       <span>Group Batch</span>
                     </button>
-                    <button
-                      type="button"
-                      className="wizard-step"
-                      data-active={bookTripType === "custom"}
-                      onClick={() => switchBookTripType("custom")}
-                    >
-                      <span className="wizard-step-num">3</span>
-                      <span>Custom Trip</span>
-                    </button>
                   </div>
                   {bookTripType === "group" ? (
                     groupTrips.length > 0 ? (
@@ -7703,8 +8603,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     <div className="wizard-package-grid quote-package-grid">
                       {visibleBookPackages.map((travelPackage) => {
                         const basisLabel =
-                          travelPackage.pricingBasis === "Per Group"
-                            ? "group"
+                          travelPackage.pricingBasis === "Family" ||
+                          (travelPackage.pricingBasis as string | undefined) === "Per Group"
+                            ? "family"
                             : travelPackage.pricingBasis === "Per Couple"
                               ? "couple"
                               : "person";
@@ -7796,11 +8697,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       }
                     />
                   </label>
-                  <label className="field-label">
-                    Total trip price (₹)
+                  <div className="field-block">
+                    <label className="field-label" htmlFor="book-trip-sell-price">
+                      Total trip price (₹)
+                    </label>
                     <div className="money-input-wrap">
-                      <span>₹</span>
+                      <span aria-hidden="true">₹</span>
                       <input
+                        id="book-trip-sell-price"
                         className="field-control"
                         type="number"
                         min={0}
@@ -7810,9 +8714,43 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         }
                       />
                     </div>
-                  </label>
+                  </div>
+                  <ChargesTaxesSection
+                    idPrefix="book-trip"
+                    baseAmount={baseAmount}
+                    charges={bookForm.charges}
+                    onChange={(nextCharges) =>
+                      setBookForm((current) => ({ ...current, charges: nextCharges }))
+                    }
+                  />
                   {amount > 0 && (
                     <div className="quote-margin-card">
+                      {bookChargeSummary.hasAnyCharge && (
+                        <>
+                          <div className="quote-margin-row">
+                            <span>Base Trip Price</span>
+                            <strong>{formatCurrency(baseAmount)}</strong>
+                          </div>
+                          {bookChargeSummary.serviceCharge > 0 && (
+                            <div className="quote-margin-row">
+                              <span>Service / Agency Fee</span>
+                              <strong>+{formatCurrency(bookChargeSummary.serviceCharge)}</strong>
+                            </div>
+                          )}
+                          {bookChargeSummary.totalTaxesAndFees > 0 && (
+                            <div className="quote-margin-row">
+                              <span>Taxes &amp; Gateway</span>
+                              <strong>+{formatCurrency(bookChargeSummary.totalTaxesAndFees)}</strong>
+                            </div>
+                          )}
+                          {bookChargeSummary.discount > 0 && (
+                            <div className="quote-margin-row">
+                              <span>Discount</span>
+                              <strong>−{formatCurrency(bookChargeSummary.discount)}</strong>
+                            </div>
+                          )}
+                        </>
+                      )}
                       <div className="quote-margin-row">
                         <span>Per traveller avg</span>
                         <strong>{formatCurrency(Math.round(amount / pax))}</strong>
@@ -8337,7 +9275,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
               return (
                 <div className="customer-row-group" key={destination.country}>
-                  <div className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}>
+                  <div
+                    className={`package-list-row is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                    onClick={(event) => handleExpandableRowClick(event, toggleExpand)}
+                  >
                     <div className="quotes-id-cluster">
                       <RowExpandButton
                         expanded={isExpanded}
@@ -8865,7 +9806,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
               return (
                 <div className="customer-row-group" key={travelPackage.id}>
-                  <div className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}>
+                  <div
+                    className={`package-list-row is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                    onClick={(event) => handleExpandableRowClick(event, toggleExpand)}
+                  >
                     <div className="quotes-id-cluster">
                       <RowExpandButton
                         expanded={isExpanded}
@@ -8898,7 +9842,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <span className="quotes-dest-cell" title={travelPackage.country}>
                         <MapPin size={13} />
                         <span>
-                          {travelPackage.country} · {travelPackage.days}D/{travelPackage.nights}N
+                          {travelPackage.country} · {travelPackage.nights}N/{travelPackage.days}D
                         </span>
                       </span>
                       <span className="quotes-trip-sub">
@@ -8947,6 +9891,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         variant="ghost"
                         size="icon"
                         className="icon-action-btn"
+                        aria-label={`Print package ${travelPackage.title}`}
+                        title={`Print package ${travelPackage.title}`}
+                        onClick={() => printPackageDocument(travelPackage)}
+                      >
+                        <Printer size={14} />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="icon-action-btn"
                         aria-label={`Create quote from ${travelPackage.title}`}
                         title={`Create quote from ${travelPackage.title}`}
                         onClick={() => openNewQuoteModal(travelPackage)}
@@ -8988,13 +9942,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             )}
                           </div>
                           <div className="quotes-expand-card">
-                            <span className="expand-label">Stay, Min Pax &amp; Notes</span>
+                            <span className="expand-label">Stay &amp; Notes</span>
                             <strong>
-                              {[
-                                travelPackage.hotelCategory,
-                                travelPackage.mealPlan,
-                                travelPackage.minPax ? `Min ${travelPackage.minPax} pax` : "",
-                              ]
+                              {[travelPackage.hotelCategory, travelPackage.mealPlan]
                                 .filter(Boolean)
                                 .join(" · ") || "Standard turnkey specs"}
                             </strong>
@@ -9022,6 +9972,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             className="row-action"
                             variant="ghost"
                             size="sm"
+                            onClick={() => printPackageDocument(travelPackage)}
+                          >
+                            <Printer size={13} /> Print Package
+                          </Button>
+                          <Button
+                            className="row-action"
+                            variant="ghost"
+                            size="sm"
                             onClick={() => openNewQuoteModal(travelPackage)}
                           >
                             <FileText size={13} /> Create Quote
@@ -9035,7 +9993,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             })}
           </div>
         ) : (
-          <div className="package-grid">
+          <div className="package-grid packages-grid-4">
             {statusFilteredPackages.map((travelPackage) => {
               const unitCost = packageUnitCost(travelPackage);
               const profit = unitCost > 0 ? travelPackage.price - unitCost : 0;
@@ -9043,9 +10001,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 unitCost > 0 && travelPackage.price > 0
                   ? ((profit / travelPackage.price) * 100).toFixed(1)
                   : null;
+              const isCardExpanded = Boolean(expandedPackageIds[travelPackage.id]);
+              const toggleCardExpand = () =>
+                setExpandedPackageIds((current) => ({
+                  ...current,
+                  [travelPackage.id]: !current[travelPackage.id],
+                }));
 
               return (
-                <article className="package-card" key={travelPackage.id}>
+                <article
+                  className={`package-card package-card-compact is-expandable-card${isCardExpanded ? " is-expanded-card" : ""}`}
+                  data-expanded={isCardExpanded}
+                  key={travelPackage.id}
+                  onClick={(event) => handleExpandableRowClick(event, toggleCardExpand)}
+                >
                   <div className="package-image">
                     <img src={travelPackage.image} alt={travelPackage.country} />
                     <span className="image-tag">
@@ -9058,28 +10027,57 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       <div>
                         <span className="eyebrow">
                           {travelPackage.country} · {travelPackage.nights} nights
-                          {travelPackage.category ? ` · ${travelPackage.category}` : ""}
-                          {travelPackage.itinerary && travelPackage.itinerary.length > 0
-                            ? ` · ${travelPackage.itinerary.length}d itinerary`
-                            : ""}
                         </span>
                         <h3>{travelPackage.title}</h3>
-                        {(travelPackage.hotelCategory || travelPackage.mealPlan) && (
-                          <span className="package-card-sub">
-                            {[travelPackage.hotelCategory, travelPackage.mealPlan]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
+                      </div>
+                      <RowExpandButton
+                        expanded={isCardExpanded}
+                        label={`package ${travelPackage.title}`}
+                        onToggle={toggleCardExpand}
+                      />
+                    </div>
+
+                    {isCardExpanded && (
+                      <div className="package-card-expand-body">
+                        <div className="package-card-detail-grid">
+                          <div className="package-card-detail-item">
+                            <span className="expand-label">Program &amp; Stay</span>
+                            <strong>
+                              {[
+                                travelPackage.category,
+                                travelPackage.departureCity
+                                  ? `Ex ${travelPackage.departureCity}`
+                                  : "",
+                                travelPackage.hotelCategory,
+                                travelPackage.mealPlan,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || "Standard turnkey specs"}
+                            </strong>
+                            {travelPackage.itinerary && travelPackage.itinerary.length > 0 && (
+                              <span className="person-subline">
+                                {travelPackage.itinerary.length}{" "}
+                                {travelPackage.itinerary.length === 1 ? "day" : "days"} scheduled
+                                itinerary
+                              </span>
+                            )}
+                          </div>
+                          <div className="package-card-detail-item">
+                            <span className="expand-label">Cost &amp; Profit</span>
+                            <strong>
+                              {unitCost > 0
+                                ? `Rate ${formatCurrency(travelPackage.price)} · Cost ${formatCurrency(unitCost)} · Profit ${formatCurrency(profit)}`
+                                : `Rate ${formatCurrency(travelPackage.price)} (${travelPackage.pricingBasis ?? "Per Person"})`}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {travelPackage.notes?.trim() && (
+                          <p className="package-card-notes">{travelPackage.notes}</p>
                         )}
                       </div>
-                    </div>
-                    <div className="package-inclusions">
-                      {travelPackage.inclusions.map((inclusion) => (
-                        <span className="inclusion-pill" key={inclusion}>
-                          <Check size={11} /> {inclusion}
-                        </span>
-                      ))}
-                    </div>
+                    )}
+
                     <div className="package-card-footer">
                       <span>
                         <span className="price-caption">
@@ -9100,7 +10098,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         </div>
                       </span>
                       <span className="muted-copy">
-                        {travelPackage.bookings} confirmed bookings
+                        {travelPackage.bookings} booked
                       </span>
                     </div>
                     <div className="package-actions">
@@ -9118,6 +10116,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         }
                       />
                       <div className="package-card-cta-row">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Print package ${travelPackage.title}`}
+                          title={`Print package ${travelPackage.title}`}
+                          onClick={() => printPackageDocument(travelPackage)}
+                        >
+                          <Printer size={13} /> Print
+                        </Button>
                         <Button
                           variant="ghost"
                           size="sm"
@@ -9427,7 +10434,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
                 return (
                   <div className="customer-row-group" key={quote.id}>
-                    <div className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}>
+                    <div
+                      className={`package-list-row is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                      onClick={(event) => handleExpandableRowClick(event, toggleExpand)}
+                    >
                       <div className="quotes-id-cluster">
                         <RowExpandButton
                           expanded={isExpanded}
@@ -10378,6 +11388,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             <DayByDayItinerarySection
               step={3}
               startDate={travelDate}
+              defaultImage={activeDestination?.image}
               itinerary={itinerary}
               onUpdate={setItinerary}
             />
@@ -10452,7 +11463,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       className="field-control"
                       type="number"
                       min={0}
-                      value={sellingPrice ?? totals.packageAmount}
+                      value={sellingPrice ?? totalTripCost + serviceCharge}
                       onChange={(event) =>
                         setSellingPrice(
                           event.target.value.trim() === ""
@@ -10464,6 +11475,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   </div>
                 </div>
               </div>
+
+              <ChargesTaxesSection
+                idPrefix="trip-builder"
+                baseAmount={sellingPrice ?? totalTripCost + serviceCharge}
+                charges={tripCharges}
+                onChange={setTripCharges}
+              />
             </PackageFormSection>
           </div>
         </div>
@@ -11032,7 +12050,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 const docsProgress = getBookingDocsProgress(booking, linkedCustomer);
                 return (
                   <Fragment key={booking.id}>
-                    <tr className={isExpanded ? "is-expanded-parent" : undefined}>
+                    <tr
+                      className={`is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                      onClick={(event) =>
+                        handleExpandableRowClick(event, () => toggleBookingPayments(booking.id))
+                      }
+                    >
                       <td>
                         <div className="quotes-id-cluster">
                           <RowExpandButton
@@ -11138,7 +12161,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                               className="row-action bookings-pay-btn"
                               variant="outline"
                               size="sm"
-                              onClick={() => openPaymentModal(booking)}
+                              onClick={() => openIncomeForBooking(booking)}
                               title="Record a client payment"
                             >
                               <HandCoins size={13} /> Pay
@@ -11209,7 +12232,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                     className="row-action"
                                     variant="ghost"
                                     size="sm"
-                                    onClick={() => openPaymentModal(booking)}
+                                    onClick={() => openIncomeForBooking(booking)}
                                     title="Record a client payment"
                                   >
                                     Record Pay <HandCoins size={13} />
@@ -11354,16 +12377,6 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
             <div className="leads-hero-right">
               <div className="leads-top-actions">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="dash-hero-btn-soft"
-                  onClick={() => openTripBuilderFromNewQuote()}
-                >
-                  <Compass size={14} />
-                  <span>Trip Builder</span>
-                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -11826,7 +12839,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
                   return (
                     <Fragment key={quote.id}>
-                      <tr className={isExpanded ? "is-expanded-parent" : undefined}>
+                      <tr
+                        className={`is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                        onClick={(event) => handleExpandableRowClick(event, toggleQuote)}
+                      >
                         <td>
                           <div className="quotes-id-cluster">
                             <RowExpandButton
@@ -12123,9 +13139,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     const countryCount = countryOptions.length;
 
     const statusFilteredVendors = filteredVendors.filter((vendor) => {
+      const filterNeedle = vendorCountryFilter.trim().toLowerCase();
       const matchesCountry =
-        vendorCountryFilter === "all" ||
-        vendor.country.trim().toLowerCase() === vendorCountryFilter.toLowerCase();
+        !filterNeedle ||
+        filterNeedle === "all" ||
+        filterNeedle === "all countries" ||
+        vendor.country.trim().toLowerCase().includes(filterNeedle);
       if (!matchesCountry) return false;
       if (vendorStatusFilter === "verified") return vendor.rating !== "New";
       if (vendorStatusFilter === "new") return vendor.rating === "New";
@@ -12278,19 +13297,22 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           </div>
 
           <div className="leads-toolbar-right">
-            <select
-              aria-label="Filter vendors by country"
-              className="field-control vendor-country-select"
-              value={vendorCountryFilter}
-              onChange={(event) => setVendorCountryFilter(event.target.value)}
-            >
-              <option value="all">All countries ({countryCount})</option>
-              {countryOptions.map((country) => (
-                <option key={country} value={country}>
-                  {country}
-                </option>
-              ))}
-            </select>
+            <CountrySelectField
+              hideLabel
+              ariaLabel="Filter vendors by country"
+              className="vendor-country-select"
+              countries={["All countries", ...countryOptions]}
+              value={vendorCountryFilter === "all" ? "" : vendorCountryFilter}
+              onChangeValue={(nextVal) => {
+                const trimmed = nextVal.trim();
+                if (!trimmed || trimmed.toLowerCase() === "all countries" || trimmed.toLowerCase() === "all") {
+                  setVendorCountryFilter("all");
+                } else {
+                  setVendorCountryFilter(nextVal);
+                }
+              }}
+              placeholder={`All countries (${countryCount})`}
+            />
             <label className="leads-search-input">
               <Search size={15} />
               <input
@@ -12345,7 +13367,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             <div className="package-list-heading">
               <span>Partner</span>
               <span>Territory &amp; Contact</span>
-              <span>Daily Rate &amp; Due</span>
+              <span>Package Rates &amp; Due</span>
               <span>Status</span>
               <span>Actions</span>
             </div>
@@ -12359,7 +13381,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 }));
               return (
                 <div className="customer-row-group" key={vendor.id}>
-                  <div className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}>
+                  <div
+                    className={`package-list-row is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                    onClick={(event) => handleExpandableRowClick(event, toggleExpand)}
+                  >
                     <div className="quotes-id-cluster">
                       <RowExpandButton
                         expanded={isExpanded}
@@ -12453,16 +13478,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             </div>
                           </div>
                           <div className="quotes-expand-card">
-                            <span className="expand-label">Rate Card · {vendor.currency}</span>
+                            <span className="expand-label">Package Quotes · {vendor.currency}</span>
                             <strong>
-                              {vendor.rateCard
-                                ? Object.entries(vendor.rateCard)
-                                    .map(
-                                      ([k, v]) =>
-                                        `${k}: ${formatCurrency(v ?? 0, vendor.currency)}`,
-                                    )
-                                    .join(" · ")
-                                : `Daily rate ${formatCurrency(vendor.rate, vendor.currency)}`}
+                              {getVendorRateOptions(vendor)
+                                .map(
+                                  (opt) =>
+                                    `${opt.packageName}: ${formatVendorCurrency(opt.adultRate, vendor.currency)}${
+                                      opt.sameChildRate
+                                        ? " (Same)"
+                                        : ` / ${formatVendorCurrency(opt.childRate, vendor.currency)}`
+                                    }`,
+                                )
+                                .join(" · ")}
                             </strong>
                           </div>
                           <div className="quotes-expand-card">
@@ -12530,19 +13557,27 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </span>
                     ))}
                   </div>
-                  {vendor.rateCard && (
-                    <div className="vendor-rate-card">
-                      <span className="eyebrow">Local Service Rate Card · {vendor.currency}</span>
-                      <div>
-                        {Object.entries(vendor.rateCard).map(([service, amount]) => (
-                          <span key={service}>
-                            {service}
-                            <strong>{formatCurrency(amount ?? 0, vendor.currency)}</strong>
-                          </span>
-                        ))}
+                  {(() => {
+                    const rateOpts = getVendorRateOptions(vendor);
+                    return (
+                      <div className="vendor-rate-card">
+                        <span className="eyebrow">Package Quotes · {vendor.currency}</span>
+                        <div>
+                          {rateOpts.map((opt) => (
+                            <span key={opt.id}>
+                              {opt.packageName}
+                              <strong>
+                                {formatVendorCurrency(opt.adultRate, vendor.currency)}
+                                {opt.sameChildRate
+                                  ? " (Same)"
+                                  : ` / ${formatVendorCurrency(opt.childRate, vendor.currency)}`}
+                              </strong>
+                            </span>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                   <div className="package-card-footer">
                     <span>
                       <span className="price-caption">
@@ -12882,7 +13917,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             return (
               <div className="customer-row-group" key={customer.id}>
                 <div
-                  className={`customer-row customer-row-vault${isExpanded ? " is-expanded-parent" : ""}`}
+                  className={`customer-row customer-row-vault is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                  onClick={(event) => handleExpandableRowClick(event, toggleCustomer)}
                 >
                   <div className="quotes-id-cluster">
                     <RowExpandButton
@@ -13023,76 +14059,59 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
   const renderFinance = () => {
     const normalizedAccQuery = query.toLowerCase().trim();
-    const filteredAccounts = accounts.filter(
-      (account) =>
+    const filteredAccounts = accounts.filter((account) => {
+      const matchesType = accountStatusFilter === "all" || account.type === accountStatusFilter;
+      const matchesSearch =
         normalizedAccQuery.length === 0 ||
         `${account.id} ${account.name} ${account.type} ${account.bankName ?? ""} ${account.accountNumber ?? ""}`
           .toLowerCase()
-          .includes(normalizedAccQuery),
-    );
-    const filteredTxns = allAccountTransactions.filter((txn) => {
-      const accountLabel = accountNameById[txn.accountId] ?? "";
-      const matchesSearch =
-        normalizedAccQuery.length === 0 ||
-        `${txn.id} ${txn.note} ${accountLabel} ${txn.createdAt}`
-          .toLowerCase()
           .includes(normalizedAccQuery);
-      const matchesDirection =
-        accountStatusFilter === "in"
-          ? txn.direction === "in"
-          : accountStatusFilter === "out"
-            ? txn.direction === "out"
-            : true;
-      return matchesSearch && matchesDirection;
+      return matchesType && matchesSearch;
     });
 
-    const totalIn = allAccountTransactions
-      .filter((txn) => txn.direction === "in")
-      .reduce((sum, txn) => sum + txn.amount, 0);
-    const totalOut = allAccountTransactions
-      .filter((txn) => txn.direction === "out")
-      .reduce((sum, txn) => sum + txn.amount, 0);
-    const inCount = allAccountTransactions.filter((txn) => txn.direction === "in").length;
-    const outCount = allAccountTransactions.length - inCount;
+    const bankAccounts = accounts.filter((acc) => acc.type === "Bank");
+    const cashAccounts = accounts.filter((acc) => acc.type === "Cash");
+    const bankBalance = bankAccounts.reduce((sum, acc) => sum + acc.balance, 0);
+    const cashBalance = cashAccounts.reduce((sum, acc) => sum + acc.balance, 0);
 
     const accountTabs: ReadonlyArray<{
-      key: "all" | "in" | "out" | "accounts";
+      key: "all" | "Bank" | "Cash";
       label: string;
       count: number;
     }> = [
-      { key: "all", label: "All Ledger", count: allAccountTransactions.length },
-      { key: "in", label: "Money In", count: inCount },
-      { key: "out", label: "Money Out", count: outCount },
-      { key: "accounts", label: "Accounts", count: accounts.length },
+      { key: "all", label: "All Accounts", count: accounts.length },
+      { key: "Bank", label: "Bank Accounts", count: bankAccounts.length },
+      { key: "Cash", label: "Cash Drawer", count: cashAccounts.length },
     ];
 
     return (
       <div className="quotes-workspace packages-workspace">
         <SunlitHeroBanner
           title="Accounts"
-          countLabel={`${accounts.length} accounts · ${allAccountTransactions.length} entries`}
+          countLabel={`${accounts.length} accounts · ${formatCurrency(totalCashOnHand)}`}
           ariaLabel="Accounts command header"
           actions={
             <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="dash-hero-btn-soft"
-                onClick={() => openAccountModal()}
-              >
-                <Plus size={14} />
-                <span>Bank account</span>
-              </Button>
+              {canUserAccessSection(currentUser, "Transactions") && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="dash-hero-btn-soft"
+                  onClick={() => chooseSection("Transactions")}
+                >
+                  <ArrowLeftRight size={14} />
+                  <span>Transactions</span>
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
                 className="button-hero leads-hero-add"
-                disabled={accounts.length === 0}
-                onClick={() => openTransactionModal()}
+                onClick={() => openAccountModal()}
               >
                 <Plus size={14} />
-                <span>Transaction</span>
+                <span>Bank account</span>
               </Button>
             </>
           }
@@ -13103,7 +14122,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             <button
               type="button"
               className="dash-kpi-card"
-              onClick={() => setAccountStatusFilter("accounts")}
+              onClick={() => setAccountStatusFilter("all")}
             >
               <div className="dash-kpi-top">
                 <span className="dash-kpi-icon-circle green">
@@ -13123,7 +14142,51 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             <button
               type="button"
               className="dash-kpi-card"
-              onClick={() => setAccountStatusFilter("all")}
+              onClick={() =>
+                setAccountStatusFilter((curr) => (curr === "Bank" ? "all" : "Bank"))
+              }
+            >
+              <div className="dash-kpi-top">
+                <span className="dash-kpi-icon-circle blue">
+                  <Building2 size={18} />
+                </span>
+                <div className="dash-kpi-head-copy">
+                  <span className="dash-kpi-label">Bank Balance</span>
+                  <strong className="dash-kpi-value">{formatCurrency(bankBalance)}</strong>
+                </div>
+              </div>
+              <div className="dash-kpi-foot">
+                <span className="dash-pill blue">{bankAccounts.length} bank</span>
+                <span className="dash-kpi-hint">Current accounts</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="dash-kpi-card"
+              onClick={() =>
+                setAccountStatusFilter((curr) => (curr === "Cash" ? "all" : "Cash"))
+              }
+            >
+              <div className="dash-kpi-top">
+                <span className="dash-kpi-icon-circle purple">
+                  <Wallet size={18} />
+                </span>
+                <div className="dash-kpi-head-copy">
+                  <span className="dash-kpi-label">Cash Drawer</span>
+                  <strong className="dash-kpi-value">{formatCurrency(cashBalance)}</strong>
+                </div>
+              </div>
+              <div className="dash-kpi-foot">
+                <span className="dash-pill purple">{cashAccounts.length} cash</span>
+                <span className="dash-kpi-hint">Desk drawer</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="dash-kpi-card"
+              onClick={() => chooseSection("Bookings")}
             >
               <div className="dash-kpi-top">
                 <span className="dash-kpi-icon-circle amber">
@@ -13143,48 +14206,6 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     ? `Vendors ${pendingVendorSummary}`
                     : "Open dues"}
                 </span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="dash-kpi-card"
-              onClick={() => setAccountStatusFilter((current) => (current === "in" ? "all" : "in"))}
-            >
-              <div className="dash-kpi-top">
-                <span className="dash-kpi-icon-circle blue">
-                  <ArrowDownRight size={18} />
-                </span>
-                <div className="dash-kpi-head-copy">
-                  <span className="dash-kpi-label">Money In</span>
-                  <strong className="dash-kpi-value">{formatCurrency(totalIn)}</strong>
-                </div>
-              </div>
-              <div className="dash-kpi-foot">
-                <span className="dash-pill blue">{inCount} credits</span>
-                <span className="dash-kpi-hint">Receipts &amp; opening</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="dash-kpi-card"
-              onClick={() =>
-                setAccountStatusFilter((current) => (current === "out" ? "all" : "out"))
-              }
-            >
-              <div className="dash-kpi-top">
-                <span className="dash-kpi-icon-circle purple">
-                  <ArrowUpRight size={18} />
-                </span>
-                <div className="dash-kpi-head-copy">
-                  <span className="dash-kpi-label">Money Out</span>
-                  <strong className="dash-kpi-value">{formatCurrency(totalOut)}</strong>
-                </div>
-              </div>
-              <div className="dash-kpi-foot">
-                <span className="dash-pill purple">{outCount} debits</span>
-                <span className="dash-kpi-hint">Expenses &amp; payouts</span>
               </div>
             </button>
           </section>
@@ -13212,10 +14233,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             <label className="leads-search-input">
               <Search size={15} />
               <input
-                aria-label="Search accounts or transactions"
+                aria-label="Search accounts"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Find account, bank, or entry note..."
+                placeholder="Find account, bank, or A/C number..."
               />
               {query && (
                 <button
@@ -13229,7 +14250,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               )}
             </label>
             <span className="quotes-count-pill">
-              {filteredAccounts.length} accounts · {filteredTxns.length} entries
+              {filteredAccounts.length} of {accounts.length} accounts
             </span>
             <div className="leads-view-switch" role="group" aria-label="Accounts layout mode">
               <button
@@ -13257,154 +14278,73 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         </div>
 
         {accountViewMode === "cards" ? (
-          <>
-            <div className="package-grid">
-              {filteredAccounts.map((account) => {
-                const accountEntryCount = allAccountTransactions.filter(
-                  (txn) => txn.accountId === account.id,
-                ).length;
-                return (
-                  <article className="package-card" key={account.id}>
-                    <div className="package-card-band">
-                      <div className="package-card-band-left">
-                        <span className="quotes-code-pill">{account.id}</span>
-                      </div>
-                      <StatusPill status={account.type === "Cash" ? "Confirmed" : "Published"} />
+          <div className="package-grid">
+            {filteredAccounts.map((account) => {
+              const accountEntryCount = allAccountTransactions.filter(
+                (txn) => txn.accountId === account.id,
+              ).length;
+              return (
+                <article className="package-card" key={account.id}>
+                  <div className="package-card-band">
+                    <div className="package-card-band-left">
+                      <span className="quotes-code-pill">{account.id}</span>
                     </div>
-                    <div className="package-card-copy">
-                      <div className="package-card-top">
-                        <div>
-                          <span className="eyebrow">
-                            {account.type === "Cash"
-                              ? "Default cash"
-                              : [account.bankName, account.accountNumber]
-                                  .filter(Boolean)
-                                  .join(" · ") || "Bank"}
-                          </span>
-                          <h3>{account.name}</h3>
-                          <span className="package-card-sub">
-                            {accountEntryCount} ledger{" "}
-                            {accountEntryCount === 1 ? "entry" : "entries"} · Created{" "}
-                            {account.createdAt}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="package-card-footer">
-                        <span>
-                          <span className="price-caption">Current Balance</span>
-                          <strong className="price-value">{formatCurrency(account.balance)}</strong>
+                    <StatusPill status={account.type === "Cash" ? "Confirmed" : "Published"} />
+                  </div>
+                  <div className="package-card-copy">
+                    <div className="package-card-top">
+                      <div>
+                        <span className="eyebrow">
+                          {account.type === "Cash"
+                            ? "Default cash"
+                            : [account.bankName, account.accountNumber]
+                                .filter(Boolean)
+                                .join(" · ") || "Bank"}
                         </span>
-                        <span className="muted-copy">{account.type}</span>
-                      </div>
-                      <div className="package-actions">
-                        <RowCrudIcons
-                          label={`account ${account.name}`}
-                          onView={() => openView({ kind: "account", id: account.id })}
-                          onEdit={() => openAccountModal(account)}
-                          onDelete={() =>
-                            requestDelete({
-                              kind: "account",
-                              id: account.id,
-                              label: account.name,
-                              detail: `Delete account ${account.name} and its entries?`,
-                            })
-                          }
-                        />
-                        <div className="package-card-cta-row">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setEditingTransaction(null);
-                              setTxnForm({ ...emptyTxnForm, accountId: account.id });
-                              setModal("transaction");
-                            }}
-                          >
-                            <Plus size={13} /> Entry
-                          </Button>
-                        </div>
+                        <h3>{account.name}</h3>
+                        <span className="package-card-sub">
+                          {accountEntryCount} ledger{" "}
+                          {accountEntryCount === 1 ? "entry" : "entries"} · Created{" "}
+                          {account.createdAt}
+                        </span>
                       </div>
                     </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            {accountStatusFilter !== "accounts" && (
-              <div className="package-list">
-                <div className="package-list-heading">
-                  <span>Transaction</span>
-                  <span>Account &amp; Date</span>
-                  <span>Amount</span>
-                  <span>Direction</span>
-                  <span>Actions</span>
-                </div>
-                {filteredTxns.length === 0 ? (
-                  <div className="empty-state">No transactions match that filter.</div>
-                ) : (
-                  filteredTxns.map((transaction) => (
-                    <div className="customer-row-group" key={transaction.id}>
-                      <div className="package-list-row">
-                        <div className="quotes-id-cluster">
-                          <span
-                            className={`txn-direction ${transaction.direction === "in" ? "is-in" : "is-out"}`}
-                          >
-                            {transaction.direction === "in" ? (
-                              <ArrowDownRight size={14} />
-                            ) : (
-                              <ArrowUpRight size={14} />
-                            )}
-                            {transaction.direction === "in" ? "In" : "Out"}
-                          </span>
-                          <div className="quotes-client-stack">
-                            <div className="customer-name-line">
-                              <span className="table-primary-text">{transaction.note}</span>
-                              <span className="quotes-code-pill">{transaction.id}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <div className="quotes-client-stack">
-                          <span>{accountNameById[transaction.accountId] ?? "Account"}</span>
-                          <span className="quotes-trip-sub">
-                            {transaction.createdAt}
-                            {transaction.kind === "opening" ? " · Opening" : ""}
-                          </span>
-                        </div>
-                        <div>
-                          <strong
-                            className={`transaction-amount ${transaction.direction === "in" ? "is-in" : "is-out"}`}
-                          >
-                            {transaction.direction === "in" ? "+" : "−"}
-                            {formatCurrency(transaction.amount)}
-                          </strong>
-                        </div>
-                        <div>
-                          <StatusPill
-                            status={transaction.direction === "in" ? "Confirmed" : "Draft"}
-                          />
-                        </div>
-                        <div className="package-list-actions">
-                          <RowCrudIcons
-                            label={`transaction ${transaction.id}`}
-                            onView={() => openView({ kind: "transaction", id: transaction.id })}
-                            onEdit={() => openTransactionModal(transaction)}
-                            onDelete={() =>
-                              requestDelete({
-                                kind: "transaction",
-                                id: transaction.id,
-                                label: transaction.note || transaction.id,
-                                detail: `Delete transaction ${transaction.id} (${formatCurrency(transaction.amount)})?`,
-                              })
-                            }
-                          />
-                        </div>
+                    <div className="package-card-footer">
+                      <span>
+                        <span className="price-caption">Current Balance</span>
+                        <strong className="price-value">{formatCurrency(account.balance)}</strong>
+                      </span>
+                      <span className="muted-copy">{account.type}</span>
+                    </div>
+                    <div className="package-actions">
+                      <RowCrudIcons
+                        label={`account ${account.name}`}
+                        onView={() => openView({ kind: "account", id: account.id })}
+                        onEdit={() => openAccountModal(account)}
+                        onDelete={() =>
+                          requestDelete({
+                            kind: "account",
+                            id: account.id,
+                            label: account.name,
+                            detail: `Delete account ${account.name} and its entries?`,
+                          })
+                        }
+                      />
+                      <div className="package-card-cta-row">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openTransactionModal(undefined, account.id)}
+                        >
+                          <Plus size={13} /> Entry
+                        </Button>
                       </div>
                     </div>
-                  ))
-                )}
-              </div>
-            )}
-          </>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         ) : (
           <div className="accounts-ledger-stack">
             <div className="package-list">
@@ -13431,7 +14371,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
                   return (
                     <div className="customer-row-group" key={account.id}>
-                      <div className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}>
+                      <div
+                        className={`package-list-row is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                        onClick={(event) => handleExpandableRowClick(event, toggleExpand)}
+                      >
                         <div className="quotes-id-cluster">
                           <RowExpandButton
                             expanded={isExpanded}
@@ -13519,14 +14462,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                 className="row-action"
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => {
-                                  setEditingTransaction(null);
-                                  setTxnForm({ ...emptyTxnForm, accountId: account.id });
-                                  setModal("transaction");
-                                }}
+                                onClick={() => openTransactionModal(undefined, account.id)}
                               >
                                 <Plus size={13} /> Add Transaction
                               </Button>
+                              {canUserAccessSection(currentUser, "Transactions") && (
+                                <Button
+                                  className="row-action"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => chooseSection("Transactions")}
+                                >
+                                  <ArrowLeftRight size={13} /> View Ledger
+                                </Button>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -13536,133 +14485,76 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 })
               )}
             </div>
-
-            {accountStatusFilter !== "accounts" && (
-              <div className="package-list">
-                <div className="package-list-heading">
-                  <span>Transaction</span>
-                  <span>Account &amp; Date</span>
-                  <span>Amount</span>
-                  <span>Direction</span>
-                  <span>Actions</span>
-                </div>
-                {filteredTxns.length === 0 ? (
-                  <div className="empty-state">No transactions yet. Add an in or out entry.</div>
-                ) : (
-                  filteredTxns.map((transaction) => {
-                    const isExpanded = Boolean(expandedTxnIds[transaction.id]);
-                    const toggleExpand = () =>
-                      setExpandedTxnIds((current) => ({
-                        ...current,
-                        [transaction.id]: !current[transaction.id],
-                      }));
-                    return (
-                      <div className="customer-row-group" key={transaction.id}>
-                        <div
-                          className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}
-                        >
-                          <div className="quotes-id-cluster">
-                            <RowExpandButton
-                              expanded={isExpanded}
-                              label={`transaction ${transaction.id}`}
-                              onToggle={toggleExpand}
-                            />
-                            <span
-                              className={`txn-direction ${transaction.direction === "in" ? "is-in" : "is-out"}`}
-                            >
-                              {transaction.direction === "in" ? (
-                                <ArrowDownRight size={14} />
-                              ) : (
-                                <ArrowUpRight size={14} />
-                              )}
-                              {transaction.direction === "in" ? "In" : "Out"}
-                            </span>
-                            <div className="quotes-client-stack">
-                              <div className="customer-name-line">
-                                <span className="table-primary-text">{transaction.note}</span>
-                                <span className="quotes-code-pill">{transaction.id}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="quotes-client-stack">
-                            <span>{accountNameById[transaction.accountId] ?? "Account"}</span>
-                            <span className="quotes-trip-sub">
-                              {transaction.createdAt}
-                              {transaction.kind === "opening" ? " · Opening" : ""}
-                            </span>
-                          </div>
-
-                          <div>
-                            <strong
-                              className={`transaction-amount ${transaction.direction === "in" ? "is-in" : "is-out"}`}
-                            >
-                              {transaction.direction === "in" ? "+" : "−"}
-                              {formatCurrency(transaction.amount)}
-                            </strong>
-                          </div>
-
-                          <div>
-                            <StatusPill
-                              status={transaction.direction === "in" ? "Confirmed" : "Draft"}
-                            />
-                          </div>
-
-                          <div className="package-list-actions">
-                            <RowCrudIcons
-                              label={`transaction ${transaction.id}`}
-                              onView={() => openView({ kind: "transaction", id: transaction.id })}
-                              onEdit={() => openTransactionModal(transaction)}
-                              onDelete={() =>
-                                requestDelete({
-                                  kind: "transaction",
-                                  id: transaction.id,
-                                  label: transaction.note || transaction.id,
-                                  detail: `Delete transaction ${transaction.id} (${formatCurrency(transaction.amount)})?`,
-                                })
-                              }
-                            />
-                          </div>
-                        </div>
-
-                        {isExpanded && (
-                          <div className="customer-expand-panel">
-                            <div className="table-expand-top quotes-expand-panel">
-                              <div className="quotes-expand-cards">
-                                <div className="quotes-expand-card">
-                                  <span className="expand-label">Ledger Entry</span>
-                                  <strong>
-                                    {transaction.kind === "opening"
-                                      ? "Opening Balance"
-                                      : "Account Transaction"}
-                                  </strong>
-                                  <span className="person-subline">
-                                    Account:{" "}
-                                    {accountNameById[transaction.accountId] ??
-                                      transaction.accountId}
-                                  </span>
-                                </div>
-                                {transaction.paymentId && (
-                                  <div className="quotes-expand-card">
-                                    <span className="expand-label">Linked Booking Payment</span>
-                                    <strong>{transaction.paymentId}</strong>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            )}
           </div>
         )}
       </div>
     );
   };
+
+  const renderTransactions = () => (
+    <TransactionsModule
+      accounts={accounts}
+      transactions={allAccountTransactions}
+      accountNameById={accountNameById}
+      totalCashOnHand={totalCashOnHand}
+      query={query}
+      onQueryChange={setQuery}
+      onAddTransaction={(accountId) => openTransactionModal(undefined, accountId)}
+      onViewTransaction={(txn) => openView({ kind: "transaction", id: txn.id })}
+      onEditTransaction={(txn) => openTransactionModal(txn)}
+      onDeleteTransaction={(txn) =>
+        requestDelete({
+          kind: "transaction",
+          id: txn.id,
+          label: txn.note || txn.id,
+          detail: `Delete transaction ${txn.id} (${formatCurrency(txn.amount)})?`,
+        })
+      }
+      onNavigateAccounts={() => chooseSection("Finance")}
+    />
+  );
+
+  const renderExpenses = () => (
+    <ExpensesModule
+      expenses={expenses}
+      accountNameById={accountNameById}
+      query={query}
+      onQueryChange={setQuery}
+      onAddExpense={() => openExpenseModal()}
+      onViewExpense={(expense) => openView({ kind: "expense", id: expense.id })}
+      onEditExpense={(expense) => openExpenseModal(expense)}
+      onDeleteExpense={(expense) =>
+        requestDelete({
+          kind: "expense",
+          id: expense.id,
+          label: expense.title,
+          detail: `Delete expense ${expense.title} (${formatCurrency(expense.amount)})?`,
+        })
+      }
+      onMarkExpensePaid={markExpensePaid}
+    />
+  );
+
+  const renderIncome = () => (
+    <IncomeModule
+      incomes={incomes}
+      accountNameById={accountNameById}
+      query={query}
+      onQueryChange={setQuery}
+      onAddIncome={() => openIncomeModal()}
+      onViewIncome={(income) => openView({ kind: "income", id: income.id })}
+      onEditIncome={(income) => openIncomeModal(income)}
+      onDeleteIncome={(income) =>
+        requestDelete({
+          kind: "income",
+          id: income.id,
+          label: income.title,
+          detail: `Delete income ${income.title} (${formatCurrency(income.amount)})?`,
+        })
+      }
+      onMarkIncomeReceived={markIncomeReceived}
+    />
+  );
 
   const renderReports = () => {
     const wonLeads = leads.filter((lead) => lead.status === "Won").length;
@@ -13936,7 +14828,10 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 }));
               return (
                 <div className="customer-row-group" key={report.id}>
-                  <div className={`package-list-row${isExpanded ? " is-expanded-parent" : ""}`}>
+                  <div
+                    className={`package-list-row is-expandable-row${isExpanded ? " is-expanded-parent" : ""}`}
+                    onClick={(event) => handleExpandableRowClick(event, toggleExpand)}
+                  >
                     <div className="quotes-id-cluster">
                       <RowExpandButton
                         expanded={isExpanded}
@@ -14175,7 +15070,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => openPaymentModal(booking)}
+                    onClick={() => openIncomeForBooking(booking)}
                   >
                     <HandCoins size={14} /> Record Pay
                   </Button>
@@ -14373,9 +15268,21 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       case "quote": {
         const quote = quotes.find((item) => item.id === viewTarget.id);
         if (!quote) return null;
-        const quoteProfit = quote.sellingPrice - quote.costTotal;
+        const quoteChargeSummary = calculateChargeSummary(
+          extractBaseAmountFromTotal(quote.sellingPrice, quote.charges),
+          quote.charges,
+        );
+        const quoteProfit =
+          quote.sellingPrice - quoteChargeSummary.totalTaxesAndFees - quote.costTotal;
         const quoteMarginPct =
           quote.sellingPrice > 0 ? ((quoteProfit / quote.sellingPrice) * 100).toFixed(1) : "0.0";
+        const quoteActiveCharges = PACKAGE_CHARGE_FIELDS.filter(
+          (field) => (quote.charges?.[field.key] ?? 0) > 0,
+        ).map((field) => ({
+          key: field.key,
+          label: field.label,
+          amount: quote.charges?.[field.key] ?? 0,
+        }));
         const quoteType = getQuoteTypeMeta(quote, packages, groupTrips);
         return (
           <div className="modal-form-grid lead-adv-form package-form-stack">
@@ -14519,6 +15426,20 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                       </div>
                     )}
                   </div>
+                  {quoteActiveCharges.length > 0 && (
+                    <div className="view-detail-list">
+                      {quoteActiveCharges.map((row) => (
+                        <div className="view-detail-row" key={row.key}>
+                          <span>{row.label}</span>
+                          <strong>
+                            {row.key === "discount"
+                              ? `−${formatCurrency(row.amount)}`
+                              : formatCurrency(row.amount)}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {quote.vendorPricing && (
                     <div className="quote-margin-card" aria-label="Quote vendor cost breakdown">
                       <div className="quote-margin-row">
@@ -14608,7 +15529,9 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             <div className="modal-footer lead-form-footer">
               <span className="lead-footer-hint">
                 <Sparkles size={14} />
-                Open in Trip Builder to adjust day-by-day costing or itinerary slots
+                {section === "Quotes"
+                  ? "Print, share on WhatsApp, or edit quote details"
+                  : "Open in Trip Builder to adjust day-by-day costing or itinerary slots"}
               </span>
               <div className="lead-footer-actions">
                 <Button type="button" variant="outline" onClick={() => printQuoteDocument(quote)}>
@@ -14622,13 +15545,15 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 >
                   <MessageCircle size={14} /> WhatsApp
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => openQuoteInTripBuilder(quote, { inlineInView: true })}
-                >
-                  <Sparkles size={14} /> Trip Builder
-                </Button>
+                {section !== "Quotes" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => openQuoteInTripBuilder(quote, { inlineInView: true })}
+                  >
+                    <Sparkles size={14} /> Trip Builder
+                  </Button>
+                )}
                 <Button
                   type="button"
                   className="button-hero"
@@ -14651,6 +15576,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           expenses: pkg.expenses,
           customExpenses: pkg.customExpenses,
           charges: pkg.charges,
+          vendorSelection: pkg.vendorSelection,
           sellingPrice: pkg.price,
         });
         const activeExpenseRows = [
@@ -14666,25 +15592,25 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             label: item.label,
             amount: item.amount,
           })),
+          ...(pkgSummary.conversionAmountInr > 0
+            ? [
+                {
+                  key: "__conversion_amount__",
+                  label: `Conversion Amount (${pkg.vendorSelection?.conversionPercent ?? 0}%)`,
+                  amount: pkgSummary.conversionAmountInr,
+                },
+              ]
+            : []),
         ];
-        const activeChargeRows = PACKAGE_CHARGE_FIELDS.filter(
-          (field) => (pkg.charges?.[field.key] ?? 0) > 0,
-        ).map((field) => ({
-          key: field.key,
-          label: field.label,
-          amount: pkg.charges?.[field.key] ?? 0,
-        }));
-        const displayNetCost = pkgSummary.netCost > 0 ? pkgSummary.netCost : (pkg.costTotal ?? 0);
-        const pkgProfit = pkg.price - displayNetCost;
-        const pkgMarginPct =
-          displayNetCost > 0 && pkg.price > 0 ? ((pkgProfit / pkg.price) * 100).toFixed(1) : "0.0";
+        const displayExpenses =
+          pkgSummary.totalExpenses > 0 ? pkgSummary.totalExpenses : (pkg.costTotal ?? 0);
         return (
           <div className="modal-form-grid lead-adv-form package-form-stack">
             <PackageFormSummary
               ariaLabel="Package summary"
               kicker={`Turnkey Program · ${pkg.id}`}
               title={`${pkg.title} · ${pkg.country}`}
-              meta={`${pkg.days}D / ${pkg.nights}N · ${pkg.pricingBasis ?? "Per Person"}${
+              meta={`${pkg.nights}N / ${pkg.days}D · ${pkg.pricingBasis ?? "Per Person"}${
                 pkg.hotelCategory ? ` · ${pkg.hotelCategory}` : ""
               }${pkg.mealPlan ? ` · ${pkg.mealPlan}` : ""}`}
               statusText={pkg.status}
@@ -14727,8 +15653,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     <div className="view-detail-item">
                       <span className="price-caption">Duration &amp; Basis</span>
                       <strong>
-                        {pkg.days}D / {pkg.nights}N · {pkg.pricingBasis ?? "Per Person"}
-                        {pkg.minPax ? ` · Min ${pkg.minPax} pax` : ""}
+                        {pkg.nights}N / {pkg.days}D · {pkg.pricingBasis ?? "Per Person"}
                       </strong>
                     </div>
                     {(pkg.category || pkg.hotelCategory || pkg.mealPlan) && (
@@ -14855,45 +15780,19 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 <PackageFormSection
                   step={3}
                   icon={<Calculator size={13} />}
-                  title="Charges, Taxes & Pricing"
-                  subtitle="Base rate, net cost, and profit margin"
+                  title="Expense Summary & Rate"
+                  subtitle={`Total Expenses · ${formatCurrency(displayExpenses)}`}
                 >
                   <div className="package-summary-strip package-summary-2col">
+                    <div>
+                      <span>Total Expenses</span>
+                      <strong>{formatCurrency(displayExpenses)}</strong>
+                    </div>
                     <div>
                       <span>Base Rate</span>
                       <strong>{formatCurrency(pkg.price)}</strong>
                     </div>
-                    <div>
-                      <span>Net Cost</span>
-                      <strong>{formatCurrency(displayNetCost)}</strong>
-                    </div>
-                    <div>
-                      <span>Taxes &amp; Gateway</span>
-                      <strong>{formatCurrency(pkgSummary.totalTaxesAndFees)}</strong>
-                    </div>
-                    <div>
-                      <span>Est. Profit</span>
-                      <strong className={pkgProfit < 0 ? "is-negative" : "is-positive"}>
-                        {displayNetCost > 0
-                          ? `${formatCurrency(pkgProfit)} (${pkgMarginPct}%)`
-                          : "—"}
-                      </strong>
-                    </div>
                   </div>
-                  {activeChargeRows.length > 0 && (
-                    <div className="view-detail-list">
-                      {activeChargeRows.map((row) => (
-                        <div className="view-detail-row" key={row.key}>
-                          <span>{row.label}</span>
-                          <strong>
-                            {row.key === "discount"
-                              ? `-${formatCurrency(row.amount)}`
-                              : formatCurrency(row.amount)}
-                          </strong>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </PackageFormSection>
               </div>
             </div>
@@ -14904,6 +15803,13 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                 {pkg.bookings} confirmed bookings linked to this package
               </span>
               <div className="lead-footer-actions">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => printPackageDocument(pkg)}
+                >
+                  <Printer size={14} /> Print
+                </Button>
                 <Button
                   type="button"
                   variant="outline"
@@ -14946,10 +15852,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
       case "vendor": {
         const vendor = vendors.find((item) => item.id === viewTarget.id);
         if (!vendor) return null;
+        const rateOptions = getVendorRateOptions(vendor);
         const { adultRate, childRate, sameChildRate } = getVendorAdultChildRates(vendor);
-        const rateCardSum = vendor.rateCard
-          ? Object.values(vendor.rateCard).reduce((sum, val) => sum + (val ?? 0), 0)
-          : 0;
         return (
           <div className="modal-form-grid lead-adv-form package-form-stack">
             <PackageFormSummary
@@ -14959,12 +15863,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               meta={`${vendor.city}, ${vendor.country} · ${vendor.terms} · ${vendor.currency}`}
               statusText={vendor.rating === "New" ? "Onboarding" : `Rating ${vendor.rating}`}
               statusActive={vendor.rating !== "New"}
-              metricLabel="Adult / Child Rate"
+              metricLabel={rateOptions.length > 1 ? `Package Quotes (${rateOptions.length})` : "Adult / Child Rate"}
               metricValue={`${formatVendorCurrency(adultRate, vendor.currency)}${
                 sameChildRate
                   ? " (Same)"
                   : ` / ${formatVendorCurrency(childRate, vendor.currency)}`
-              }`}
+              }${rateOptions.length > 1 ? ` (+${rateOptions.length - 1})` : ""}`}
             />
 
             <div className="lead-form-layout">
@@ -15016,23 +15920,26 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   )}
                 </PackageFormSection>
 
-                {vendor.rateCard && (
-                  <PackageFormSection
-                    step={2}
-                    icon={<Wallet size={13} />}
-                    title={`Local Service Rate Card (${vendor.currency})`}
-                    subtitle={`Unit rates contracted with this local DMC · Sum ${formatVendorCurrency(rateCardSum, vendor.currency)}`}
-                  >
-                    <div className="view-detail-list">
-                      {Object.entries(vendor.rateCard).map(([service, amt]) => (
-                        <div className="view-detail-row" key={service}>
-                          <span>{service}</span>
-                          <strong>{formatCurrency(amt ?? 0, vendor.currency)}</strong>
-                        </div>
-                      ))}
-                    </div>
-                  </PackageFormSection>
-                )}
+                <PackageFormSection
+                  step={2}
+                  icon={<Wallet size={13} />}
+                  title={`Package Quotes & Rates (${vendor.currency})`}
+                  subtitle={`${rateOptions.length} quoted ${rateOptions.length === 1 ? "option" : "options"} for this DMC`}
+                >
+                  <div className="view-detail-list">
+                    {rateOptions.map((opt) => (
+                      <div className="view-detail-row" key={opt.id}>
+                        <span>{opt.packageName}</span>
+                        <strong>
+                          Adult {formatVendorCurrency(opt.adultRate, vendor.currency)}
+                          {opt.sameChildRate
+                            ? " · Child same"
+                            : ` · Child ${formatVendorCurrency(opt.childRate, vendor.currency)}`}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                </PackageFormSection>
               </div>
 
               <div className="lead-form-col package-right-sticky">
@@ -15240,7 +16147,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                     closeModal();
                     resetTripBuilder();
                     chooseDestination(dest);
-                    chooseSection("Custom Trip Builder", { tripBuilderMode: "form" });
+                    setModal("tripBuilder");
                   }}
                 >
                   <Sparkles size={14} /> Build Trip
@@ -15437,6 +16344,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                         <strong>{txn.paymentId}</strong>
                       </div>
                     )}
+                    {txn.expenseId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Expense</span>
+                        <strong>{txn.expenseId}</strong>
+                      </div>
+                    )}
+                    {txn.incomeId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Income</span>
+                        <strong>{txn.incomeId}</strong>
+                      </div>
+                    )}
                   </div>
                 </PackageFormSection>
               </div>
@@ -15614,6 +16533,262 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           </div>
         );
       }
+      case "expense": {
+        const expense = expenses.find((item) => item.id === viewTarget.id);
+        if (!expense) return null;
+        const accountName = expense.accountId
+          ? (accountNameById[expense.accountId] ?? expense.accountId)
+          : "Unassigned";
+        return (
+          <div className="modal-form-grid lead-adv-form package-form-stack">
+            <PackageFormSummary
+              ariaLabel="Expense summary"
+              kicker={`Expense Voucher · ${expense.id}`}
+              title={expense.title}
+              meta={`${expense.category} · ${expense.date} · ${expense.paymentMethod}`}
+              statusText={expense.status}
+              statusActive={expense.status === "Paid"}
+              metricLabel="Amount"
+              metricValue={formatCurrency(expense.amount)}
+            />
+
+            <div className="lead-form-layout">
+              <div className="lead-form-col">
+                <PackageFormSection
+                  step={1}
+                  icon={<Receipt size={13} />}
+                  title="Expense Details"
+                  subtitle="Category, settlement details, and linked booking or supplier"
+                >
+                  <div className="view-detail-grid">
+                    <div className="view-detail-item">
+                      <span className="price-caption">Expense ID</span>
+                      <strong>{expense.id}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Category</span>
+                      <strong>{expense.category}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Date</span>
+                      <strong>{expense.date}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Status</span>
+                      <strong>{expense.status}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Payment Method</span>
+                      <strong>{expense.paymentMethod}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Account</span>
+                      <strong>{accountName}</strong>
+                    </div>
+                    {expense.bookingId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Booking</span>
+                        <strong>{expense.bookingId}</strong>
+                      </div>
+                    )}
+                    {expense.vendorName && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Vendor</span>
+                        <strong>{expense.vendorName}</strong>
+                      </div>
+                    )}
+                    {expense.reference && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Reference / Bill #</span>
+                        <strong>{expense.reference}</strong>
+                      </div>
+                    )}
+                    {expense.transactionId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Ledger Transaction</span>
+                        <strong>{expense.transactionId}</strong>
+                      </div>
+                    )}
+                    {expense.notes && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Notes</span>
+                        <strong>{expense.notes}</strong>
+                      </div>
+                    )}
+                  </div>
+                </PackageFormSection>
+              </div>
+            </div>
+
+            <div className="modal-footer lead-form-footer">
+              <span className="lead-footer-hint">
+                <Sparkles size={14} />
+                {expense.transactionId
+                  ? `Synced with Transactions ledger entry ${expense.transactionId}`
+                  : "Mark as Paid to automatically post a Money Out entry to the Transactions ledger"}
+              </span>
+              <div className="lead-footer-actions">
+                {expense.status !== "Paid" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      markExpensePaid(expense);
+                      setViewTarget(null);
+                    }}
+                  >
+                    <WalletCards size={14} /> Mark Paid
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  className="button-hero"
+                  onClick={() => {
+                    setViewTarget(null);
+                    openExpenseModal(expense);
+                  }}
+                >
+                  <Pencil size={14} /> Edit
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+      case "income": {
+        const income = incomes.find((item) => item.id === viewTarget.id);
+        if (!income) return null;
+        const accountName = income.accountId
+          ? (accountNameById[income.accountId] ?? income.accountId)
+          : "Unassigned";
+        return (
+          <div className="modal-form-grid lead-adv-form package-form-stack">
+            <PackageFormSummary
+              ariaLabel="Income summary"
+              kicker={`Income Receipt · ${income.id}`}
+              title={income.title}
+              meta={`${income.category} · ${income.date} · ${income.paymentMethod}`}
+              statusText={income.status}
+              statusActive={income.status === "Received"}
+              metricLabel="Amount"
+              metricValue={`+${formatCurrency(income.amount)}`}
+            />
+
+            <div className="lead-form-layout">
+              <div className="lead-form-col">
+                <PackageFormSection
+                  step={1}
+                  icon={<TrendingUp size={13} />}
+                  title="Income Details"
+                  subtitle="Category, deposit account, and linked booking, client, or vendor"
+                >
+                  <div className="view-detail-grid">
+                    <div className="view-detail-item">
+                      <span className="price-caption">Income ID</span>
+                      <strong>{income.id}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Category</span>
+                      <strong>{income.category}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Date</span>
+                      <strong>{income.date}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Status</span>
+                      <strong>{income.status}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Payment Method</span>
+                      <strong>{income.paymentMethod}</strong>
+                    </div>
+                    <div className="view-detail-item">
+                      <span className="price-caption">Account</span>
+                      <strong>{accountName}</strong>
+                    </div>
+                    {income.bookingId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Booking</span>
+                        <strong>{income.bookingId}</strong>
+                      </div>
+                    )}
+                    {income.paymentId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Booking Payment</span>
+                        <strong>{income.paymentId}</strong>
+                      </div>
+                    )}
+                    {income.customerName && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Client</span>
+                        <strong>{income.customerName}</strong>
+                      </div>
+                    )}
+                    {income.vendorName && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Linked Vendor</span>
+                        <strong>{income.vendorName}</strong>
+                      </div>
+                    )}
+                    {income.reference && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Reference / Receipt #</span>
+                        <strong>{income.reference}</strong>
+                      </div>
+                    )}
+                    {income.transactionId && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Ledger Transaction</span>
+                        <strong>{income.transactionId}</strong>
+                      </div>
+                    )}
+                    {income.notes && (
+                      <div className="view-detail-item">
+                        <span className="price-caption">Notes</span>
+                        <strong>{income.notes}</strong>
+                      </div>
+                    )}
+                  </div>
+                </PackageFormSection>
+              </div>
+            </div>
+
+            <div className="modal-footer lead-form-footer">
+              <span className="lead-footer-hint">
+                <Sparkles size={14} />
+                {income.transactionId
+                  ? `Synced with Transactions ledger entry ${income.transactionId}`
+                  : "Mark as Received to automatically post a Money In entry to the Transactions ledger"}
+              </span>
+              <div className="lead-footer-actions">
+                {income.status !== "Received" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      markIncomeReceived(income);
+                      setViewTarget(null);
+                    }}
+                  >
+                    <WalletCards size={14} /> Mark Received
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  className="button-hero"
+                  onClick={() => {
+                    setViewTarget(null);
+                    openIncomeModal(income);
+                  }}
+                >
+                  <Pencil size={14} /> Edit
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      }
     }
   };
 
@@ -15668,6 +16843,14 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
     );
   };
 
+  const renderSettings = () => (
+    <SettingsModule
+      settings={agencySettings}
+      onSaveSettings={updateAgencySettings}
+      onNotify={notify}
+    />
+  );
+
   const renderSection = () => {
     switch (section) {
       case "Overview":
@@ -15692,10 +16875,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
         return renderCustomers();
       case "Finance":
         return renderFinance();
+      case "Transactions":
+        return renderTransactions();
+      case "Expenses":
+        return renderExpenses();
+      case "Income":
+        return renderIncome();
       case "Reports":
         return renderReports();
       case "Users":
         return renderUsers();
+      case "Settings":
+        return renderSettings();
       default:
         return renderOverview();
     }
@@ -15859,6 +17050,16 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
           eyebrow: "Transactions",
           title: editingTransaction ? "Edit transaction" : "Add transaction",
         };
+      case "expense":
+        return {
+          eyebrow: "Expenses",
+          title: editingExpense ? `Edit Expense · ${editingExpense.id}` : "Record Expense",
+        };
+      case "income":
+        return {
+          eyebrow: "Income",
+          title: editingIncome ? `Edit Income · ${editingIncome.id}` : "Record Income",
+        };
       case "view":
         return {
           eyebrow: `View ${viewTarget?.kind ?? "Record"}`,
@@ -15877,10 +17078,27 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
 
   const formPageMeta = getFormPageMeta();
 
+  const agencyDisplayName = agencySettings.companyName.trim() || "Shiv Travels and Holidays";
+  const agencyShortLabel = agencySettings.brandShortName.trim() || "SHIV";
+  const agencyLogoUrl = agencySettings.logoDataUrl.trim();
+
+  if (!currentUser && isAuthHydrating) {
+    return (
+      <div className={isDark ? "shiv-app dark" : "shiv-app"}>
+        <DeskLoadingSkeleton section={section} />
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <>
-        <LoginPage onLogin={login} isDark={isDark} onToggleTheme={toggleTheme} />
+        <LoginPage
+          onLogin={login}
+          isDark={isDark}
+          onToggleTheme={toggleTheme}
+          agencySettings={agencySettings}
+        />
         {notice && (
           <div className="notice-toast" role="status">
             <Check size={16} />
@@ -15922,14 +17140,18 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               variant="ghost"
               className="brand-lockup"
               onClick={() => chooseSection(getDefaultSectionForUser(currentUser))}
-              aria-label="SHIV home"
+              aria-label={`${agencyShortLabel} home`}
             >
-              <span className="brand-mark">
-                <Compass size={18} />
+              <span className="brand-mark" data-has-logo={Boolean(agencyLogoUrl)}>
+                {agencyLogoUrl ? (
+                  <img src={agencyLogoUrl} alt={agencyDisplayName} className="brand-logo-img" />
+                ) : (
+                  <Compass size={18} />
+                )}
               </span>
               <span className="brand-copy">
                 <span className="brand-caption">Travel Desk</span>
-                <span className="brand-word">SHIV Travels</span>
+                <span className="brand-word">{agencyDisplayName}</span>
               </span>
             </Button>
             <button
@@ -16145,8 +17367,17 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                   onClick={() => chooseSection(getDefaultSectionForUser(currentUser))}
                   title="Go to Home overview"
                 >
-                  <Compass size={13} aria-hidden="true" />
-                  <span>SHIV Travels</span>
+                  {agencyLogoUrl ? (
+                    <img
+                      src={agencyLogoUrl}
+                      alt=""
+                      className="topbar-brand-logo"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Compass size={13} aria-hidden="true" />
+                  )}
+                  <span>{agencyDisplayName}</span>
                 </button>
                 {breadcrumbGroup && (
                   <>
@@ -16397,10 +17628,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                           {modal === "book" && renderBookTripWizard()}
                           {modal === "package" && (
                             <PackageForm
+                              key={editingPackage?.id ?? "new-package"}
                               form={packageForm}
                               setForm={setPackageForm}
                               editingPackage={editingPackage}
                               destinationSuggestions={packageDestinationSuggestions}
+                              vendors={vendors}
                               onSubmit={savePackage}
                               onCancel={closeModal}
                             />
@@ -16410,6 +17643,8 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                               form={leadForm}
                               setForm={setLeadForm}
                               editingLead={editingLead}
+                              baselineForm={leadFormBaseline}
+                              onStatusManualChange={() => setLeadStatusManualOverride(true)}
                               hasLinkedQuote={editingLead ? hasQuoteForLead(editingLead) : false}
                               hasLinkedBooking={
                                 editingLead ? hasBookingForLead(editingLead) : false
@@ -16782,8 +18017,35 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                               onCancel={closeModal}
                             />
                           )}
+                          {modal === "expense" && (
+                            <ExpenseForm
+                              form={expenseForm}
+                              setForm={setExpenseForm}
+                              accounts={accounts}
+                              vendors={vendors}
+                              bookings={bookings}
+                              editingExpense={editingExpense}
+                              onSubmit={saveExpense}
+                              onCancel={closeModal}
+                            />
+                          )}
+                          {modal === "income" && (
+                            <IncomeForm
+                              form={incomeForm}
+                              setForm={setIncomeForm}
+                              accounts={accounts}
+                              bookings={bookings}
+                              payments={payments}
+                              customers={customers}
+                              vendors={vendors}
+                              editingIncome={editingIncome}
+                              onSubmit={saveIncome}
+                              onCancel={closeModal}
+                            />
+                          )}
                           {modal === "vendor" && (
                             <VendorForm
+                              key={editingVendor?.id ?? "new-vendor"}
                               form={vendorForm}
                               setForm={setVendorForm}
                               editingVendor={editingVendor}
@@ -16794,7 +18056,12 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                           {modal === "bookingEdit" &&
                             editingBooking &&
                             (() => {
-                              const liveAmount = Math.max(0, Number(bookingEditForm.amount) || 0);
+                              const baseAmount = Math.max(0, Number(bookingEditForm.amount) || 0);
+                              const bookingEditChargeSummary = calculateChargeSummary(
+                                baseAmount,
+                                parseChargeInputs(bookingEditForm.charges),
+                              );
+                              const liveAmount = bookingEditChargeSummary.finalAmount;
                               const liveBalance = Math.max(liveAmount - editingBooking.paid, 0);
                               return (
                                 <form className="booking-edit-shell" onSubmit={saveBookingEdit}>
@@ -16960,7 +18227,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                           <input
                                             className="field-control"
                                             type="number"
-                                            min={editingBooking.paid}
+                                            min={0}
                                             required
                                             value={bookingEditForm.amount}
                                             onChange={(event) =>
@@ -16980,6 +18247,17 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                           />
                                         </label>
                                       </div>
+                                      <ChargesTaxesSection
+                                        idPrefix="booking-edit"
+                                        baseAmount={baseAmount}
+                                        charges={bookingEditForm.charges}
+                                        onChange={(nextCharges) =>
+                                          setBookingEditForm((current) => ({
+                                            ...current,
+                                            charges: nextCharges,
+                                          }))
+                                        }
+                                      />
                                       <label className="wizard-check booking-edit-close-toggle">
                                         <input
                                           type="checkbox"
@@ -17038,6 +18316,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                                   )}
                                   onSaveQuote={savePackageQuote}
                                   onCreateCustomer={createQuickCustomer}
+                                  hideTripBuilder={section === "Quotes"}
                                   onOpenTripBuilder={openTripBuilderFromNewQuote}
                                   onNotify={notify}
                                   onCancel={closeModal}
@@ -17048,433 +18327,30 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
                             (inlineQuotePreview
                               ? renderQuotePreview(() => setInlineQuotePreview(false))
                               : renderTripBuilderForm({ contentOnly: true }))}
-                          {modal === "quoteEdit" &&
-                            editingQuote &&
-                            (() => {
-                              const sellNum = Math.max(0, Number(quoteEditForm.sellingPrice) || 0);
-                              const costNum = Math.max(0, Number(quoteEditForm.costTotal) || 0);
-                              const profitNum = sellNum - costNum;
-                              const marginPct =
-                                sellNum > 0 ? ((profitNum / sellNum) * 100).toFixed(1) : "0.0";
-                              return (
-                                <form
-                                  className="modal-form-grid lead-adv-form package-form-stack"
-                                  onSubmit={saveQuoteEdit}
-                                >
-                                  <PackageFormSummary
-                                    ariaLabel="Quote edit preview"
-                                    kicker={`Updating ${editingQuote.id}`}
-                                    title={`${quoteEditForm.tripTitle.trim() || "Untitled Quote"} · ${quoteEditForm.destination.trim() || "Destination TBD"}`}
-                                    meta={`${quoteEditForm.customerName.trim() || "Client TBD"} · ${quoteEditForm.travellers || "1"} pax · ${quoteEditForm.travelDate || editingQuote.travelDate}`}
-                                    statusText={quoteEditForm.status}
-                                    statusActive={
-                                      quoteEditForm.status === "Sent" ||
-                                      quoteEditForm.status === "Accepted"
-                                    }
-                                    metricLabel="Selling Price"
-                                    metricValue={formatCurrency(sellNum)}
-                                  />
-                                  <div className="lead-form-layout">
-                                    <div className="lead-form-col">
-                                      <PackageFormSection
-                                        step={1}
-                                        icon={<Sparkles size={13} />}
-                                        title="Trip & Client Details"
-                                        subtitle="Proposal title, traveller contact, route, and status"
-                                      >
-                                        <div className="lead-grid-2">
-                                          <label className="field-label">
-                                            Trip Title
-                                            <input
-                                              className="field-control"
-                                              required
-                                              value={quoteEditForm.tripTitle}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  tripTitle: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                          <label className="field-label">
-                                            Client Name
-                                            <input
-                                              className="field-control"
-                                              required
-                                              value={quoteEditForm.customerName}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  customerName: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                        </div>
-                                        <div className="lead-grid-3">
-                                          <label className="field-label">
-                                            Email
-                                            <input
-                                              className="field-control"
-                                              type="email"
-                                              value={quoteEditForm.email}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  email: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                          <label className="field-label">
-                                            Phone
-                                            <input
-                                              className="field-control"
-                                              value={quoteEditForm.phone}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  phone: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                          <label className="field-label">
-                                            Destination
-                                            <input
-                                              className="field-control"
-                                              list="package-destination-options"
-                                              required
-                                              value={quoteEditForm.destination}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  destination: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                        </div>
-                                        <div className="lead-grid-3">
-                                          <label className="field-label">
-                                            Travel Date
-                                            <input
-                                              className="field-control"
-                                              type="date"
-                                              value={quoteEditForm.travelDate}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  travelDate: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                          <label className="field-label">
-                                            Travellers
-                                            <input
-                                              className="field-control"
-                                              type="number"
-                                              min={1}
-                                              required
-                                              value={quoteEditForm.travellers}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  travellers: event.target.value,
-                                                }))
-                                              }
-                                            />
-                                          </label>
-                                          <label className="field-label">
-                                            Status
-                                            <select
-                                              className="field-control"
-                                              value={quoteEditForm.status}
-                                              onChange={(event) =>
-                                                setQuoteEditForm((current) => ({
-                                                  ...current,
-                                                  status: event.target.value as QuoteStatus,
-                                                }))
-                                              }
-                                            >
-                                              {quoteStatusOrder.map((status) => (
-                                                <option key={status}>{status}</option>
-                                              ))}
-                                            </select>
-                                          </label>
-                                        </div>
-                                        {(groupTrips.length > 0 || quoteEditForm.groupTripId) && (
-                                          <div className="lead-grid-2">
-                                            <label className="field-label">
-                                              Group Batch
-                                              <select
-                                                className="field-control"
-                                                value={quoteEditForm.groupTripId}
-                                                onChange={(event) => {
-                                                  const nextBatchId = event.target.value;
-                                                  const matchedTrip = groupTrips.find(
-                                                    (item) => item.id === nextBatchId,
-                                                  );
-                                                  setQuoteEditForm((current) => {
-                                                    if (!matchedTrip) {
-                                                      return {
-                                                        ...current,
-                                                        groupTripId: nextBatchId,
-                                                      };
-                                                    }
-                                                    const pax = Math.max(
-                                                      1,
-                                                      Number(current.travellers) || 1,
-                                                    );
-                                                    const perSeat = Math.round(
-                                                      matchedTrip.pricePerPerson,
-                                                    );
-                                                    return {
-                                                      ...current,
-                                                      groupTripId: matchedTrip.id,
-                                                      destination: matchedTrip.destination,
-                                                      tripTitle: matchedTrip.title,
-                                                      travelDate:
-                                                        toIsoDateInput(matchedTrip.departureDate) ||
-                                                        current.travelDate,
-                                                      pricePerPerson: String(perSeat),
-                                                      sellingPrice: String(
-                                                        Math.round(perSeat * pax),
-                                                      ),
-                                                      tokenAmount:
-                                                        matchedTrip.tokenAmount &&
-                                                        matchedTrip.tokenAmount > 0
-                                                          ? String(
-                                                              Math.round(
-                                                                matchedTrip.tokenAmount * pax,
-                                                              ),
-                                                            )
-                                                          : current.tokenAmount,
-                                                    };
-                                                  });
-                                                }}
-                                              >
-                                                <option value="">None (Standard quote)</option>
-                                                {groupTrips.map((trip) => (
-                                                  <option key={trip.id} value={trip.id}>
-                                                    {trip.id} · {trip.title}
-                                                  </option>
-                                                ))}
-                                              </select>
-                                            </label>
-                                            <label className="field-label">
-                                              Room Sharing
-                                              <select
-                                                className="field-control"
-                                                disabled={!quoteEditForm.groupTripId}
-                                                value={quoteEditForm.roomPreference}
-                                                onChange={(event) =>
-                                                  setQuoteEditForm((current) => ({
-                                                    ...current,
-                                                    roomPreference: event.target
-                                                      .value as RoomPreference,
-                                                  }))
-                                                }
-                                              >
-                                                {ROOM_PREFERENCES.map((pref) => (
-                                                  <option key={pref} value={pref}>
-                                                    {pref}
-                                                  </option>
-                                                ))}
-                                              </select>
-                                            </label>
-                                          </div>
-                                        )}
-                                      </PackageFormSection>
-
-                                      <PackageFormSection
-                                        step={2}
-                                        icon={<ListChecks size={13} />}
-                                        title="Notes & Proposal Terms"
-                                        subtitle="Special inclusions or client remarks"
-                                      >
-                                        <label className="field-label">
-                                          Notes
-                                          <textarea
-                                            className="field-control field-textarea"
-                                            rows={3}
-                                            value={quoteEditForm.notes}
-                                            onChange={(event) =>
-                                              setQuoteEditForm((current) => ({
-                                                ...current,
-                                                notes: event.target.value,
-                                              }))
-                                            }
-                                          />
-                                        </label>
-                                      </PackageFormSection>
-                                    </div>
-
-                                    <div className="lead-form-col package-right-sticky">
-                                      <PackageFormSection
-                                        step={3}
-                                        icon={<Calculator size={13} />}
-                                        title="Pricing & Margin"
-                                        subtitle="Adjust selling price and total supplier cost"
-                                      >
-                                        <div className="package-summary-strip package-summary-2col">
-                                          <div>
-                                            <span>Selling Price</span>
-                                            <strong>{formatCurrency(sellNum)}</strong>
-                                          </div>
-                                          <div>
-                                            <span>Cost Total</span>
-                                            <strong>{formatCurrency(costNum)}</strong>
-                                          </div>
-                                          <div>
-                                            <span>Est. Profit</span>
-                                            <strong
-                                              className={
-                                                profitNum < 0 ? "is-negative" : "is-positive"
-                                              }
-                                            >
-                                              {formatCurrency(profitNum)}
-                                            </strong>
-                                          </div>
-                                          <div>
-                                            <span>Margin %</span>
-                                            <strong>{marginPct}%</strong>
-                                          </div>
-                                        </div>
-                                        {quoteEditForm.groupTripId && (
-                                          <div className="lead-grid-2">
-                                            <label className="field-label">
-                                              Rate / Seat (₹)
-                                              <input
-                                                className="field-control"
-                                                type="number"
-                                                min={0}
-                                                value={quoteEditForm.pricePerPerson}
-                                                onChange={(event) => {
-                                                  const nextRateRaw = event.target.value;
-                                                  const nextRate = Math.max(
-                                                    0,
-                                                    Number(nextRateRaw) || 0,
-                                                  );
-                                                  setQuoteEditForm((current) => {
-                                                    const pax = Math.max(
-                                                      1,
-                                                      Number(current.travellers) || 1,
-                                                    );
-                                                    return {
-                                                      ...current,
-                                                      pricePerPerson: nextRateRaw,
-                                                      sellingPrice: String(
-                                                        Math.round(nextRate * pax),
-                                                      ),
-                                                    };
-                                                  });
-                                                }}
-                                              />
-                                            </label>
-                                            <label className="field-label">
-                                              Token Deposit (₹)
-                                              <input
-                                                className="field-control"
-                                                type="number"
-                                                min={0}
-                                                value={quoteEditForm.tokenAmount}
-                                                onChange={(event) =>
-                                                  setQuoteEditForm((current) => ({
-                                                    ...current,
-                                                    tokenAmount: event.target.value,
-                                                  }))
-                                                }
-                                              />
-                                            </label>
-                                          </div>
-                                        )}
-                                        <div className="lead-grid-2">
-                                          <div className="field-block">
-                                            <label
-                                              className="field-label"
-                                              htmlFor="quote-edit-sell"
-                                            >
-                                              Selling Price (₹)
-                                            </label>
-                                            <div className="money-input-wrap">
-                                              <span aria-hidden="true">₹</span>
-                                              <input
-                                                id="quote-edit-sell"
-                                                className="field-control"
-                                                type="number"
-                                                min={0}
-                                                required
-                                                value={quoteEditForm.sellingPrice}
-                                                onChange={(event) =>
-                                                  setQuoteEditForm((current) => ({
-                                                    ...current,
-                                                    sellingPrice: event.target.value,
-                                                  }))
-                                                }
-                                              />
-                                            </div>
-                                          </div>
-                                          <div className="field-block">
-                                            <label
-                                              className="field-label"
-                                              htmlFor="quote-edit-cost"
-                                            >
-                                              Cost Total (₹)
-                                            </label>
-                                            <div className="money-input-wrap">
-                                              <span aria-hidden="true">₹</span>
-                                              <input
-                                                id="quote-edit-cost"
-                                                className="field-control"
-                                                type="number"
-                                                min={0}
-                                                required
-                                                value={quoteEditForm.costTotal}
-                                                onChange={(event) =>
-                                                  setQuoteEditForm((current) => ({
-                                                    ...current,
-                                                    costTotal: event.target.value,
-                                                  }))
-                                                }
-                                              />
-                                            </div>
-                                          </div>
-                                        </div>
-                                      </PackageFormSection>
-                                    </div>
-                                  </div>
-                                  <div className="modal-footer lead-form-footer">
-                                    <span className="lead-footer-hint">
-                                      <Sparkles size={14} />
-                                      Need full itinerary or itemized cost edits? Open directly in
-                                      Trip Builder
-                                    </span>
-                                    <div className="lead-footer-actions">
-                                      <Button
-                                        variant="outline"
-                                        type="button"
-                                        onClick={() => {
-                                          const target = editingQuote;
-                                          closeModal();
-                                          openQuoteInTripBuilder(target);
-                                        }}
-                                      >
-                                        <Sparkles size={14} /> Open in Trip Builder
-                                      </Button>
-                                      <Button variant="outline" type="button" onClick={closeModal}>
-                                        Cancel
-                                      </Button>
-                                      <Button className="button-hero" type="submit">
-                                        Save Quote <Check />
-                                      </Button>
-                                    </div>
-                                  </div>
-                                </form>
-                              );
-                            })()}
+                          {modal === "quoteEdit" && editingQuote && (
+                            <NewQuoteForm
+                              key={editingQuote.id}
+                              editingQuote={editingQuote}
+                              quoteStatuses={quoteStatusOrder}
+                              packages={packages}
+                              groupTrips={groupTrips}
+                              vendors={vendors}
+                              customers={scopedCustomers}
+                              leads={scopedLeads}
+                              destinationSuggestions={packageDestinationSuggestions}
+                              defaultTravelDate={todayIsoDate()}
+                              onSaveQuote={saveQuoteEdit}
+                              onCreateCustomer={createQuickCustomer}
+                              hideTripBuilder={section === "Quotes"}
+                              onOpenTripBuilder={() => {
+                                const target = editingQuote;
+                                closeModal();
+                                openQuoteInTripBuilder(target);
+                              }}
+                              onNotify={notify}
+                              onCancel={closeModal}
+                            />
+                          )}
                           {(modal === "destinationCreate" || modal === "destinationEdit") && (
                             <PlaceForm
                               mode={modal === "destinationCreate" ? "create" : "edit"}
@@ -17729,14 +18605,32 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
             (printJob.quote.packageId
               ? packages.find((pkg) => pkg.id === printJob.quote.packageId)
               : undefined) ??
+            (printJob.quote.tripTitle.trim()
+              ? packages.find(
+                  (pkg) =>
+                    pkg.title.trim().toLowerCase() ===
+                    printJob.quote.tripTitle.trim().toLowerCase(),
+                )
+              : undefined) ??
             packages.find(
-              (pkg) => pkg.country.toLowerCase() === printJob.quote.destination.toLowerCase(),
+              (pkg) =>
+                pkg.country.trim().toLowerCase() ===
+                printJob.quote.destination.trim().toLowerCase(),
             )
           }
+          matchedLead={leads.find((item) => item.id === printJob.quote.leadId)}
           preparedByName={currentUser?.name}
           preparedByPhone={currentUser?.phone}
           preparedByEmail={currentUser?.email}
           bankAccounts={accounts.filter((account) => account.type === "Bank")}
+          agencySettings={agencySettings}
+        />
+      )}
+      {printJob?.kind === "package" && (
+        <PrintablePackageSheet
+          key={printJob.key}
+          travelPackage={printJob.travelPackage}
+          agencySettings={agencySettings}
         />
       )}
       {printJob?.kind === "booking" &&
@@ -17768,6 +18662,7 @@ function DeskWorkspaceView({ activeSection, onSelectSection }: DeskWorkspaceProp
               payments={bookingPayments}
               accountNameById={accountNameById}
               docsProgress={docsProgress}
+              agencySettings={agencySettings}
             />
           );
         })()}

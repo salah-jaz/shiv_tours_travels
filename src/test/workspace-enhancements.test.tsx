@@ -154,63 +154,80 @@ describe("Trip Builder listing page and loading skeleton", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  it("shows Trip Builder listing page first with View, Edit, Delete and opens form on Build Trip", async () => {
+  it("hides Trip Builder and Places modules and hides Custom Trip Builder inside Quotes and Bookings while keeping it in Leads", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
     });
 
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
-    fireEvent.click(within(nav).getByRole("button", { name: "Trip Builder" }));
+    expect(within(nav).queryByRole("button", { name: "Trip Builder" })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("button", { name: "Places" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Trip Builder/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Atlas/i })).not.toBeInTheDocument();
 
-    // Listing page renders with summary KPIs, all trips, and View/Edit/Delete buttons
-    const summaryStrip = screen.getByLabelText("Trip builder summary");
-    expect(within(summaryStrip).getByText("Total Trips")).toBeInTheDocument();
-    expect(within(summaryStrip).getByText("Total Value")).toBeInTheDocument();
-
-    expect(screen.getByText("Bali Honeymoon")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "View trip Bali Honeymoon" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit trip Bali Honeymoon" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete trip Bali Honeymoon" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Sell price")).not.toBeInTheDocument();
-
-    // Switch to List view and back to Cards view
-    fireEvent.click(screen.getByRole("button", { name: "List view" }));
-    expect(screen.getByText("Bali Honeymoon")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cards view" }));
-
-    // View trip opens Record Details and Back returns to listing
-    fireEvent.click(screen.getByRole("button", { name: "View trip Bali Honeymoon" }));
+    // Quotes module hides Trip Builder in header, New Quote, Edit Quote, and View Quote
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
+    expect(screen.queryByRole("button", { name: /Trip Builder/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New Quote/i }));
+    const newQuotePage = screen.getByRole("region", { name: "New Quote" });
+    expect(within(newQuotePage).getByRole("button", { name: /From Package/i })).toBeInTheDocument();
+    expect(within(newQuotePage).getByRole("button", { name: /Group Batch/i })).toBeInTheDocument();
     expect(
-      within(screen.getByRole("region", { name: "Record Details" })).getByText("QT-101"),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Trip Builder" }));
-    expect(screen.getByText("Bali Honeymoon")).toBeInTheDocument();
+      within(newQuotePage).queryByRole("button", { name: /Custom Trip Builder/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(newQuotePage).queryByRole("button", { name: /Customize in Trip Builder/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(newQuotePage).getByRole("button", { name: "Cancel" }));
 
-    // Build Trip opens the Trip Builder form; Back returns to listing
-    fireEvent.click(screen.getByRole("button", { name: /Build Trip/i }));
+    fireEvent.click(screen.getByRole("button", { name: "View quote QT-101" }));
+    const quoteRecord = screen.getByRole("region", { name: "Record Details" });
+    expect(
+      within(quoteRecord).queryByRole("button", { name: /Trip Builder/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(quoteRecord).getByRole("button", { name: "Back to Quotes" }));
+
+    // Bookings module hides Custom Trip option in Step 2 of Book a Trip
+    fireEvent.click(within(nav).getByRole("button", { name: "Bookings" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add Booking/i }));
+    const bookDialog = screen.getByRole("region", { name: "Book a Trip" });
+    fireEvent.change(within(bookDialog).getByLabelText("Customer name"), {
+      target: { value: "Karthik" },
+    });
+    fireEvent.change(within(bookDialog).getByLabelText("Phone"), {
+      target: { value: "+91 98888 77777" },
+    });
+    fireEvent.click(within(bookDialog).getByRole("button", { name: /Next/i }));
+    const tripTypeList = within(bookDialog).getByRole("tablist", { name: "Trip type" });
+    expect(within(tripTypeList).getByRole("button", { name: /From Package/i })).toBeInTheDocument();
+    expect(within(tripTypeList).getByRole("button", { name: /Group Batch/i })).toBeInTheDocument();
+    expect(
+      within(tripTypeList).queryByRole("button", { name: /Custom Trip/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(bookDialog).getByRole("button", { name: "Back to Bookings" }));
+
+    // Leads still keeps Custom Trip Builder available inside Lead -> Quote -> New Quote
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "View lead Priya Nair" }));
+    const leadRecord = screen.getByRole("region", { name: "Record Details" });
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /New Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Custom Trip Builder/i }));
+
     expect(screen.getByLabelText("Title")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Maldives Escape" } });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Karthik" } });
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "Maldives" } });
     fireEvent.change(screen.getByLabelText(/Sell price/i), { target: { value: "195000" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    const [sendBtn] = screen.getAllByRole("button", { name: /^Send$/i });
+    fireEvent.click(sendBtn!);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to Trip Builder" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Quotes" }));
     expect(screen.getByText("Maldives Escape")).toBeInTheDocument();
+  }, 30000);
 
-    // Edit opens the Trip Builder form prefilled with that trip
-    fireEvent.click(screen.getByRole("button", { name: "Edit trip Maldives Escape" }));
-    expect(screen.getByLabelText("Title")).toHaveValue("Maldives Escape");
-    fireEvent.click(screen.getByRole("button", { name: "Back to Trip Builder" }));
-
-    // Delete removes the trip from the listing
-    fireEvent.click(screen.getByRole("button", { name: "Delete trip Maldives Escape" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete/i }));
-    expect(screen.queryByText("Maldives Escape")).not.toBeInTheDocument();
-  }, 15000);
-
-  it("applies the Packages listing, add, edit, and view theme across Trip Builder, Places, Vendors, Accounts, and Reports", async () => {
+  it("applies the Packages listing, add, edit, and view theme across Custom Quote Builder, Vendors, Accounts, and Reports", async () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.queryByText("Loading database records...")).not.toBeInTheDocument();
@@ -218,51 +235,17 @@ describe("Trip Builder listing page and loading skeleton", () => {
 
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
 
-    // 1. Trip Builder Add form uses Package-style summary banner & pricing summary
-    fireEvent.click(within(nav).getByRole("button", { name: "Trip Builder" }));
-    fireEvent.click(screen.getByRole("button", { name: /Build Trip/i }));
+    // 1. Custom Trip Builder (via Leads -> View Lead -> Quote -> New Quote) uses Package-style summary banner & pricing summary
+    fireEvent.click(within(nav).getByRole("button", { name: "Leads" }));
+    fireEvent.click(screen.getByRole("button", { name: "View lead Priya Nair" }));
+    const leadRecord = screen.getByRole("region", { name: "Record Details" });
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /New Quote/i }));
+    fireEvent.click(within(leadRecord).getByRole("button", { name: /Custom Trip Builder/i }));
     expect(screen.getByLabelText("Trip builder preview")).toBeInTheDocument();
     expect(screen.getByLabelText("Trip pricing summary")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Trip Builder" }));
-
-    // 2. Places: Package-style listing (Cards/List), Add Place, View, Edit
-    fireEvent.click(within(nav).getByRole("button", { name: "Places" }));
-    expect(screen.getByLabelText("Database destination summary")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "List view" }));
-    expect(screen.getByText("Ubud")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cards view" }));
-
-    fireEvent.click(screen.getByRole("button", { name: /Add Place/i }));
-    const addPlacePage = screen.getByRole("region", { name: "Add New Place" });
-    expect(within(addPlacePage).getByLabelText("Destination preview")).toBeInTheDocument();
-    fireEvent.change(within(addPlacePage).getByLabelText("Country / Destination"), {
-      target: { value: "Switzerland" },
-    });
-    fireEvent.change(within(addPlacePage).getByLabelText("Primary City"), {
-      target: { value: "Interlaken" },
-    });
-    fireEvent.change(within(addPlacePage).getByLabelText("Starting Rate (₹)"), {
-      target: { value: "145000" },
-    });
-    fireEvent.click(within(addPlacePage).getByRole("button", { name: /Create Place/i }));
-    expect(screen.getByText("Interlaken")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "View destination Interlaken" }));
-    const viewPlacePage = screen.getByRole("region", { name: "Record Details" });
-    expect(within(viewPlacePage).getByLabelText("Destination summary")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Places" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit destination Interlaken" }));
-    const editPlacePage = screen.getByRole("region", { name: /Edit Destination/i });
-    expect(within(editPlacePage).getByLabelText("Featured Program Title")).toBeInTheDocument();
-    expect(within(editPlacePage).getByLabelText("Typical Nights")).toBeInTheDocument();
-    expect(within(editPlacePage).getByLabelText("Starting Rate (₹)")).toHaveValue(145000);
-    expect(within(editPlacePage).getByLabelText("Destination Notes")).toBeInTheDocument();
-    fireEvent.change(within(editPlacePage).getByLabelText("Starting Rate (₹)"), {
-      target: { value: "152000" },
-    });
-    fireEvent.click(within(editPlacePage).getByRole("button", { name: /Save Destination/i }));
-    expect(screen.getByText("₹1,52,000")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to Record Details/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Leads" }));
 
     // 3. Vendors: Package-style listing (Cards/List), Add, View
     fireEvent.click(within(nav).getByRole("button", { name: "Vendors" }));
